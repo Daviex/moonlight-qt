@@ -10,7 +10,6 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlIncubator>
-#include <QQmlExpression>
 #include <QPointer>
 #include <QScopedValueRollback>
 #include <QQuickWindow>
@@ -184,6 +183,33 @@ private slots:
         prefs->uiControllerFullscreen = false;
         window.keys.clear();
         window.onPress = {};
+    }
+    void consoleTextFollowsProfileScale() {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick 2.9
+            import QtQuick.Window 2.2
+            Window {
+                property bool compactDesktop: true
+                property real profileUiScale: 1
+                width: 1280
+                height: 720
+                ConsoleText { objectName: "label"; text: "Moonlight" }
+            }
+        )", QUrl(QStringLiteral("qrc:/gui/ProfileScaleTest.qml")));
+        std::unique_ptr<QObject> window(component.create());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        auto* label = window->findChild<QObject*>("label");
+        QVERIFY(label);
+        auto pixelSize = [&] { return label->property("font").value<QFont>().pixelSize(); };
+        QCOMPARE(pixelSize(), 16);
+        QVERIFY(window->setProperty("profileUiScale", 2.0));
+        QCOMPARE(pixelSize(), 32);
+        QVERIFY(window->setProperty("compactDesktop", false));
+        QCOMPARE(pixelSize(), 40);
+        QVERIFY(window->setProperty("profileUiScale", 0.25));
+        QCOMPARE(pixelSize(), 5);
     }
     void consoleBackdropLoadsWithOptionalBlur() {
         QQmlEngine engine;
