@@ -451,7 +451,8 @@ int main(int argc, char *argv[])
 {
     // Both layouts are packaged, but only one resource tree may resolve
     // qrc:/gui when the QML engine starts.
-    if (qEnvironmentVariableIntValue("MOONLIGHT_CONSOLE_UI") == 1) {
+    const bool consoleUi = qEnvironmentVariableIntValue("MOONLIGHT_CONSOLE_UI") == 1;
+    if (consoleUi) {
         Q_CLEANUP_RESOURCE(qmlclassic);
     }
     else {
@@ -517,10 +518,12 @@ int main(int argc, char *argv[])
         Path::initialize(false);
     }
 
-    // Override the default QML cache directory with the one we chose
-    if (qEnvironmentVariableIsEmpty("QML_DISK_CACHE_PATH")) {
-        qputenv("QML_DISK_CACHE_PATH", Path::getQmlCacheDir().toUtf8());
-    }
+    // Both resource collections expose the same qrc URLs and packaged timestamps.
+    // Cached bytecode from one layout must never be loaded by the other.
+    QString cacheRoot = qEnvironmentVariable("QML_DISK_CACHE_PATH");
+    if (cacheRoot.isEmpty()) cacheRoot = Path::getQmlCacheDir();
+    const QString layoutCache = QDir(cacheRoot).filePath(consoleUi ? "console" : "classic");
+    qputenv("QML_DISK_CACHE_PATH", QFile::encodeName(layoutCache));
 
 #ifdef Q_OS_WIN32
     // Grab the original std handles before we potentially redirect them later
