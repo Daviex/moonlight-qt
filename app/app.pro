@@ -11,18 +11,6 @@ unix:!macx {
 
 include(../globaldefs.pri)
 
-# Precompile QML files to avoid writing qmlcache on portable versions.
-# Since this binds the app against the Qt runtime version, we will only
-# do this for Windows and Mac (when disable-prebuilts is not defined),
-# since they always ship with the matching build of the Qt runtime.
-!disable-prebuilts {
-    win32|macx {
-        CONFIG(release, debug|release) {
-            CONFIG += qtquickcompiler
-        }
-    }
-}
-
 TEMPLATE = app
 
 # The following define makes your compiler emit warnings if you use
@@ -652,6 +640,9 @@ pyrowave {
     win32: LIBS += -luser32
 }
 
+# The two layouts use the same qrc:/gui URLs. main.cpp selects one catalog
+# before QML starts and gives each layout its own runtime bytecode cache.
+QTQUICK_COMPILER_SKIPPED_RESOURCES += qml.qrc qmlclassic.qrc
 RESOURCES += \
     resources.qrc \
     qml.qrc \
