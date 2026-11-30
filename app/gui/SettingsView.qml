@@ -408,29 +408,40 @@ FocusScope {
         Keys.onEnterPressed: settingsShell.focusContent()
         Keys.onSpacePressed: settingsShell.focusContent()
     }
+    // Qt 6.2 does not deliver hover to a handler attached to Flickable's
+    // scrolling content beneath controls. Observe the viewport itself.
+    Item {
+        anchors.fill: settingsPage
+        visible: settingsPage.visible
+        z: 1
+        HoverHandler {
+            function updateHoverRow() {
+                if (!hovered || helpDialog.visible) {
+                    settingsShell.hoverRow = null
+                    return
+                }
+                var viewportPoint = point.position
+                if (!settingsPage.contains(viewportPoint)) {
+                    settingsShell.hoverRow = null
+                    return
+                }
+                for (var i = 0; i < settingsShell.categoryRows.length; ++i) {
+                    var row = settingsShell.categoryRows[i]
+                    if (row.visible && row.contains(settingsPage.mapToItem(row, viewportPoint.x, viewportPoint.y))) {
+                        settingsShell.hoverRow = row
+                        return
+                    }
+                }
+                settingsShell.hoverRow = null
+            }
+            // Qt can update the point before marking its handler hovered on entry.
+            onHoveredChanged: updateHoverRow()
+            onPointChanged: updateHoverRow()
+        }
+    }
     Flickable {
     id: settingsPage
     visible: !settingsShell.searching || settingsShell.indexing
-    HoverHandler {
-        onPointChanged: {
-            if (!hovered || helpDialog.visible) return
-            // A Flickable attaches declarative pointer handlers to its content item.
-            var viewportPoint = parent.mapToItem(settingsPage, point.position.x, point.position.y)
-            if (!settingsPage.contains(viewportPoint)) {
-                settingsShell.hoverRow = null
-                return
-            }
-            for (var i = 0; i < settingsShell.categoryRows.length; ++i) {
-                var row = settingsShell.categoryRows[i]
-                if (row.visible && row.contains(settingsPage.mapToItem(row, viewportPoint.x, viewportPoint.y))) {
-                    settingsShell.hoverRow = row
-                    return
-                }
-            }
-            settingsShell.hoverRow = null
-        }
-        onHoveredChanged: if (!hovered) settingsShell.hoverRow = null
-    }
     onWidthChanged: Qt.callLater(settingsShell.reflowAndReveal)
     onHeightChanged: Qt.callLater(settingsShell.reflowAndReveal)
     onContentHeightChanged: Qt.callLater(settingsShell.desktopPreferences ? settingsShell.reflowAndReveal : settingsShell.reflowRows)
