@@ -1,0 +1,47 @@
+name: Build Steam Frame ARM64
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/steam-frame-xr]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Install launcher build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git ca-certificates curl g++ make pkg-config \
+            libssl-dev libopus-dev libsdl2-dev libsdl2-ttf-dev qt6-base-dev qt6-declarative-dev \
+            qt6-svg-dev patchelf binutils python3 openssl cmake ninja-build glslc libvulkan-dev \
+            libcurl4-openssl-dev libxml2-dev libpng-dev libpulse-dev libdrm-dev libwayland-dev \
+            libwayland-bin wayland-protocols libx11-dev libxcb1-dev libxxf86vm-dev libxrandr-dev \
+            libgl-dev libegl-dev xz-utils
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Build launcher and bundle the pinned player
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash scripts/build-steam-frame.sh
+      - name: Exercise packaged ARM64 launcher and session handoff
+        shell: bash
+        run: |
+          cd build/steam-frame
+          sha256sum -c Moonlight-*-linux-arm64.tar.gz.sha256
+          tar -xzf Moonlight-*-linux-arm64.tar.gz
+          bundle="$PWD/Moonlight-Steam-Frame"
+          version=$(sed -n 's/^launcher_version=//p' "$bundle/SOURCES")
+          QT_QPA_PLATFORM=offscreen "$bundle/launch.sh" --version | grep -Fx "Moonlight $version"
+          python3 "$GITHUB_WORKSPACE/tests/steam-frame/launcher-smoke.py" "$bundle/app/moonlight"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Moonlight-Steam-Frame-linux-arm64
+          path: |
+            build/steam-frame/Moonlight-*-linux-arm64.tar.gz
+            build/steam-frame/Moonlight-*-linux-arm64.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0

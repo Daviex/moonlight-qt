@@ -131,6 +131,7 @@ def exercise(launcher, root):
             subprocess.run(command, cwd=root, env=env, timeout=50, check=True)
             record = json.loads(result.read_text())
             args = record["arguments"]
+            assert "--qt-handoff-v1" in args and "--exit-to-caller" in args, args
             for flag, value in [("--host", HOST), ("--app", "42"), ("--mode", f"{width}x{height}x{fps}"),
                                 ("--bitrate", str(bitrate))]:
                 assert args[args.index(flag) + 1] == value, (flag, args)

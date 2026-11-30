@@ -80,6 +80,7 @@ private slots:
         QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
         QCOMPARE(child.program(), playerPath);
         QCOMPARE(child.workingDirectory(), QCoreApplication::applicationDirPath());
+        QVERIFY(child.arguments().contains("--qt-handoff-v1"));
         QVERIFY(child.arguments().contains("--h264"));
         QVERIFY(child.arguments().contains("2560x1600x90"));
         QVERIFY(child.arguments().contains("45000"));

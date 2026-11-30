@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+commit=$(git rev-parse HEAD)
+export CI_VERSION=${CI_VERSION:-$(cat app/version.txt)-steam-frame-${commit:0:8}}
+[[ $CI_VERSION =~ ^[a-zA-Z0-9._+-]+$ ]]
+build_dir=${STEAM_FRAME_BUILD_DIR:-$root/build/steam-frame}
+mkdir -p "$build_dir"
+build_dir=$(realpath "$build_dir")
+
+# Keep the release's Vulkan assets, codecs and matching Qt 6.8 plugins together.
+# Build the launcher and the player that handles Moonlight's selected numeric app ID.
+player_version=1.3.4
+archive=moonlight-xr-steam-frame-$player_version-linux-arm64.tar.gz
+player_url=https://github.com/simplysanatori/moonlight-xr-steam-frame/releases/download/v$player_version/$archive
+digest=f88d11a0953cfc4d9cc1418051816cc6c0adf69060a22d417afd5fd0996659f8
+scratch=$(mktemp -d "$build_dir/package.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+if [[ ! -f $build_dir/$archive ]]; then
+    curl --fail --location --silent --show-error --retry 3 "$player_url" -o "$scratch/$archive"
+    printf '%s  %s\n' "$digest" "$scratch/$archive" | sha256sum --check
+    mv "$scratch/$archive" "$build_dir/$archive"
+else
+    printf '%s  %s\n' "$digest" "$build_dir/$archive" | sha256sum --check
+fi
+
+mkdir -p "$build_dir/obj"
+if [[ $(uname -m) == aarch64 ]]; then
+    qmake=(qmake6)
+    strip=aarch64-linux-gnu-strip
+else
+    # Debian multiarch supplies the ARM Qt module metadata and native moc/rcc.
+    host_tools=/usr/lib/qt6/libexec
+    qmake=(aarch64-linux-gnu-qmake6 -spec linux-aarch64-gnu-g++
+        "QT_TOOL.moc.binary=$host_tools/moc" "QT_TOOL.rcc.binary=$host_tools/rcc"
+        "QT_TOOL.uic.binary=$host_tools/uic")
+    strip=aarch64-linux-gnu-strip
+fi
+(
+    cd "$build_dir/obj"
+    "${qmake[@]}" "$root/moonlight-qt.pro" CONFIG+=release CONFIG+=steam-frame-xr \
+        CONFIG+=disable-ffmpeg CONFIG+=disable-kwin-scanout-guard "MOONLIGHT_PACKAGE_SOURCE=$commit"
+    make -j"${BUILD_JOBS:-$(nproc)}" release
+)
+
+bundle=$scratch/Moonlight-Steam-Frame
+mkdir -p "$bundle/app"
+tar -xzf "$build_dir/$archive" -C "$scratch" MoonlightXRNative/app MoonlightXRNative/CREDITS.md MoonlightXRNative/LICENSE.txt
+upstream=$scratch/MoonlightXRNative
+for item in assets lib plugins qml qt.conf VERSION bug-report.sh docs; do
+    mv "$upstream/app/$item" "$bundle/app/"
+done
+bash scripts/build-steam-frame-player.sh "$build_dir/player-build" "$bundle/app/moonlight-xr"
+install -m 755 "$build_dir/obj/app/moonlight" "$bundle/app/moonlight"
+"$strip" --strip-unneeded "$bundle/app/moonlight"
+patchelf --set-rpath '$ORIGIN/lib' "$bundle/app/moonlight"
+for binary in moonlight moonlight-xr; do
+    LC_ALL=C readelf -h "$bundle/app/$binary" | grep -Eq 'Machine: +AArch64'
+done
+test "$(patchelf --print-rpath "$bundle/app/moonlight")" = '$ORIGIN/lib'
+install -m 755 packaging/steam-frame/launch.sh "$bundle/launch.sh"
+cp LICENSE "$bundle/LICENSE-moonlight-qt"
+cp "$upstream/LICENSE.txt" "$bundle/LICENSE-moonlight-xr"
+cp "$upstream/CREDITS.md" "$bundle/CREDITS-moonlight-xr.md"
+printf 'launcher_commit=%s\nlauncher_version=%s\nplayer_assets_url=%s\nplayer_assets_sha256=%s\n' \
+    "$commit" "$CI_VERSION" "$player_url" "$digest" > "$bundle/SOURCES"
+printf 'player_commit=%s\nplayer_patch_sha256=%s\n' \
+    "$(git -C "$build_dir/player-build/src" rev-parse HEAD)" \
+    "$(sha256sum packaging/steam-frame/player-handoff.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
+
+output=Moonlight-$CI_VERSION-linux-arm64.tar.gz
+tar -czf "$scratch/$output" -C "$scratch" Moonlight-Steam-Frame
+(cd "$scratch" && sha256sum "$output" > "$output.sha256")
+mv "$scratch/$output" "$scratch/$output.sha256" "$build_dir/"
+printf '%s\n' "$build_dir/$output"

@@ -177,7 +177,7 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     if (prefs.packetSize > 0) args << "--packet-size" << QString::number(prefs.packetSize);
     if (!prefs.gameOptimizations) args << "--no-sops";
     if (prefs.playAudioOnHost) args << "--local-audio";
-    args << "--exit-to-caller";
+    args << "--qt-handoff-v1" << "--exit-to-caller";
 
     auto env = QProcessEnvironment::systemEnvironment();
     for (const char* name : {"LD_LIBRARY_PATH", "MESA_GL_VERSION_OVERRIDE", "MESA_GLSL_VERSION_OVERRIDE",
