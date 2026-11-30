@@ -318,6 +318,12 @@ HEADERS += \
     backend/networkbuffers.h \
     windowsvblankvirtualization.h
 
+linux:steam-frame-xr {
+    DEFINES += HAVE_STEAM_FRAME_XR
+    SOURCES += streaming/steamframehandoff.cpp
+    HEADERS += streaming/steamframehandoff.h
+}
+
 # Platform-specific renderers and decoders
 ffmpeg {
     message(FFmpeg decoder selected)
@@ -468,7 +474,7 @@ libplacebo {
         SOURCES += streaming/video/ffmpeg-renderers/plvk_objc.mm
     }
 }
-config_EGL {
+ffmpeg:config_EGL {
     message(EGL renderer selected)
 
     CONFIG += egl

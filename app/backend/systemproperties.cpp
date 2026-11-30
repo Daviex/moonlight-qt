@@ -10,6 +10,9 @@
 #include <QThread>
 
 #include "streaming/session.h"
+#ifdef HAVE_STEAM_FRAME_XR
+#include "streaming/steamframehandoff.h"
+#endif
 #include "streaming/streamutils.h"
 #include "streaming/vrrratepolicy.h"
 
@@ -164,6 +167,13 @@ SystemProperties::SystemProperties()
     rendererAlwaysFullScreen = false;
     supportsHdr = true;
     maximumResolution = QSize(0, 0);
+#ifdef HAVE_STEAM_FRAME_XR
+    steamFrameSession = SteamFrameHandoff::isEnabled();
+    if (steamFrameSession) {
+        supportsHdr = false;
+        hasPyroWave = false;
+    }
+#endif
 }
 
 SystemProperties::~SystemProperties()
@@ -255,6 +265,8 @@ int SystemProperties::getUltraLowLatencyVrrFpsLimit()
 
 void SystemProperties::startAsyncLoad()
 {
+    // Decoder, display and controller ownership belongs to the bundled XR player.
+    if (steamFrameSession) return;
     if (systemPropertyQueryThread) {
         // Already started/completed
         return;
@@ -307,6 +319,8 @@ void SystemProperties::waitForAsyncLoad()
 
 void SystemProperties::refreshDisplays()
 {
+    // The launcher window size is unrelated to the virtual screen's stream resolution.
+    if (steamFrameSession) return;
     if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "SDL_InitSubSystem(SDL_INIT_VIDEO) failed: %s",

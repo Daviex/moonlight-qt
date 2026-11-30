@@ -35,6 +35,11 @@ Item {
 
     function connectionStarted()
     {
+        if (session.steamFrameSession === true) {
+            stageSpinner.visible = false
+            stageText = qsTr("Playing on Steam Frame")
+            return
+        }
         // Hide the UI contents so the user doesn't
         // see them briefly when we pop off the StackView
         stageSpinner.visible = false
@@ -64,6 +69,8 @@ Item {
 
     function sessionFinished(portTestResult)
     {
+        if (session && session.steamFrameSession === true && stackView.currentItem !== segue)
+            return
         if (portTestResult !== 0 && portTestResult !== -1 && streamSegueErrorDialog.text) {
             streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
         }
@@ -83,6 +90,8 @@ Item {
         else {
             // Show the Qt window again after streaming
             window.visible = true
+
+            if (session && session.steamFrameSession === true) window.requestActivate()
 
             // Display any launch errors. We do this after
             // the Qt UI is visible again to prevent losing
@@ -104,6 +113,7 @@ Item {
     }
 
     StackView.onDeactivating: {
+        if (session && session.steamFrameSession === true) session.interrupt()
         if (dockVrrPending && session) {
             session.cancelDockVrrRecovery()
             dockVrrPending = false

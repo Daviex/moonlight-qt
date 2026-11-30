@@ -1,0 +1,149 @@
+#include "backend/identitymanager.h"
+#include "backend/nvcomputer.h"
+#include "backend/profilemanager.h"
+#include "settings/streamingpreferences.h"
+#include "streaming/steamframehandoff.h"
+
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QtTest>
+
+static QString profile;
+QString ProfileManager::activeProfileId() { return profile; }
+bool ProfileManager::hasActiveProfile() { return !profile.isEmpty(); }
+void ProfileManager::beginProfileSettings(QSettings& settings, QString id) { settings.beginGroup("profiles/" + id); }
+void ProfileManager::beginProfileSettings(QSettings& settings) { beginProfileSettings(settings, profile); }
+namespace WMUtils {
+bool isRunningWayland() { return false; }
+bool isGpuSlow() { return false; }
+}
+
+class SteamFrameHandoffTest : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir store;
+    QString playerPath;
+    bool createdPlayer = false;
+    NvComputer pc{};
+    NvApp app;
+    StreamingPreferences* prefs = nullptr;
+
+    static QByteArray readFile(const QString& path) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) return {};
+        return file.readAll();
+    }
+
+private slots:
+    void initTestCase() {
+        QVERIFY(store.isValid());
+        QCoreApplication::setOrganizationName("MoonlightTests");
+        QCoreApplication::setApplicationName("SteamFrameHandoff");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, store.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, store.path());
+        playerPath = QCoreApplication::applicationDirPath() + "/moonlight-xr";
+        QFile player(playerPath);
+        QVERIFY2(player.open(QIODevice::WriteOnly | QIODevice::NewOnly), "Run the suite from an isolated build directory");
+        createdPlayer = true;
+        QVERIFY(player.write("#!/bin/sh\nprintf '[room]\\nwidth=3\\n' > \"$MLXR_CONFIG_DIR/config.ini\"\nexit 11\n") > 0);
+        QVERIFY(player.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        player.close();
+        profile = "one";
+        prefs = StreamingPreferences::get();
+        pc.uuid = "host-123";
+        pc.name = "Living room\ncert = wrong.pem";
+        pc.activeAddress = NvAddress("192.0.2.10", 48030);
+        pc.localAddress = NvAddress("192.0.2.11", 48030);
+        pc.remoteAddress = NvAddress("192.0.2.12", 49000);
+        pc.activeHttpsPort = 48025;
+        pc.serverCert = QSslCertificate(IdentityManager::get()->getCertificate());
+        QVERIFY(!pc.serverCert.isNull());
+        app.id = 42;
+    }
+
+    void init() {
+        profile = "one";
+        qputenv("MOONLIGHT_STEAM_FRAME_XR", "1");
+        prefs->reload();
+    }
+
+    void configuredPlayerAndPrivateFiles() {
+        QProcess child;
+        QString error;
+        prefs->width = 2560;
+        prefs->height = 1600;
+        prefs->fps = 90;
+        prefs->bitrateKbps = 45000;
+        prefs->audioConfig = StreamingPreferences::AC_51_SURROUND;
+        prefs->videoCodecConfig = StreamingPreferences::VCC_FORCE_H264;
+        QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+        QCOMPARE(child.program(), playerPath);
+        QCOMPARE(child.workingDirectory(), QCoreApplication::applicationDirPath());
+        QVERIFY(child.arguments().contains("--h264"));
+        QVERIFY(child.arguments().contains("2560x1600x90"));
+        QVERIFY(child.arguments().contains("45000"));
+        QVERIFY(child.arguments().contains("51"));
+        const QDir state(child.processEnvironment().value("MLXR_CONFIG_DIR"));
+        QCOMPARE(readFile(state.filePath("uniqueid")).trimmed(), IdentityManager::get()->getUniqueId().toLatin1());
+        QCOMPARE(readFile(state.filePath("client.pem")), IdentityManager::get()->getCertificate());
+        QCOMPARE(readFile(state.filePath("client.key")), IdentityManager::get()->getPrivateKey());
+        QCOMPARE(readFile(state.filePath("server.pem")), pc.serverCert.toPem());
+        QVERIFY(!(QFileInfo(state.path()).permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+        QVERIFY(!(QFileInfo(state.filePath("client.key")).permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+        const auto hosts = readFile(state.filePath("hosts.ini"));
+        QVERIFY(hosts.contains("address = 192.0.2.10\n"));
+        QVERIFY(hosts.contains("extra_addresses = 192.0.2.11\n"));
+        QVERIFY(!hosts.contains("192.0.2.12"));
+        QVERIFY(hosts.contains("http_port = 48030\nhttps_port = 48025\ncert = server.pem\n"));
+        QVERIFY(!hosts.contains("\ncert = wrong.pem"));
+        child.start();
+        QVERIFY(child.waitForFinished());
+        QCOMPARE(child.exitCode(), 11);
+        QVERIFY(!state.exists());
+        QCOMPARE(QSettings().value("profiles/one/steamFrameXR/configIni").toByteArray(), QByteArray("[room]\nwidth=3\n"));
+
+        // A different profile gets its own keypair and has no saved room yet.
+        profile = "two";
+        IdentityManager::reset();
+        QProcess second;
+        QVERIFY2(SteamFrameHandoff::prepare(second, profile, pc, app, *prefs, error), qPrintable(error));
+        const QDir otherState(second.processEnvironment().value("MLXR_CONFIG_DIR"));
+        QVERIFY(!otherState.exists("config.ini"));
+        QVERIFY(readFile(otherState.filePath("client.pem")) != pc.serverCert.toPem());
+        profile = "one";
+        IdentityManager::reset();
+        second.start();
+        QVERIFY(second.waitForFinished());
+        QVERIFY(!QSettings().contains("profiles/two/steamFrameXR/configIni"));
+        QProcess restored;
+        QVERIFY2(SteamFrameHandoff::prepare(restored, profile, pc, app, *prefs, error), qPrintable(error));
+        QCOMPARE(readFile(QDir(restored.processEnvironment().value("MLXR_CONFIG_DIR")).filePath("config.ini")),
+                 QByteArray("[room]\nwidth=3\n"));
+    }
+
+    void rejectsUnsupportedOrStaleLaunches() {
+        QString error;
+        QProcess child;
+        qunsetenv("MOONLIGHT_STEAM_FRAME_XR");
+        QVERIFY(!SteamFrameHandoff::isEnabled());
+        QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
+        qputenv("MOONLIGHT_STEAM_FRAME_XR", "1");
+        QVERIFY(!SteamFrameHandoff::prepare(child, "different-profile", pc, app, *prefs, error));
+        prefs->videoCodecConfig = StreamingPreferences::VCC_FORCE_PYROWAVE;
+        QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
+        QVERIFY(!error.isEmpty());
+        prefs->videoCodecConfig = StreamingPreferences::VCC_AUTO;
+        prefs->enableHdr = true;
+        QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
+        QVERIFY(child.program().isEmpty());
+    }
+
+    void cleanupTestCase() {
+        IdentityManager::reset();
+        if (createdPlayer) QVERIFY(QFile::remove(playerPath));
+    }
+};
+
+QTEST_GUILESS_MAIN(SteamFrameHandoffTest)
+#include "tst_steamframehandoff.moc"

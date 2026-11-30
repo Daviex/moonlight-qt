@@ -6,13 +6,17 @@
 #include <QLocalSocket>
 #include <QScreen>
 #include <QTimer>
-#ifdef MOONLIGHT_FLATPAK_BUILD
+#if defined(MOONLIGHT_FLATPAK_BUILD) || defined(HAVE_STEAM_FRAME_XR)
 #include <QProcess>
 #endif
 #endif
 #include <QSysInfo>
 #include <QDir>
 #include "session.h"
+#ifdef HAVE_STEAM_FRAME_XR
+#include "steamframehandoff.h"
+#include "backend/profilemanager.h"
+#endif
 #include "settings/streamingpreferences.h"
 #include "backend/systemproperties.h"
 #include "streaming/streamutils.h"
@@ -408,7 +412,7 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
     }
 #endif
 
-#if !defined(HAVE_FFMPEG) && !defined(HAVE_SLVIDEO)
+#if !defined(HAVE_FFMPEG) && !defined(HAVE_SLVIDEO) && !defined(HAVE_STEAM_FRAME_XR)
 #error No video decoding libraries available!
 #endif
 
@@ -683,6 +687,24 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_AudioSampleCount(0),
       m_DropAudioEndTime(0)
 {
+#ifdef HAVE_STEAM_FRAME_XR
+    if (SteamFrameHandoff::isEnabled()) {
+        // Host polling and profile switching can retire the originating computer
+        // while the player owns the session. Capture it with its pairing profile.
+        m_SteamFrameProfile = ProfileManager::activeProfileId();
+        QReadLocker locker(&computer->lock);
+        m_SteamFrameComputer.reset(new NvComputer(*computer));
+    }
+#endif
+}
+
+bool Session::isSteamFrameSession() const
+{
+#ifdef HAVE_STEAM_FRAME_XR
+    return m_SteamFrameComputer != nullptr;
+#else
+    return false;
+#endif
 }
 
 Session::~Session()
@@ -799,6 +821,7 @@ void Session::snapshotPresentationSettings(SDL_Window* window)
 
 bool Session::recoverDockVrr(QQuickWindow* window)
 {
+    if (isSteamFrameSession()) return false;
 #ifdef Q_OS_LINUX
     if (!m_Preferences->enableVrr || !m_Preferences->enableVsync ||
             !m_Preferences->benqGr10VrrRestart() || !window || !window->screen() || m_DockVrrSocket) {
@@ -894,6 +917,7 @@ void Session::cancelDockVrrRecovery()
 
 bool Session::checkSteamPerformanceOverlay(QQuickWindow* window)
 {
+    if (isSteamFrameSession()) return false;
 #if defined(Q_OS_LINUX) && defined(MOONLIGHT_FLATPAK_BUILD)
     if (!m_Preferences->enableVrr || !window || !SystemProperties::supportsSteamPerformanceOverlayWarning()) {
         return false;
@@ -930,6 +954,7 @@ bool Session::checkSteamPerformanceOverlay(QQuickWindow* window)
 bool Session::initialize(QQuickWindow* qtWindow)
 {
     m_QtWindow = qtWindow;
+    if (isSteamFrameSession()) return true;
 
 #ifdef Q_OS_DARWIN
     if (qEnvironmentVariableIntValue("I_WANT_BUGGY_FULLSCREEN") == 0) {
@@ -2390,8 +2415,116 @@ void Session::setShouldExit(bool quitHostApp)
     m_ShouldExit = true;
 }
 
+#ifdef HAVE_STEAM_FRAME_XR
+void Session::startSteamFrame()
+{
+    if (m_SteamFramePlayer) return;
+    // The XR session pumps Qt events. Waiting synchronously for another
+    // session here would block the finished signal which releases its slot.
+    if (!s_ActiveSessionSemaphore.tryAcquire()) {
+        emit displayLaunchError(tr("Another streaming session is already running."));
+        emit sessionFinished(0);
+        emit readyForDeletion();
+        return;
+    }
+    s_ActiveSession = this;
+    // Keep a running player alive even if its launch page leaves the QML stack.
+    setParent(QCoreApplication::instance());
+    m_SteamFramePlayer = new QProcess(this);
+    QString error;
+    if (m_SteamFrameInterrupted || !SteamFrameHandoff::prepare(*m_SteamFramePlayer,
+            m_SteamFrameProfile, *m_SteamFrameComputer, m_App, *m_Preferences, error)) {
+        finishSteamFrame(error);
+        return;
+    }
+
+    auto* player = m_SteamFramePlayer;
+    player->setProcessChannelMode(QProcess::MergedChannels);
+    connect(player, &QProcess::readyRead, this, &Session::readSteamFrameOutput);
+    connect(player, &QProcess::errorOccurred, this, [this, player](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            finishSteamFrame(tr("Could not start the Steam Frame player: %1").arg(player->errorString()));
+        }
+    });
+    connect(player, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this](int code, QProcess::ExitStatus status) {
+        readSteamFrameOutput();
+        QString error;
+        if (!m_SteamFrameInterrupted && (status == QProcess::CrashExit || (code != 0 && code != 11))) {
+            error = m_SteamFrameError;
+            if (error.isEmpty()) {
+                error = status == QProcess::CrashExit ? tr("The Steam Frame player stopped unexpectedly.") :
+                        tr("The Steam Frame player exited with code %1.").arg(code);
+            }
+        }
+        finishSteamFrame(error);
+    });
+    // Normal launcher shutdown also gives the player a chance to save its room settings.
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, player, [this, player]() {
+        if (player->state() == QProcess::NotRunning) return;
+        m_SteamFrameInterrupted = true;
+        player->terminate();
+        if (!player->waitForFinished(3000)) {
+            player->kill();
+            player->waitForFinished(1000);
+        }
+    });
+    player->start();
+}
+
+void Session::readSteamFrameOutput()
+{
+    // v1.3.4 emits this marker after the headset has a picture. Starting the
+    // process alone must not count as a successful connection in play history.
+    if (!m_SteamFramePlayer) return;
+    constexpr int MaxLine = 4096;
+    while (m_SteamFramePlayer->canReadLine() || m_SteamFramePlayer->bytesAvailable() >= MaxLine) {
+        const auto line = m_SteamFramePlayer->readLine(MaxLine).trimmed();
+        if (line == "MLXR_STREAMING" && !m_SteamFrameStreaming) {
+            m_SteamFrameStreaming = true;
+            if (m_QtWindow && WMUtils::isGamescopeDesktop()) {
+                // In XWayland Gamescope skips a transparent surface but keeps its
+                // keyboard focus. Native Wayland windows have no opacity control.
+                m_SteamFramePreviousOpacity = m_QtWindow->opacity();
+                if (QGuiApplication::platformName() == "xcb") m_QtWindow->setOpacity(0);
+                else m_QtWindow->hide();
+            }
+            emit connectionStarted();
+        }
+        else if (line.startsWith("MLXR_ERROR: ")) {
+            m_SteamFrameError = QString::fromUtf8(line.mid(sizeof("MLXR_ERROR: ") - 1));
+        }
+    }
+}
+
+void Session::finishSteamFrame(const QString& error)
+{
+    auto* player = m_SteamFramePlayer;
+    if (!player) return;
+    m_SteamFramePlayer = nullptr;
+    if (m_SteamFrameStreaming && m_QtWindow && WMUtils::isGamescopeDesktop()) {
+        if (QGuiApplication::platformName() == "xcb") m_QtWindow->setOpacity(m_SteamFramePreviousOpacity);
+        else m_QtWindow->show();
+    }
+    s_ActiveSession = nullptr;
+    s_ActiveSessionSemaphore.release();
+    player->deleteLater();
+    if (!error.isEmpty()) emit displayLaunchError(error);
+    if (m_ShouldExit) QCoreApplication::quit();
+    emit sessionFinished(0);
+    emit readyForDeletion();
+    deleteLater();
+}
+#endif
+
 void Session::start()
 {
+#ifdef HAVE_STEAM_FRAME_XR
+    if (isSteamFrameSession()) {
+        startSteamFrame();
+        return;
+    }
+#endif
     // Wait for any old session to finish cleanup
     s_ActiveSessionSemaphore.acquire();
 
@@ -2455,6 +2588,21 @@ void Session::start()
 
 void Session::interrupt()
 {
+#ifdef HAVE_STEAM_FRAME_XR
+    if (isSteamFrameSession()) {
+        // SIGINT/SIGTERM arrive on the signal thread. QProcess belongs to Qt's GUI thread.
+        if (QThread::currentThread() != thread()) {
+            QMetaObject::invokeMethod(this, "interrupt", Qt::QueuedConnection);
+            return;
+        }
+        m_SteamFrameInterrupted = true;
+        if (m_SteamFramePlayer && m_SteamFramePlayer->state() != QProcess::NotRunning) {
+            m_SteamFramePlayer->terminate();
+            QTimer::singleShot(3000, m_SteamFramePlayer, &QProcess::kill);
+        }
+        return;
+    }
+#endif
     // Stop any connection in progress
     LiInterruptConnection();
 

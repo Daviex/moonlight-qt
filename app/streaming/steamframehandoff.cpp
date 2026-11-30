@@ -1,0 +1,208 @@
+#include "steamframehandoff.h"
+#include "backend/identitymanager.h"
+#include "backend/nvcomputer.h"
+#include "backend/profilemanager.h"
+#include "settings/streamingpreferences.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+
+#include <memory>
+
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <signal.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+#endif
+
+namespace {
+const char xrSettingsKey[] = "steamFrameXR/configIni";
+
+QString tr(const char* message)
+{
+    return QCoreApplication::translate("SteamFrameHandoff", message);
+}
+
+bool writePrivateFile(const QDir& dir, const QString& name, const QByteArray& data)
+{
+    // All files are new inside the launcher's private QTemporaryDir.
+    QFile file(dir.filePath(name));
+    return file.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+           file.setPermissions(QFile::ReadOwner | QFile::WriteOwner) &&
+           file.write(data) == data.size() && file.flush();
+}
+
+bool writeHost(const QDir& dir, const NvComputer& computer, QString& uuid, QString& error)
+{
+    QReadLocker lock(&computer.lock);
+    uuid = computer.uuid;
+    // The native hosts.ini parser uses a 64-byte section ID and a 128-byte address.
+    static const QRegularExpression hostId(QStringLiteral("\\A[A-Za-z0-9_{}-]{1,63}\\z"));
+    if (!hostId.match(uuid).hasMatch() || computer.serverCert.isNull()) {
+        error = tr("Pair this PC with the active profile before starting the Steam Frame player.");
+        return false;
+    }
+
+    QStringList addresses;
+    quint16 httpPort = 0;
+    for (const NvAddress& candidate : {computer.activeAddress, computer.manualAddress, computer.localAddress,
+                                       computer.remoteAddress, computer.ipv6Address}) {
+        QString address = candidate.address();
+        if (address.startsWith('[') && address.endsWith(']')) address = address.mid(1, address.size() - 2);
+        if (address.isEmpty() || address.toUtf8().size() >= 128 || addresses.contains(address) ||
+                address.contains('\r') || address.contains('\n') || address.contains(',') || address.contains(QChar::Null)) continue;
+        const quint16 port = candidate.port() ? candidate.port() : DEFAULT_HTTP_PORT;
+        // The player stores one port for every address of a host.
+        if (addresses.isEmpty()) httpPort = port;
+        if (port == httpPort) addresses.append(address);
+    }
+    if (addresses.isEmpty()) {
+        error = tr("The selected PC has no usable address for the Steam Frame player.");
+        return false;
+    }
+
+    QString name = computer.name;
+    name.replace('\r', ' ').replace('\n', ' ').remove(QChar::Null);
+    const auto primary = addresses.takeFirst().toUtf8();
+    QByteArray host = "[" + uuid.toLatin1() + "]\nname = " + name.toUtf8() + "\naddress = " + primary + "\n";
+    // Avoid truncating an individual alternate address in the player's 256-byte array.
+    QByteArray extras;
+    for (const auto& address : addresses) {
+        const auto next = address.toUtf8();
+        if (extras.size() + next.size() + 1 >= 256) continue;
+        if (!extras.isEmpty()) extras += ',';
+        extras += next;
+    }
+    if (!extras.isEmpty()) host += "extra_addresses = " + extras + "\n";
+    if (computer.macAddress.size() == 6) host += "mac = " + computer.macAddress.toHex(':') + "\n";
+    host += "http_port = " + QByteArray::number(httpPort) + "\nhttps_port = " +
+            QByteArray::number(computer.activeHttpsPort ? computer.activeHttpsPort : DEFAULT_HTTPS_PORT) + "\ncert = server.pem\n";
+    const auto cert = computer.serverCert.toPem();
+    lock.unlock();
+    return writePrivateFile(dir, "server.pem", cert) && writePrivateFile(dir, "hosts.ini", host);
+}
+
+void savePlayerSettings(const QDir& dir, const QString& profileId, const QByteArray& previous)
+{
+    // The player keeps its screen size, position, and room preferences in config.ini.
+    // Copy back only that file. Pairing keys belong to this launch and are removed together.
+    if (ProfileManager::activeProfileId() != profileId) return;
+    QFile file(dir.filePath("config.ini"));
+    if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > 1024 * 1024) return;
+    const auto updated = file.readAll();
+    if (file.error() != QFileDevice::NoError || updated == previous) return;
+    QSettings settings;
+    ProfileManager::beginProfileSettings(settings, profileId);
+    if (settings.value(xrSettingsKey).toByteArray() == previous) settings.setValue(xrSettingsKey, updated);
+}
+}
+
+bool SteamFrameHandoff::isEnabled()
+{
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    return qgetenv("MOONLIGHT_STEAM_FRAME_XR") == "1";
+#else
+    return false;
+#endif
+}
+
+bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, const NvComputer& computer,
+                                const NvApp& app, const StreamingPreferences& prefs, QString& error)
+{
+    if (!isEnabled() || profileId.isEmpty() || profileId != ProfileManager::activeProfileId() || app.id <= 0) {
+        error = tr("The selected game and active profile are required to start a Steam Frame session.");
+        return false;
+    }
+    const QDir bundle(QCoreApplication::applicationDirPath());
+    const QFileInfo player(bundle.filePath("moonlight-xr"));
+    if (!player.isFile() || !player.isExecutable()) {
+        error = tr("The Steam Frame player is missing or not executable. Reinstall the ARM64 bundle.");
+        return false;
+    }
+    if (prefs.enableHdr || prefs.enableYUV444 ||
+            (prefs.videoCodecConfig != StreamingPreferences::VCC_AUTO &&
+             prefs.videoCodecConfig != StreamingPreferences::VCC_FORCE_H264 &&
+             prefs.videoCodecConfig != StreamingPreferences::VCC_FORCE_HEVC)) {
+        error = tr("For Steam Frame, select Automatic, H.264, or HEVC and turn off HDR and YUV 4:4:4 in the game or profile settings.");
+        return false;
+    }
+    if (prefs.width <= 0 || prefs.height <= 0 || prefs.fps <= 0 || prefs.bitrateKbps <= 0) {
+        error = tr("Select a positive resolution, frame rate, and bitrate for the Steam Frame player.");
+        return false;
+    }
+    auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtime.isEmpty()) runtime = QDir::tempPath();
+    auto state = std::make_shared<QTemporaryDir>(QDir(runtime).filePath("moonlight-frame-XXXXXX"));
+    if (!state->isValid()) {
+        error = tr("Cannot create the private Steam Frame session directory.");
+        return false;
+    }
+    const QDir dir(state->path());
+    QString uuid;
+    error = tr("Cannot write the private Steam Frame session files.");
+    if (!writeHost(dir, computer, uuid, error)) return false;
+    auto* identity = IdentityManager::get();
+    const auto uid = identity->getUniqueId();
+    static const QRegularExpression uniqueId(QStringLiteral("\\A[0-9A-Fa-f]{1,16}\\z"));
+    const auto cert = identity->getCertificate();
+    const auto key = identity->getPrivateKey();
+    if (!uniqueId.match(uid).hasMatch() || cert.isEmpty() || key.isEmpty()) {
+        error = tr("The active Moonlight profile has no usable pairing identity.");
+        return false;
+    }
+    if (!writePrivateFile(dir, "client.pem", cert) || !writePrivateFile(dir, "client.key", key) ||
+            !writePrivateFile(dir, "uniqueid", uid.toLatin1() + '\n')) return false;
+    QSettings settings;
+    ProfileManager::beginProfileSettings(settings, profileId);
+    const auto previous = settings.value(xrSettingsKey).toByteArray();
+    if (!previous.isEmpty() && !writePrivateFile(dir, "config.ini", previous)) return false;
+
+    const QString mode = QStringLiteral("%1x%2x%3").arg(prefs.width).arg(prefs.height).arg(qMin(prefs.fps, 144));
+    QStringList args{"--host", uuid, "--app", QString::number(app.id), "--mode", mode,
+                     "--bitrate", QString::number(qMin(prefs.bitrateKbps, 500000)), "--audio"};
+    switch (prefs.audioConfig) {
+    case StreamingPreferences::AC_51_SURROUND: args << "51"; break;
+    case StreamingPreferences::AC_71_SURROUND: args << "71"; break;
+    default: args << "stereo"; break;
+    }
+    if (prefs.videoCodecConfig == StreamingPreferences::VCC_FORCE_H264) args << "--h264";
+    if (prefs.videoDecoderSelection == StreamingPreferences::VDS_FORCE_SOFTWARE) args << "--sw-decode";
+    if (prefs.packetSize > 0) args << "--packet-size" << QString::number(prefs.packetSize);
+    if (!prefs.gameOptimizations) args << "--no-sops";
+    if (prefs.playAudioOnHost) args << "--local-audio";
+    args << "--exit-to-caller";
+
+    auto env = QProcessEnvironment::systemEnvironment();
+    for (const char* name : {"LD_LIBRARY_PATH", "MESA_GL_VERSION_OVERRIDE", "MESA_GLSL_VERSION_OVERRIDE",
+                             "QT_SCALE_FACTOR", "QSG_RENDER_LOOP", "QML_DISK_CACHE_PATH", "SDL_VIDEODRIVER",
+                             "SDL_VIDEO_WAYLAND_WMCLASS", "SDL_VIDEO_X11_WMCLASS", "MLXR_APP_UUID"}) env.remove(name);
+    env.insert("MLXR_CONFIG_DIR", dir.absolutePath());
+    process.setProgram(player.absoluteFilePath());
+    process.setWorkingDirectory(bundle.absolutePath());
+    process.setArguments(args);
+    process.setProcessEnvironment(env);
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const auto launcherPid = getpid();
+    process.setChildProcessModifier([launcherPid] {
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != launcherPid) _exit(1);
+    });
+#endif
+    QObject::connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), &process,
+                     [state, profileId, previous](int, QProcess::ExitStatus status) {
+        if (status == QProcess::NormalExit) savePlayerSettings(QDir(state->path()), profileId, previous);
+        state->remove();
+    });
+    QObject::connect(&process, &QProcess::errorOccurred, &process, [state](QProcess::ProcessError failure) {
+        if (failure == QProcess::FailedToStart) state->remove();
+    });
+    error.clear();
+    return true;
+}

@@ -14,6 +14,10 @@ contains(CONFIG, tests) {
     SUBDIRS += haptics
     SUBDIRS += steamcontroller
     SUBDIRS += pyrowave
+    linux:!android:contains(CONFIG, steam-frame-xr) {
+        steamFrameHandoff.file = $$PWD/steam-frame/steam-frame.pro
+        SUBDIRS += steamFrameHandoff
+    }
     SUBDIRS += profiles
     SUBDIRS += navigation
     gameSettings.subdir = game-settings

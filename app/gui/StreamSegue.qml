@@ -81,6 +81,13 @@ Item {
 
     function connectionStarted()
     {
+        if (session.steamFrameSession === true) {
+            startSessionTimer.stop()
+            launchWarningText = ""
+            spinnerReady = false
+            stageText = qsTr("Playing on Steam Frame")
+            return
+        }
         startSessionTimer.stop()
         launchWarningText = ""
 
@@ -110,6 +117,8 @@ Item {
 
     function sessionFinished(portTestResult)
     {
+        if (session && session.steamFrameSession === true && stackView.currentItem !== segue)
+            return
         startSessionTimer.stop()
         launchWarningText = ""
 
@@ -133,6 +142,8 @@ Item {
             // Show the Qt window again after streaming
             window.visible = true
 
+            if (session && session.steamFrameSession === true) window.requestActivate()
+
             // Display any launch errors. We do this after
             // the Qt UI is visible again to prevent losing
             // focus on the dialog which would impact gamepad
@@ -153,6 +164,7 @@ Item {
     }
 
     StackView.onDeactivating: {
+        if (session && session.steamFrameSession === true) session.interrupt()
         if (dockVrrPending && session) {
             session.cancelDockVrrRecovery()
             dockVrrPending = false

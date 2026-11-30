@@ -118,6 +118,15 @@ the absent QtQuick.Effects module cannot prevent loading the PC or settings page
 
 ## 1. Fundamental model
 
+The Steam Frame Linux package has a second owner for streaming. Its Qt
+launcher resolves the active profile and game preferences, then starts the
+bundled ARM64 `moonlight-xr` player. The player starts or resumes the host
+application and owns network streaming, decoding, audio, input and OpenXR
+presentation. The launcher's desktop SDL decoder checks, Pacer, and VRR
+telemetry do not measure that session. The player reports the first picture
+with `MLXR_STREAMING` and returns control to Qt on exit.
+[Steam Frame package and device checks](docs/steam-frame.md)
+
 Moonlight is the client. The host captures and encodes video, sends compressed
 frames, and receives input. The client receives and repairs packets, assembles
 compressed frames, decodes them, renders the resulting image, and submits it for

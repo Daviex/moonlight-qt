@@ -1099,6 +1099,15 @@ FocusScope {
                     editor: AutoResizingComboBox {
                     // ignore setting the index at first, and actually set it when the component is loaded
                     Component.onCompleted: {
+                        if (SystemProperties.steamFrameSession === true &&
+                                preferences.videoCodecConfig !== StreamingPreferences.VCC_FORCE_AV1) {
+                            for (var i = 0; i < codecListModel.count; ++i) {
+                                if (codecListModel.get(i).val === StreamingPreferences.VCC_FORCE_AV1) {
+                                    codecListModel.remove(i)
+                                    break
+                                }
+                            }
+                        }
                         if (SystemProperties.hasPyroWave) {
                             codecListModel.append({
                                 "text": qsTr("PyroWave (wired LAN, experimental)"),
@@ -1174,6 +1183,7 @@ FocusScope {
                     text: qsTr("Enable YUV 4:4:4")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
 
+                    enabled: SystemProperties.steamFrameSession !== true || preferences.enableYUV444
                     checked: preferences.enableYUV444
                     onToggled: {
                         // Reset only after a user changes the chroma setting.
@@ -1628,7 +1638,7 @@ FocusScope {
                     text: qsTr("Enable HDR")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
 
-                    enabled: SystemProperties.supportsHdr
+                    enabled: SystemProperties.supportsHdr || (SystemProperties.steamFrameSession === true && preferences.enableHdr)
                     checked: enabled && preferences.enableHdr
                     onToggled: {
                         if (preferences.enableHdr != checked) {

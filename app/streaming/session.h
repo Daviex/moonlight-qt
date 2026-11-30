@@ -3,8 +3,10 @@
 #include <QMap>
 #include <QSemaphore>
 #include <QQuickWindow>
+#include <QPointer>
 
 class QLocalSocket;
+class QProcess;
 
 #include <Limelight.h>
 #include <opus_multistream.h>
@@ -119,6 +121,8 @@ public:
     Q_INVOKABLE bool recoverDockVrr(QQuickWindow* window);
     Q_INVOKABLE void cancelDockVrrRecovery();
     Q_INVOKABLE bool checkSteamPerformanceOverlay(QQuickWindow* window);
+    Q_PROPERTY(bool steamFrameSession READ isSteamFrameSession CONSTANT)
+    bool isSteamFrameSession() const;
     Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();
@@ -176,6 +180,11 @@ signals:
 
 private:
     void exec();
+#ifdef HAVE_STEAM_FRAME_XR
+    void startSteamFrame();
+    void readSteamFrameOutput();
+    void finishSteamFrame(const QString& error);
+#endif
 
     bool startConnectionAsync();
 
@@ -306,6 +315,15 @@ private:
 
     std::unique_ptr<StreamingPreferences> m_Preferences;
     const StreamingPreferences::StreamVideoSettings m_RequestedVideo;
+#ifdef HAVE_STEAM_FRAME_XR
+    QString m_SteamFrameProfile;
+    std::unique_ptr<NvComputer> m_SteamFrameComputer;
+    QProcess* m_SteamFramePlayer = nullptr;
+    QString m_SteamFrameError;
+    bool m_SteamFrameStreaming = false;
+    bool m_SteamFrameInterrupted = false;
+    qreal m_SteamFramePreviousOpacity = 1.0;
+#endif
     ClientPacingWarning m_ClientPacingWarning;
     QLocalSocket* m_DockVrrSocket = nullptr;
     PresentationSettings m_PresentationSettings;
@@ -329,7 +347,7 @@ private:
     SDL_mutex* m_DecoderLock;
     bool m_AudioMuted;
     Uint32 m_FullScreenFlag;
-    QQuickWindow* m_QtWindow;
+    QPointer<QQuickWindow> m_QtWindow;
     bool m_UnexpectedTermination;
     SdlInputHandler* m_InputHandler;
     int m_MouseEmulationRefCount;
