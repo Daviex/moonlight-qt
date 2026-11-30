@@ -10,16 +10,20 @@ Item {
     property url settledArtwork: ""
     readonly property bool effectsAvailable: SystemProperties.supportsQuickEffects &&
                                              GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property bool useBlur: effectsAvailable && settledArtwork.toString().length > 0
+                                   && !Style.placeholder(settledArtwork)
+    // QtQuick.Effects is unavailable on older Qt builds, including the AppImage baseline.
+    // Resolve it separately so an unavailable effect leaves the solid backdrop in place.
+    readonly property Component blurComponent: useBlur ? Qt.createComponent("effects/ConsoleBackdropBlur.qml") : null
     clip: true
     Rectangle { anchors.fill: parent; color: Style.background }
     onArtworkChanged: settle.restart()
     Timer { id: settle; interval: StreamingPreferences.uiReducedMotion ? 0 : 150; onTriggered: backdrop.settledArtwork = backdrop.artwork }
     Loader {
+        objectName: "consoleBackdropBlur"
         anchors.fill: parent
-        active: backdrop.effectsAvailable && !Style.placeholder(backdrop.settledArtwork)
-        // QtQuick.Effects starts at Qt 6.5. Keep the optional import in a
-        // separately loaded file so Qt 6.2 can still instantiate the page.
-        source: "ConsoleBackdropEffect.qml"
+        sourceComponent: backdrop.blurComponent && backdrop.blurComponent.status === Component.Ready
+                         ? backdrop.blurComponent : null
         onLoaded: item.artwork = Qt.binding(function() { return backdrop.settledArtwork })
     }
 }

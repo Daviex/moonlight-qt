@@ -34,7 +34,6 @@ private slots:
 private:
     QVariantMap pendingOverrides() const;
     void refreshDraft();
-    static void apply(StreamingPreferences& preferences, const QVariantMap& overrides);
     static QString settingsGroup(const QString& profileId, const QString& hostUuid, int appId);
 
     QString m_ProfileId, m_HostUuid;

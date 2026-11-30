@@ -103,7 +103,9 @@ class ProfilesTest : public QObject
     const QVariantMap m_ModernLegacySettings = {
         {"vrrbufferpermille", 1750}, {"vrrtargethundredths", 9975},
         {"vrrhistoryseconds", 240}, {"vrrtoleranceus", 750},
-        {"vrrtimingpresetrevision", 4}, {"absorbvrrmicrostutter", true},
+        {"vrrtimingpresetrevision", 4}, {"ultralowlatencyvrr", true}, {"customfps", true},
+        {"steamperformanceoverlaywarning", false}, {"ui/lastHostUuid", "legacy-host"},
+        {"stream/appVideo/legacy-host/12", QVariantMap{{"fps", 75}}},
         {"highperformancegpupower", true}, {"hidevrrbufferwarnings", true},
         {"pyrowavepacembps", 450}, {"showframetimegraph", true},
         {"steamcontrollerdriver", false}, {"steamcontrollermotion", false},
@@ -202,7 +204,9 @@ private slots:
         QCOMPARE(preferences->vrrTargetHundredths(), 9975);
         QCOMPARE(preferences->vrrHistorySeconds(), 240);
         QCOMPARE(preferences->vrrToleranceUs(), 750);
-        QVERIFY(preferences->absorbVrrMicrostutter);
+        QVERIFY(preferences->ultraLowLatencyVrr);
+        QVERIFY(preferences->customFps);
+        QVERIFY(!preferences->steamPerformanceOverlayWarning);
         QVERIFY(preferences->highPerformanceGpuPower);
         QVERIFY(preferences->hideVrrBufferWarnings);
         QVERIFY(preferences->showFrametimeGraph);

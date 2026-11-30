@@ -5,8 +5,11 @@ import QtQuick.Window 2.2
 import SdlGamepadKeyNavigation 1.0
 import Session 1.0
 import SystemProperties 1.0
+import StreamingPreferences 1.0
 
 Item {
+    id: segue
+    property bool dockVrrPending: false
     property Session session
     property string appName
     property string stageText : isResume ? qsTr("Resuming %1...").arg(appName) :
@@ -101,6 +104,10 @@ Item {
     }
 
     StackView.onDeactivating: {
+        if (dockVrrPending && session) {
+            session.cancelDockVrrRecovery()
+            dockVrrPending = false
+        }
         // Show the toolbar again when popped off the stack
         toolBar.visible = true
 
@@ -113,6 +120,14 @@ Item {
         toolBar.visible = false
 
         // Hook up our signals
+        session.steamPerformanceOverlayChecked.connect(function(off) {
+            if (stackView.currentItem !== segue) return
+            if (off) {
+                hintText.text = qsTr("Steam Performance Overlay is off. VRR may not work because of Gamescope bugs. Set the overlay to level 1 or higher.")
+                startSessionTimer.interval = 3500
+            }
+            startSessionTimer.start()
+        })
         session.stageStarting.connect(stageStarting)
         session.stageFailed.connect(stageFailed)
         session.connectionStarted.connect(connectionStarted)
@@ -126,7 +141,14 @@ Item {
         SystemProperties.waitForAsyncLoad()
 
         // Kick off the stream
-        streamLoader.active = true
+        session.dockVrrChecked.connect(function() {
+            if (!dockVrrPending || stackView.currentItem !== segue) return
+            dockVrrPending = false
+            streamLoader.active = true
+        })
+        dockVrrPending = session.recoverDockVrr(window)
+        if (dockVrrPending) stageText = qsTr("Checking dock VRR…")
+        else streamLoader.active = true
     }
 
     Timer {
@@ -193,8 +215,8 @@ Item {
                 startSessionTimer.interval = toast.timeout + 500;
             }
 
-            // Start the timer to wait for toasts (or start the session immediately)
-            startSessionTimer.start()
+            if (!StreamingPreferences.steamPerformanceOverlayWarning || !session.checkSteamPerformanceOverlay(window))
+                startSessionTimer.start()
         }
 
         sourceComponent: Item {}

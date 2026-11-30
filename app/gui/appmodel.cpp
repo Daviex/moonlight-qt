@@ -64,6 +64,12 @@ void AppModel::initialize(ComputerManager* computerManager, int computerIndex, b
         return;
     }
     m_Computer = computers.at(computerIndex);
+    connect(StreamingPreferences::get(), &StreamingPreferences::appVideoOverridesChanged, this,
+            [this](const QString& hostUuid, int appId) {
+        if (!m_Computer || m_Computer->uuid != hostUuid) return;
+        const int row = indexOfApp(appId);
+        if (row >= 0) emit dataChanged(index(row), index(row), {CustomStreamingSettingsRole});
+    });
     m_CurrentGameId = m_Computer->currentGameId;
     m_ShowHiddenGames = showHiddenGames;
 
@@ -135,10 +141,6 @@ GameStreamingSettings* AppModel::createGameSettings(int appId)
     connect(m_ComputerManager, &ComputerManager::hostRemoved, editor, [editor, hostUuid](const QString& uuid) {
         if (uuid == hostUuid) editor->invalidate();
     });
-    connect(editor, &GameStreamingSettings::saved, this, [this, appId]() {
-        const int row = indexOfApp(appId);
-        if (row >= 0) emit dataChanged(index(row), index(row), {CustomStreamingSettingsRole});
-    });
     return editor;
 }
 
@@ -146,9 +148,7 @@ bool AppModel::removeGameSettings(int appId)
 {
     const int row = indexOfApp(appId);
     if (!m_Computer || row < 0) return false;
-    const bool removed = GameStreamingSettings::remove(m_ComputerManager->profileId(), m_Computer->uuid, appId);
-    if (removed) emit dataChanged(index(row), index(row), {CustomStreamingSettingsRole});
-    return removed;
+    return GameStreamingSettings::remove(m_ComputerManager->profileId(), m_Computer->uuid, appId);
 }
 
 int AppModel::getDirectLaunchAppIndex()
@@ -494,7 +494,7 @@ void AppModel::handleComputerStateChanged(NvComputer* computer)
     }
 }
 
-void AppModel::handleBoxArtLoaded(NvComputer* computer, NvApp app, QUrl /* image */)
+void AppModel::handleBoxArtLoaded(NvComputer* computer, NvApp app, QUrl image)
 {
     if (!m_Computer || computer != m_Computer) {
         return;
@@ -508,6 +508,7 @@ void AppModel::handleBoxArtLoaded(NvComputer* computer, NvApp app, QUrl /* image
         emit dataChanged(createIndex(index, 0),
                          createIndex(index, 0),
                          QVector<int>() << BoxArtRole);
+        emit artworkAvailable(app.id, image);
     }
     else {
         qWarning() << "App not found for box art callback:" << app.name;

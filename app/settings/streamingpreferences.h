@@ -1,17 +1,28 @@
 #pragma once
 
 #include <QObject>
+#include <QSize>
 #include <QQmlEngine>
 #include <QVariantList>
 #include <QVariantMap>
 #include <memory>
 #include "vrrtimingoptions.h"
 
+class QSettings;
+
 class StreamingPreferences : public QObject
 {
     Q_OBJECT
 
 public:
+    struct StreamVideoSettings {
+        QSize resolution;
+        int fps;
+        int bitrateKbps;
+        bool hdr;
+        bool bitrateOverridden;
+    };
+
     static StreamingPreferences* get(QQmlEngine *qmlEngine = nullptr);
 
     Q_INVOKABLE static int
@@ -45,6 +56,11 @@ public:
     static QVariantMap validatedGameValues(const QVariantMap& values);
     static QVariantList gameSettingGroups();
     void applyGameValues(const QVariantMap& values);
+    void applyGameOverrides(const QVariantMap& overrides);
+    // The caller supplies settings already scoped to a profile.
+    static QString gameSettingsGroup(const QString& hostUuid, int appId);
+    static QVariantMap readGameOverrides(QSettings& settings, const QString& hostUuid, int appId);
+    static bool writeGameOverrides(QSettings& settings, const QString& hostUuid, int appId, const QVariantMap& values);
 
     enum AudioConfig
     {
@@ -175,20 +191,23 @@ public:
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
+    Q_PROPERTY(bool customFps MEMBER customFps NOTIFY displayModeChanged)
     Q_PROPERTY(int bitrateKbps MEMBER bitrateKbps NOTIFY bitrateChanged)
     // Calibrated PyroWave frame pace (0 = let the host choose); see PyroWaveLink::searchPace.
     Q_PROPERTY(int pyroWavePaceMbps MEMBER pyroWavePaceMbps NOTIFY bitrateChanged)
-    Q_PROPERTY(bool unlockBitrate MEMBER unlockBitrate NOTIFY unlockBitrateChanged)
     Q_PROPERTY(bool autoAdjustBitrate MEMBER autoAdjustBitrate NOTIFY autoAdjustBitrateChanged)
     Q_PROPERTY(bool enableVsync MEMBER enableVsync NOTIFY enableVsyncChanged)
     Q_PROPERTY(bool enableVrr MEMBER enableVrr NOTIFY enableVrrChanged)
+    Q_PROPERTY(bool benqGr10VrrRestart READ benqGr10VrrRestart WRITE setBenqGr10VrrRestart NOTIFY benqGr10VrrRestartChanged)
+    bool benqGr10VrrRestart() const;
+    void setBenqGr10VrrRestart(bool enabled);
+    Q_PROPERTY(bool ultraLowLatencyVrr MEMBER ultraLowLatencyVrr NOTIFY ultraLowLatencyVrrChanged)
     Q_PROPERTY(int vrrLatencyMode MEMBER vrrLatencyMode NOTIFY vrrLatencyModeChanged)
     Q_PROPERTY(int vrrBufferPerMille READ vrrBufferPerMille WRITE setVrrBufferPerMille NOTIFY vrrTimingChanged)
     Q_PROPERTY(int vrrTargetHundredths READ vrrTargetHundredths WRITE setVrrTargetHundredths NOTIFY vrrTimingChanged)
     Q_PROPERTY(int vrrHistorySeconds READ vrrHistorySeconds WRITE setVrrHistorySeconds NOTIFY vrrTimingChanged)
     Q_PROPERTY(int vrrToleranceUs READ vrrToleranceUs WRITE setVrrToleranceUs NOTIFY vrrTimingChanged)
     Q_PROPERTY(bool smoothVrrFrameTiming MEMBER smoothVrrFrameTiming NOTIFY smoothVrrFrameTimingChanged)
-    Q_PROPERTY(bool absorbVrrMicrostutter MEMBER absorbVrrMicrostutter NOTIFY absorbVrrMicrostutterChanged)
     Q_PROPERTY(bool highPerformanceGpuPower MEMBER highPerformanceGpuPower NOTIFY highPerformanceGpuPowerChanged)
     Q_PROPERTY(bool traceVrrFrames MEMBER traceVrrFrames NOTIFY traceVrrFramesChanged)
     Q_PROPERTY(bool exportingDiagnostics MEMBER m_ExportingDiagnostics NOTIFY diagnosticsChanged)
@@ -202,6 +221,7 @@ public:
     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
     Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
     Q_PROPERTY(bool connectionWarnings MEMBER connectionWarnings NOTIFY connectionWarningsChanged)
+    Q_PROPERTY(bool steamPerformanceOverlayWarning MEMBER steamPerformanceOverlayWarning NOTIFY steamPerformanceOverlayWarningChanged)
     Q_PROPERTY(bool hideVrrBufferWarnings MEMBER hideVrrBufferWarnings NOTIFY hideVrrBufferWarningsChanged)
     Q_PROPERTY(bool configurationWarnings MEMBER configurationWarnings NOTIFY configurationWarningsChanged)
     Q_PROPERTY(bool richPresence MEMBER richPresence NOTIFY richPresenceChanged)
@@ -224,6 +244,9 @@ public:
     Q_INVOKABLE int selectedUiApp(const QString& hostUuid) const;
     Q_INVOKABLE QVariantList recentUiApps(const QString& hostUuid) const;
     Q_INVOKABLE void recordUiPlay(const QString& hostUuid, int appId);
+    Q_INVOKABLE QVariantMap appVideoOverrides(const QString& hostUuid, int appId) const;
+    Q_INVOKABLE void saveAppVideoOverrides(const QString& hostUuid, int appId, const QVariantMap& overrides);
+    StreamVideoSettings videoSettingsForApp(const QString& hostUuid, int appId) const;
     Q_PROPERTY(UIDisplayMode uiDisplayMode MEMBER uiDisplayMode NOTIFY uiDisplayModeChanged)
     Q_PROPERTY(int uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(bool swapMouseButtons MEMBER swapMouseButtons NOTIFY mouseButtonsChanged)
@@ -249,27 +272,25 @@ public:
     Q_INVOKABLE void exportLatestDiagnostics();
     void setDiagnosticsStatus(const QString& message);
 
-    // Rate choices are advisory; toggling VRR never rewrites the saved FPS
-    // preference.
-    Q_INVOKABLE QVariantList getFpsChoices(const QVariantList& refreshRates) const;
+    // Return the available presets and any saved custom rate.
+    Q_INVOKABLE QVariantList getFpsChoices(const QVariantList& refreshRates, int fpsLimit = 0) const;
+    Q_INVOKABLE int fpsAfterVrrToggle(int refreshHz, bool enabled) const;
 
     // Directly accessible members for preferences
     int width = 0;
     int height = 0;
     int fps = 0;
+    bool customFps = false;
     int bitrateKbps = 0;
-    bool unlockBitrate = false;
     bool autoAdjustBitrate = false;
     bool enableVsync = false;
     bool enableVrr = false;
+    bool ultraLowLatencyVrr = false;
     int vrrLatencyMode = VLM_BALANCED;
     // Re-present the last frame inside a host gap longer than the panel's
     // adaptive-refresh floor, so the panel never engages its own
     // low-framerate compensation.
     bool smoothVrrFrameTiming = false;
-    // Holds a standing presentation reserve so Reduce judder can even out
-    // late host frames; applies only while smoothVrrFrameTiming is set.
-    bool absorbVrrMicrostutter = false;
     bool highPerformanceGpuPower = false;
     bool traceVrrFrames = false;
     bool gameOptimizations = false;
@@ -281,6 +302,7 @@ public:
     bool absoluteTouchMode = false;
     bool framePacing = false;
     bool connectionWarnings = false;
+    bool steamPerformanceOverlayWarning = true;
     bool hideVrrBufferWarnings = false;
     bool configurationWarnings = false;
     bool richPresence = false;
@@ -329,14 +351,13 @@ private:
 signals:
     void displayModeChanged();
     void bitrateChanged();
-    void unlockBitrateChanged();
     void autoAdjustBitrateChanged();
     void enableVsyncChanged();
     void enableVrrChanged();
+    void ultraLowLatencyVrrChanged();
     void vrrLatencyModeChanged();
     void vrrTimingChanged();
     void smoothVrrFrameTimingChanged();
-    void absorbVrrMicrostutterChanged();
     void highPerformanceGpuPowerChanged();
     void traceVrrFramesChanged();
     void diagnosticsChanged();
@@ -358,9 +379,11 @@ signals:
     void uiPreferencesChanged();
     void uiControllerFullscreenChanged();
     void recentUiAppsChanged(QString hostUuid);
+    void appVideoOverridesChanged(const QString& hostUuid, int appId);
     void windowModeChanged();
     void framePacingChanged();
     void connectionWarningsChanged();
+    void steamPerformanceOverlayWarningChanged();
     void hideVrrBufferWarningsChanged();
     void configurationWarningsChanged();
     void richPresenceChanged();
@@ -378,6 +401,7 @@ signals:
     void keepAwakeChanged();
     void languageChanged();
     void rendererSelectionChanged();
+    void benqGr10VrrRestartChanged();
 
 private:
     explicit StreamingPreferences(QQmlEngine *qmlEngine, bool transient = false);
@@ -386,6 +410,7 @@ private:
 
     QQmlEngine* m_QmlEngine;
     bool m_Transient = false;
+    bool m_TransientDockRestart = false;
     bool m_ExportingDiagnostics = false;
     QString m_DiagnosticsStatus;
 };

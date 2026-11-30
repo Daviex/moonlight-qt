@@ -13,6 +13,7 @@ namespace {
 QStringList groupKeys(const QString& key)
 {
     if (key == "width") return {"width", "height"};
+    if (key == "fps") return {"fps", "customfps"};
     if (key == "bitrate") return {"autoadjustbitrate", "bitrate"};
     if (key == "vrrlatencymode") return {"vrrlatencymode", "vrrbufferpermille",
         "vrrtargethundredths", "vrrhistoryseconds", "vrrtoleranceus"};
@@ -23,8 +24,8 @@ QStringList groupKeys(const QString& key)
 QString GameStreamingSettings::settingsGroup(const QString& profileId, const QString& hostUuid, int appId)
 {
     static const QRegularExpression segment("\\A[a-zA-Z0-9_{}-]+\\z");
-    if (!segment.match(profileId).hasMatch() || !segment.match(hostUuid).hasMatch() || appId <= 0) return {};
-    return QString("gameStreamingSettings/%1/%2").arg(hostUuid).arg(appId);
+    if (!segment.match(profileId).hasMatch()) return {};
+    return StreamingPreferences::gameSettingsGroup(hostUuid, appId);
 }
 
 QVariantMap GameStreamingSettings::load(const QString& profileId, const QString& hostUuid, int appId)
@@ -33,32 +34,14 @@ QVariantMap GameStreamingSettings::load(const QString& profileId, const QString&
     if (group.isEmpty()) return {};
     QSettings settings;
     ProfileManager::beginProfileSettings(settings, profileId);
-    settings.beginGroup(group);
-    QVariantMap values;
-    for (const auto& key : settings.childKeys()) values.insert(key, settings.value(key));
-    return StreamingPreferences::validatedGameValues(values);
-}
-
-void GameStreamingSettings::apply(StreamingPreferences& preferences, const QVariantMap& overrides)
-{
-    const bool wasPyroWave = preferences.videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE;
-    preferences.applyGameValues(overrides);
-    const bool isPyroWave = preferences.videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE;
-    const bool videoChanged = overrides.contains("width") || overrides.contains("fps") ||
-        overrides.contains("yuv444") || overrides.contains("autoadjustbitrate") ||
-        (overrides.contains("videocfg") && (wasPyroWave || isPyroWave)) ||
-        (overrides.contains("hdr") && isPyroWave);
-    // Unrelated overrides must not normalize an otherwise unchanged profile.
-    if (preferences.autoAdjustBitrate && videoChanged) {
-        preferences.bitrateKbps = preferences.getEffectiveDefaultBitrate();
-    }
+    return StreamingPreferences::readGameOverrides(settings, hostUuid, appId);
 }
 
 std::unique_ptr<StreamingPreferences> GameStreamingSettings::resolve(const StreamingPreferences& base,
     const QString& profileId, const QString& hostUuid, int appId)
 {
     auto preferences = base.createTransientCopy();
-    apply(*preferences, load(profileId, hostUuid, appId));
+    preferences->applyGameOverrides(load(profileId, hostUuid, appId));
     return preferences;
 }
 
@@ -134,7 +117,7 @@ void GameStreamingSettings::refreshDraft()
 {
     const QSignalBlocker blocker(m_Draft.get());
     m_Draft->applyGameValues(m_Base->gameValues());
-    apply(*m_Draft, m_Overrides);
+    m_Draft->applyGameOverrides(m_Overrides);
     m_Baseline = m_Draft->gameValues();
     m_LastObserved = m_Baseline;
     m_EditedFields.clear();
@@ -156,21 +139,26 @@ bool GameStreamingSettings::save()
     if (pending == m_SavedOverrides) return true;
     QSettings settings;
     ProfileManager::beginProfileSettings(settings, m_ProfileId);
-    const auto group = settingsGroup(m_ProfileId, m_HostUuid, m_AppId);
-    settings.remove(group);
-    settings.beginGroup(group);
-    for (auto it = pending.cbegin(); it != pending.cend(); ++it) settings.setValue(it.key(), it.value());
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
+    // A quick editor or another open draft may have changed an unrelated group.
+    auto merged = StreamingPreferences::readGameOverrides(settings, m_HostUuid, m_AppId);
+    for (const auto& group : StreamingPreferences::gameSettingGroups()) {
+        const auto keys = groupKeys(group.toMap().value("key").toString());
+        bool changed = false;
+        for (const auto& key : keys) changed |= pending.value(key) != m_SavedOverrides.value(key);
+        if (!changed) continue;
+        for (const auto& key : keys) {
+            if (pending.contains(key)) merged.insert(key, pending.value(key));
+            else merged.remove(key);
+        }
+    }
+    if (!StreamingPreferences::writeGameOverrides(settings, m_HostUuid, m_AppId, merged)) {
         qWarning() << "Unable to save per-game streaming settings";
         return false;
     }
-    m_Overrides = m_SavedOverrides = pending;
-    m_Baseline = m_Draft->gameValues();
-    m_LastObserved = m_Baseline;
-    m_EditedFields.clear();
+    m_Overrides = m_SavedOverrides = merged;
+    refreshDraft();
+    emit StreamingPreferences::get()->appVideoOverridesChanged(m_HostUuid, m_AppId);
     emit saved();
-    emit draftChanged();
     return true;
 }
 
@@ -180,9 +168,9 @@ bool GameStreamingSettings::remove(const QString& profileId, const QString& host
     if (group.isEmpty()) return false;
     QSettings settings;
     ProfileManager::beginProfileSettings(settings, profileId);
-    settings.remove(group);
-    settings.sync();
-    return settings.status() == QSettings::NoError;
+    if (!StreamingPreferences::writeGameOverrides(settings, hostUuid, appId, {})) return false;
+    if (profileId == ProfileManager::activeProfileId()) emit StreamingPreferences::get()->appVideoOverridesChanged(hostUuid, appId);
+    return true;
 }
 
 void GameStreamingSettings::removeHost(const QString& profileId, const QString& hostUuid)
@@ -191,4 +179,5 @@ void GameStreamingSettings::removeHost(const QString& profileId, const QString& 
     QSettings settings;
     ProfileManager::beginProfileSettings(settings, profileId);
     settings.remove("gameStreamingSettings/" + hostUuid);
+    settings.remove("stream/appVideo/" + hostUuid);
 }

@@ -5,6 +5,7 @@
 #include "pacertelemetry.h"
 #include "vrr/vrrtypes.h"
 
+#include <QHash>
 #include <QQueue>
 #include <QMutex>
 #include <QWaitCondition>
@@ -52,7 +53,9 @@ public:
     // Only the active VRR worker consumes the decoder-facing pacing metadata.
     void submitFrame(PacedFrame&& frame);
 
-    void submitFrame(AVFrame* frame);
+    void submitFrame(AVFrame* frame, uint64_t captureStartHostUs = 0);
+
+    CaptureLatencyStats captureLatencyStats() const;
 
     bool isVrrActive() const;
 
@@ -62,7 +65,7 @@ public:
                     bool smoothVrrFrameTiming = true,
                     const QString& calibrationKey = QString(),
                     int vrrLatencyMode = 0, VrrTimingOptions vrrTimingOptions = {},
-                    bool absorbVrrMicrostutter = false);
+                    bool ultraLowLatencyVrr = false);
 
     void notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info);
 
@@ -83,6 +86,8 @@ private:
 
     void dropFrameForEnqueue(QQueue<AVFrame*>& queue);
 
+    // Owned by the same lock as the legacy frame queues.
+    QHash<AVFrame*, uint64_t> m_LegacyCaptureStarts;
     QQueue<AVFrame*> m_RenderQueue;
     QQueue<AVFrame*> m_PacingQueue;
     QQueue<int> m_PacingQueueHistory;

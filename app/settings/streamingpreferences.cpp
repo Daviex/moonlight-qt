@@ -6,6 +6,7 @@
 #include "diagnostics/diagnosticcapture.h"
 
 #include <QSettings>
+#include <QRegularExpression>
 #include <QTranslator>
 #include <QCoreApplication>
 #include <QLocale>
@@ -27,16 +28,15 @@
 #define SER_HEIGHT "height"
 #define SER_FPS "fps"
 #define SER_BITRATE "bitrate"
-#define SER_UNLOCK_BITRATE "unlockbitrate"
 #define SER_AUTOADJUSTBITRATE "autoadjustbitrate"
 #define SER_FULLSCREEN "fullscreen"
 #define SER_VSYNC "vsync"
 #define SER_ENABLEVRR "enablevrr"
+#define SER_BENQ_GR10_RESTART "benqgr10vrrrestart"
 #define SER_VRRLATENCYFIX "vrrlatencyfix"
 #define SER_VRRLATENCYMODE "vrrlatencymode"
 #define SER_VRRTIMINGPRESETREVISION "vrrtimingpresetrevision"
 #define SER_SMOOTHVRRFRAMETIMING "smoothvrrframetiming"
-#define SER_ABSORBVRRMICROSTUTTER "absorbvrrmicrostutter"
 #define SER_HIGHPERFORMANCEGPUPOWER "highperformancegpupower"
 #define SER_TRACEVRRFRAMES "tracevrrframes"
 #define SER_GAMEOPTS "gameopts"
@@ -55,6 +55,7 @@
 #define SER_STARTWINDOWED "startwindowed"
 #define SER_FRAMEPACING "framepacing"
 #define SER_CONNWARNINGS "connwarnings"
+#define SER_STEAMOVERLAYWARNING "steamperformanceoverlaywarning"
 #define SER_HIDEVRRBUFFERWARNINGS "hidevrrbufferwarnings"
 #define SER_CONFWARNINGS "confwarnings"
 #define SER_UIDISPLAYMODE "uidisplaymode"
@@ -87,7 +88,7 @@
 #define SER_RENDERER "renderer"
 
 #define CURRENT_DEFAULT_VER 2
-#define CURRENT_VRR_TIMING_PRESET_REVISION 4
+#define CURRENT_VRR_TIMING_PRESET_REVISION 5
 
 static StreamingPreferences* s_GlobalPrefs;
 
@@ -114,7 +115,6 @@ const GameField gameFields[] = {
     {SER_FPS, "fps", QT_TRANSLATE_NOOP("GameStreamingSettings", "Frame rate")},
     {SER_BITRATE, "bitrateKbps", QT_TRANSLATE_NOOP("GameStreamingSettings", "Video bitrate")},
     {SER_AUTOADJUSTBITRATE, "autoAdjustBitrate", nullptr},
-    {SER_UNLOCK_BITRATE, "unlockBitrate", QT_TRANSLATE_NOOP("GameStreamingSettings", "Bitrate limit")},
     {SER_VSYNC, "enableVsync", QT_TRANSLATE_NOOP("GameStreamingSettings", "V-Sync")},
     {SER_ENABLEVRR, "enableVrr", QT_TRANSLATE_NOOP("GameStreamingSettings", "Variable refresh rate")},
     {SER_VRRLATENCYMODE, "vrrLatencyMode", QT_TRANSLATE_NOOP("GameStreamingSettings", "VRR latency mode")},
@@ -123,7 +123,8 @@ const GameField gameFields[] = {
     {"vrrhistoryseconds", "vrrHistorySeconds", nullptr},
     {"vrrtoleranceus", "vrrToleranceUs", nullptr},
     {SER_SMOOTHVRRFRAMETIMING, "smoothVrrFrameTiming", QT_TRANSLATE_NOOP("GameStreamingSettings", "VRR frame timing")},
-    {SER_ABSORBVRRMICROSTUTTER, "absorbVrrMicrostutter", QT_TRANSLATE_NOOP("GameStreamingSettings", "Absorb microstutter")},
+    {"ultralowlatencyvrr", "ultraLowLatencyVrr", QT_TRANSLATE_NOOP("GameStreamingSettings", "Ultra Low Latency VRR")},
+    {"customfps", "customFps", nullptr},
     {SER_HIGHPERFORMANCEGPUPOWER, "highPerformanceGpuPower", QT_TRANSLATE_NOOP("GameStreamingSettings", "High performance GPU power")},
     {SER_FRAMEPACING, "framePacing", QT_TRANSLATE_NOOP("GameStreamingSettings", "Frame pacing")},
     {SER_WINDOWMODE, "windowMode", QT_TRANSLATE_NOOP("GameStreamingSettings", "Display mode")},
@@ -222,7 +223,7 @@ QVariantMap StreamingPreferences::validatedGameValues(const QVariantMap& values)
             else if (QString::fromLatin1(field.key) == "vrrbufferpermille") ok = ok && number >= 250 && number <= 4000;
             else if (QString::fromLatin1(field.key) == "vrrtargethundredths") ok = ok && number >= 9000 && number <= 9999;
             else if (QString::fromLatin1(field.key) == "vrrhistoryseconds") ok = ok && number >= 10 && number <= 300;
-            else if (QString::fromLatin1(field.key) == "vrrtoleranceus") ok = ok && number >= 250 && number <= 2000 && number % 250 == 0;
+            else if (QString::fromLatin1(field.key) == "vrrtoleranceus") ok = ok && number == VrrTimingOptions::resolvedTolerance(number);
             else if (QString::fromLatin1(field.key) == SER_PYROWAVEPACE) ok = ok && number >= 0 && number <= 10000;
             else if (QString::fromLatin1(field.key) == SER_STEAMCONTROLLERRUMBLEHOLD) ok = ok && number >= 0 && number <= 10000;
             else if (QString::fromLatin1(field.key) == SER_STEAMCONTROLLERHAPTICBOOST) ok = ok && (number == 0 || number == 6 || number == 12 || number == 20);
@@ -237,6 +238,7 @@ QVariantMap StreamingPreferences::validatedGameValues(const QVariantMap& values)
         }
         if (!ok) qWarning() << "Ignoring invalid per-game streaming setting:" << field.key;
     }
+    if (!valid.contains(SER_FPS)) valid.remove("customfps");
     if (valid.contains(SER_WIDTH) != valid.contains(SER_HEIGHT)) {
         valid.remove(SER_WIDTH);
         valid.remove(SER_HEIGHT);
@@ -314,6 +316,9 @@ void StreamingPreferences::reload()
 
         // Native VRR always permits tearing. Remove retired timing selectors
         // only from the selected profile.
+        storedSettings.remove(QStringLiteral("unlockbitrate"));
+        storedSettings.remove(QStringLiteral("vrrallowtearing"));
+        storedSettings.remove(QStringLiteral("absorbvrrmicrostutter"));
         storedSettings.remove(QStringLiteral("allowvrrtearing"));
         storedSettings.remove(QStringLiteral("vrrdiagnosticmode"));
         storedSettings.remove(QStringLiteral("experimentaldxgiwaitable"));
@@ -349,17 +354,13 @@ void StreamingPreferences::reload()
     width = settings.value(SER_WIDTH, 1920).toInt();
     height = settings.value(SER_HEIGHT, 1080).toInt();
     fps = settings.value(SER_FPS, 60).toInt();
+    customFps = settings.value("customfps", false).toBool();
     enableYUV444 = settings.value(SER_YUV444, false).toBool();
     bitrateKbps = settings.value(SER_BITRATE, getDefaultBitrate(width, height, fps, enableYUV444)).toInt();
-    unlockBitrate = settings.value(SER_UNLOCK_BITRATE, false).toBool();
     autoAdjustBitrate = settings.value(SER_AUTOADJUSTBITRATE, true).toBool();
     enableVsync = settings.value(SER_VSYNC, true).toBool();
     enableVrr = settings.value(SER_ENABLEVRR, false).toBool();
-    // Waitable DXGI is the Windows VRR default, independent of the retired opt-in.
-    settings.remove(QStringLiteral("experimentaldxgiwaitable"));
-    // VRR adaptive presentation always requires tearing permission. Remove
-    // the retired override so stale profiles cannot disable native VRR.
-    settings.remove(QStringLiteral("allowvrrtearing"));
+    ultraLowLatencyVrr = settings.value("ultralowlatencyvrr", false).toBool();
     vrrLatencyMode = VLM_BALANCED;
     bool haveSavedVrrLatencyMode = false;
     if (settings.contains(SER_VRRLATENCYMODE)) {
@@ -386,7 +387,11 @@ void StreamingPreferences::reload()
         // Saved presets had no separate preset/custom marker. Migrate only
         // the complete old tuple for the explicitly saved mode; any edited
         // value makes it custom and must survive the new preset defaults.
-        const VrrTimingOptions previousPreset = savedPresetRevision == 3 ?
+        const VrrTimingOptions previousPreset = savedPresetRevision == 4 ?
+            (vrrLatencyMode == VLM_LOW_LATENCY ? VrrTimingOptions{500, 9900, 60, 500} :
+             vrrLatencyMode == VLM_SMOOTH ? VrrTimingOptions{2000, 9995, 300, 500} :
+                                          VrrTimingOptions{1000, 9950, 120, 500}) :
+            savedPresetRevision == 3 ?
             (vrrLatencyMode == VLM_LOW_LATENCY ? VrrTimingOptions{500, 9900, 60, 500} :
              vrrLatencyMode == VLM_SMOOTH ? VrrTimingOptions{4000, 9995, 300, 500} :
                                           VrrTimingOptions{1000, 9950, 120, 500}) :
@@ -412,7 +417,6 @@ void StreamingPreferences::reload()
         // profile. Loading a snapshot must not create settings on its own.
     }
     smoothVrrFrameTiming = settings.value(SER_SMOOTHVRRFRAMETIMING, true).toBool();
-    absorbVrrMicrostutter = settings.value(SER_ABSORBVRRMICROSTUTTER, false).toBool();
     highPerformanceGpuPower = settings.value(SER_HIGHPERFORMANCEGPUPOWER, false).toBool();
     traceVrrFrames = settings.value(SER_TRACEVRRFRAMES, false).toBool();
     gameOptimizations = settings.value(SER_GAMEOPTS, true).toBool();
@@ -424,6 +428,7 @@ void StreamingPreferences::reload()
     absoluteTouchMode = settings.value(SER_ABSTOUCHMODE, true).toBool();
     framePacing = settings.value(SER_FRAMEPACING, false).toBool();
     connectionWarnings = settings.value(SER_CONNWARNINGS, true).toBool();
+    steamPerformanceOverlayWarning = settings.value(SER_STEAMOVERLAYWARNING, true).toBool();
     hideVrrBufferWarnings = settings.value(SER_HIDEVRRBUFFERWARNINGS, false).toBool();
     configurationWarnings = settings.value(SER_CONFWARNINGS, true).toBool();
     richPresence = settings.value(SER_RICHPRESENCE, true).toBool();
@@ -640,6 +645,20 @@ QString StreamingPreferences::getSuffixFromLanguage(StreamingPreferences::Langua
     }
 }
 
+bool StreamingPreferences::benqGr10VrrRestart() const
+{
+    return m_Transient ? m_TransientDockRestart : QSettings().value(SER_BENQ_GR10_RESTART, false).toBool();
+}
+
+void StreamingPreferences::setBenqGr10VrrRestart(bool enabled)
+{
+    if (enabled != benqGr10VrrRestart()) {
+        if (m_Transient) m_TransientDockRestart = enabled;
+        else QSettings().setValue(SER_BENQ_GR10_RESTART, enabled);
+        emit benqGr10VrrRestartChanged();
+    }
+}
+
 void StreamingPreferences::save()
 {
     if (m_Transient || !ProfileManager::hasActiveProfile()) {
@@ -652,11 +671,12 @@ void StreamingPreferences::save()
     settings.setValue(SER_WIDTH, width);
     settings.setValue(SER_HEIGHT, height);
     settings.setValue(SER_FPS, fps);
+    settings.setValue("customfps", customFps);
     settings.setValue(SER_BITRATE, bitrateKbps);
-    settings.setValue(SER_UNLOCK_BITRATE, unlockBitrate);
     settings.setValue(SER_AUTOADJUSTBITRATE, autoAdjustBitrate);
     settings.setValue(SER_VSYNC, enableVsync);
     settings.setValue(SER_ENABLEVRR, enableVrr);
+    settings.setValue("ultralowlatencyvrr", ultraLowLatencyVrr);
     settings.setValue(SER_VRRLATENCYMODE, vrrLatencyMode);
     settings.setValue(SER_VRRTIMINGPRESETREVISION, CURRENT_VRR_TIMING_PRESET_REVISION);
     settings.setValue("vrrbufferpermille", vrrBufferPerMille());
@@ -668,7 +688,6 @@ void StreamingPreferences::save()
     settings.remove("gamescoperepaint");
     settings.remove("gamescopeforcecomposition");
     settings.setValue(SER_SMOOTHVRRFRAMETIMING, smoothVrrFrameTiming);
-    settings.setValue(SER_ABSORBVRRMICROSTUTTER, absorbVrrMicrostutter);
     settings.setValue(SER_HIGHPERFORMANCEGPUPOWER, highPerformanceGpuPower);
     settings.setValue(SER_TRACEVRRFRAMES, traceVrrFrames);
     settings.remove("v2queue"); // The interval queue is now the production policy.
@@ -681,6 +700,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_ABSTOUCHMODE, absoluteTouchMode);
     settings.setValue(SER_FRAMEPACING, framePacing);
     settings.setValue(SER_CONNWARNINGS, connectionWarnings);
+    settings.setValue(SER_STEAMOVERLAYWARNING, steamPerformanceOverlayWarning);
     settings.setValue(SER_HIDEVRRBUFFERWARNINGS, hideVrrBufferWarnings);
     settings.setValue(SER_CONFWARNINGS, configurationWarnings);
     settings.setValue(SER_RICHPRESENCE, richPresence);
@@ -764,7 +784,7 @@ void StreamingPreferences::exportLatestDiagnostics()
     thread->start();
 }
 
-QVariantList StreamingPreferences::getFpsChoices(const QVariantList& refreshRates) const
+QVariantList StreamingPreferences::getFpsChoices(const QVariantList& refreshRates, int fpsLimit) const
 {
     std::vector<int> rates;
     rates.reserve(refreshRates.size());
@@ -776,8 +796,13 @@ QVariantList StreamingPreferences::getFpsChoices(const QVariantList& refreshRate
         }
     }
 
-    const std::vector<VrrFpsChoice> choices = VrrRatePolicy::buildChoices(
-        rates, fps);
+#ifdef Q_OS_WIN
+    const bool windowsVrrEnabled = enableVsync && enableVrr;
+#else
+    const bool windowsVrrEnabled = false;
+#endif
+    const std::vector<VrrFpsChoice> choices =
+        VrrRatePolicy::buildChoices(rates, fps, windowsVrrEnabled, fpsLimit);
     QVariantList result;
     for (const VrrFpsChoice& choice : choices) {
         QVariantMap item;
@@ -788,6 +813,9 @@ QVariantList StreamingPreferences::getFpsChoices(const QVariantList& refreshRate
         case VrrFpsChoiceKind::Fixed:
             item.insert("kind", "fixed");
             break;
+        case VrrFpsChoiceKind::LowLatencyVrr:
+            item.insert("kind", "low-latency-vrr");
+            break;
         case VrrFpsChoiceKind::Custom:
             item.insert("kind", "custom");
             break;
@@ -797,6 +825,11 @@ QVariantList StreamingPreferences::getFpsChoices(const QVariantList& refreshRate
     }
 
     return result;
+}
+
+int StreamingPreferences::fpsAfterVrrToggle(int refreshHz, bool enabled) const
+{
+    return VrrRatePolicy::rateAfterVrrToggle(fps, refreshHz, enabled);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)
@@ -903,7 +936,7 @@ void StreamingPreferences::setVrrHistorySeconds(int value)
 
 void StreamingPreferences::setVrrToleranceUs(int value)
 {
-    value = ((qBound(250, value, 2000) + 125) / 250) * 250;
+    value = VrrTimingOptions::resolvedTolerance(value);
     if (value == vrrToleranceUs()) return;
     m_VrrTimingOptions.toleranceUs = value;
     emit vrrTimingChanged();
@@ -958,4 +991,115 @@ void StreamingPreferences::recordUiPlay(const QString& hostUuid, int appId)
     ProfileManager::beginProfileSettings(settings);
     settings.setValue("ui/recentApps/" + hostUuid, history);
     emit recentUiAppsChanged(hostUuid);
+}
+
+void StreamingPreferences::applyGameOverrides(const QVariantMap& overrides)
+{
+    const bool wasPyroWave = videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE;
+    applyGameValues(overrides);
+    const bool isPyroWave = videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE;
+    const bool videoChanged = overrides.contains("width") || overrides.contains("fps") ||
+        overrides.contains("yuv444") || overrides.contains("autoadjustbitrate") ||
+        (overrides.contains("videocfg") && (wasPyroWave || isPyroWave)) ||
+        (overrides.contains("hdr") && isPyroWave);
+    // Unrelated overrides must not normalize an otherwise unchanged profile.
+    if (autoAdjustBitrate && videoChanged) {
+        bitrateKbps = getEffectiveDefaultBitrate();
+    }
+}
+
+QString StreamingPreferences::gameSettingsGroup(const QString& hostUuid, int appId)
+{
+    static const QRegularExpression segment(QStringLiteral("\\A[a-zA-Z0-9_{}-]+\\z"));
+    if (appId <= 0 || !segment.match(hostUuid).hasMatch()) return {};
+    return QStringLiteral("gameStreamingSettings/%1/%2").arg(hostUuid).arg(appId);
+}
+
+static QVariantMap gameValuesFromVideoOverrides(const QVariantMap& video)
+{
+    QVariantMap values;
+    const auto size = video.value("resolution").toSize();
+    if (size.width() >= 256 && size.width() <= 8192 && size.height() >= 256 && size.height() <= 8192) {
+        values.insert("width", size.width());
+        values.insert("height", size.height());
+    }
+    if (video.contains("fps")) values.insert("fps", video.value("fps"));
+    if (video.value("customFps").userType() == QMetaType::Bool) values.insert("customfps", video.value("customFps"));
+    if (video.value("hdr").userType() == QMetaType::Bool) values.insert("hdr", video.value("hdr"));
+    if (video.contains("bitrateKbps")) values.insert("bitrate", video.value("bitrateKbps"));
+    return StreamingPreferences::validatedGameValues(values);
+}
+
+QVariantMap StreamingPreferences::readGameOverrides(QSettings& settings, const QString& hostUuid, int appId)
+{
+    const auto group = gameSettingsGroup(hostUuid, appId);
+    if (group.isEmpty()) return {};
+    // Older Nonary installations stored the four video fields in a packed map.
+    // Profile migration assigns that map to its owning profile.
+    const auto legacyKey = QStringLiteral("stream/appVideo/%1/%2").arg(hostUuid).arg(appId);
+    auto values = gameValuesFromVideoOverrides(settings.value(legacyKey).toMap());
+    settings.beginGroup(group);
+    for (const auto& key : settings.childKeys()) values.insert(key, settings.value(key));
+    settings.endGroup();
+    return validatedGameValues(values);
+}
+
+bool StreamingPreferences::writeGameOverrides(QSettings& settings, const QString& hostUuid, int appId,
+                                              const QVariantMap& values)
+{
+    const auto group = gameSettingsGroup(hostUuid, appId);
+    if (group.isEmpty()) return false;
+    settings.remove(group);
+    settings.remove(QStringLiteral("stream/appVideo/%1/%2").arg(hostUuid).arg(appId));
+    settings.beginGroup(group);
+    for (auto it = values.cbegin(); it != values.cend(); ++it) settings.setValue(it.key(), it.value());
+    settings.endGroup();
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
+QVariantMap StreamingPreferences::appVideoOverrides(const QString& hostUuid, int appId) const
+{
+    if (m_Transient || !ProfileManager::hasActiveProfile()) return {};
+    QSettings settings;
+    ProfileManager::beginProfileSettings(settings);
+    const auto values = readGameOverrides(settings, hostUuid, appId);
+    QVariantMap video;
+    if (values.contains("width")) video.insert("resolution", QSize(values.value("width").toInt(), values.value("height").toInt()));
+    if (values.contains("fps")) video.insert("fps", values.value("fps"));
+    if (values.contains("customfps")) video.insert("customFps", values.value("customfps"));
+    if (values.contains("bitrate")) video.insert("bitrateKbps", values.value("bitrate"));
+    if (values.contains("hdr")) video.insert("hdr", values.value("hdr"));
+    return video;
+}
+
+void StreamingPreferences::saveAppVideoOverrides(const QString& hostUuid, int appId, const QVariantMap& overrides)
+{
+    if (m_Transient || !ProfileManager::hasActiveProfile() || gameSettingsGroup(hostUuid, appId).isEmpty()) return;
+    QSettings settings;
+    ProfileManager::beginProfileSettings(settings);
+    auto values = readGameOverrides(settings, hostUuid, appId);
+    const auto previous = values;
+    for (const auto* key : {"width", "height", "fps", "customfps", "hdr"}) values.remove(key);
+    // A full-editor auto-bitrate override has no fixed value in the quick editor.
+    // Keep it when saving a change to an unrelated video field.
+    if (values.remove("bitrate")) values.remove("autoadjustbitrate");
+    const auto video = gameValuesFromVideoOverrides(overrides);
+    for (auto it = video.cbegin(); it != video.cend(); ++it) values.insert(it.key(), it.value());
+    values = validatedGameValues(values);
+    if (values != previous && writeGameOverrides(settings, hostUuid, appId, values)) {
+        emit appVideoOverridesChanged(hostUuid, appId);
+    }
+}
+
+StreamingPreferences::StreamVideoSettings StreamingPreferences::videoSettingsForApp(const QString& hostUuid, int appId) const
+{
+    if (!m_Transient && ProfileManager::hasActiveProfile() && !gameSettingsGroup(hostUuid, appId).isEmpty()) {
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        auto resolved = createTransientCopy();
+        resolved->applyGameOverrides(readGameOverrides(settings, hostUuid, appId));
+        return resolved->videoSettingsForApp({}, 0);
+    }
+    return {QSize(width, height), fps, bitrateKbps, enableHdr, !autoAdjustBitrate};
 }

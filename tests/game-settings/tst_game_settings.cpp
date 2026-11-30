@@ -209,7 +209,7 @@ private slots:
         editor.preferences()->fps = 120;
         editor.preferences()->enableVsync = false;
         QVERIFY(editor.save());
-        QCOMPARE(stored(), (QVariantMap{{"fps", 120}, {"vsync", false}}));
+        QCOMPARE(stored(), (QVariantMap{{"customfps", false}, {"fps", 120}, {"vsync", false}}));
         QVERIFY(stored(2).isEmpty());
         QVERIFY(stored(1, "host-b").isEmpty());
         QVERIFY(stored(1, "host-a", "second").isEmpty());
@@ -241,7 +241,7 @@ private slots:
         QCOMPARE(stored().value("height").toInt(), 1080);
         editor.reset("width");
         QVERIFY(editor.save());
-        QCOMPARE(stored(), (QVariantMap{{"fps", 120}}));
+        QCOMPARE(stored(), (QVariantMap{{"customfps", false}, {"fps", 120}}));
         editor.reset();
         QVERIFY(editor.save());
         QVERIFY(editor.save());
@@ -272,6 +272,52 @@ private slots:
         QVERIFY(editor.save());
         effective = GameStreamingSettings::resolve(*base(), activeProfile, "host-a", 1);
         QCOMPARE(effective->bitrateKbps, 25000);
+    }
+
+    void quickAndFullEditorsShareProfileOverrides() {
+        QSignalSpy changes(base(), &StreamingPreferences::appVideoOverridesChanged);
+        GameStreamingSettings editor(activeProfile, "host-a", 1);
+        editor.preferences()->enableVsync = false;
+        const QVariantMap quick{{"fps", 116}, {"customFps", true}, {"hdr", true}, {"bitrateKbps", 45000}};
+        base()->saveAppVideoOverrides("host-a", 1, quick);
+        QVERIFY(editor.save());
+        QCOMPARE(changes.size(), 2);
+        QCOMPARE(base()->appVideoOverrides("host-a", 1), quick);
+        QCOMPARE(stored().value("vsync"), QVariant(false));
+        auto snapshot = GameStreamingSettings::resolve(*base(), activeProfile, "host-a", 1);
+        QVERIFY(snapshot->customFps);
+        QCOMPARE(snapshot->videoSettingsForApp({}, 0).bitrateKbps, 45000);
+        QVERIFY(snapshot->videoSettingsForApp({}, 0).bitrateOverridden);
+        snapshot->saveAppVideoOverrides("host-a", 1, {});
+        QCOMPARE(changes.size(), 2);
+
+        GameStreamingSettings full(activeProfile, "host-a", 1);
+        full.reset("fps");
+        QVERIFY(full.save());
+        QVERIFY(!base()->appVideoOverrides("host-a", 1).contains("customFps"));
+        base()->saveAppVideoOverrides("host-a", 1, {});
+        QCOMPARE(stored(), (QVariantMap{{"vsync", false}}));
+        activeProfile = "second";
+        QVERIFY(stored(1, "host-a", "second").isEmpty());
+        QVERIFY(base()->appVideoOverrides("host-a", 1).isEmpty());
+        base()->saveAppVideoOverrides("host-a", 1, {{"fps", 45}});
+        QCOMPARE(stored(1, "host-a", "second").value("fps"), QVariant(45));
+        QCOMPARE(stored(), (QVariantMap{{"vsync", false}}));
+    }
+
+    void legacyQuickVideoMapIsScopedAndMigratesOnEdit() {
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        const QString key = "stream/appVideo/host-a/1";
+        settings.setValue(key, QVariantMap{{"resolution", QSize(1920, 1200)}, {"bitrateKbps", 35000}});
+        QCOMPARE(stored().value("height"), QVariant(1200));
+        QVERIFY(stored(1, "host-a", "second").isEmpty());
+        GameStreamingSettings editor(activeProfile, "host-a", 1);
+        editor.preferences()->enableVsync = false;
+        QVERIFY(editor.save());
+        QVERIFY(!settings.contains(key));
+        QVERIFY(settings.contains("gameStreamingSettings/host-a/1/height"));
+        QCOMPARE(base()->appVideoOverrides("host-a", 1).value("bitrateKbps"), QVariant(35000));
     }
 
     void unchangedOverrideSurvivesMatchingProfile() {
@@ -446,7 +492,7 @@ private slots:
         draft->setVrrHistorySeconds(240);
         draft->setVrrToleranceUs(750);
         draft->pyroWavePaceMbps = 450;
-        draft->absorbVrrMicrostutter = true;
+        draft->ultraLowLatencyVrr = true;
         draft->steamControllerHapticBoost = 12;
         QVERIFY(editor.save());
 
@@ -457,9 +503,9 @@ private slots:
         QCOMPARE(effective->vrrHistorySeconds(), 240);
         QCOMPARE(effective->vrrToleranceUs(), 750);
         QCOMPARE(effective->pyroWavePaceMbps, 450);
-        QVERIFY(effective->absorbVrrMicrostutter);
+        QVERIFY(effective->ultraLowLatencyVrr);
         QCOMPARE(effective->steamControllerHapticBoost, 12);
-        QCOMPARE(base()->vrrBufferPerMille(), 1000);
+        QCOMPARE(base()->vrrBufferPerMille(), 2000);
         QCOMPARE(base()->pyroWavePaceMbps, 0);
 
         editor.reset("vrrlatencymode");
@@ -481,11 +527,11 @@ private slots:
         settings.setValue("vrrlatencymode", StreamingPreferences::VLM_LOW_LATENCY);
         settings.sync();
         const auto effective = GameStreamingSettings::resolve(*base(), activeProfile, "host-a", 1);
-        QCOMPARE(effective->vrrBufferPerMille(), 500);
+        QCOMPARE(effective->vrrBufferPerMille(), 1000);
         QCOMPARE(effective->vrrTargetHundredths(), 9900);
         QCOMPARE(effective->vrrHistorySeconds(), 60);
         QCOMPARE(effective->vrrToleranceUs(), 500);
-        QCOMPARE(base()->vrrBufferPerMille(), 1000);
+        QCOMPARE(base()->vrrBufferPerMille(), 2000);
     }
 
     void pyroWaveBitrateAndCliOverrides() {
@@ -580,7 +626,7 @@ private slots:
         for (int i = 0; i < 12; ++i) QTest::keyClick(m_Window.get(), Qt::Key_Escape);
         QTRY_VERIFY(!busy());
         QCOMPARE(evaluate("stackView.depth").toInt(), 3);
-        QCOMPARE(stored(), (QVariantMap{{"fps", 144}, {"vsync", false}}));
+        QCOMPARE(stored(), (QVariantMap{{"customfps", false}, {"fps", 144}, {"vsync", false}}));
         QCOMPARE(page()->property("currentIndex").toInt(), 0);
         QVERIFY(qobject_cast<QQuickItem*>(page())->hasActiveFocus());
         QTRY_VERIFY(editor.isNull());

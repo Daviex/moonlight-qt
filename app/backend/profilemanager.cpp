@@ -180,15 +180,15 @@ ProfileManager::migrateLegacyProfileData(QString profileId)
         "uniqueid", "certificate", "key",
         "hosts", "hostsbackup",
         "gcmapping",
-        "width", "height", "fps", "bitrate", "unlockbitrate", "autoadjustbitrate",
-        "enablevrr", "vrrlatencymode", "vrrlatencyfix", "smoothvrrframetiming", "tracevrrframes",
+        "width", "height", "fps", "customfps", "bitrate", "autoadjustbitrate",
+        "enablevrr", "ultralowlatencyvrr", "vrrlatencymode", "vrrlatencyfix", "smoothvrrframetiming", "tracevrrframes",
         "vrrbufferpermille", "vrrtargethundredths", "vrrhistoryseconds", "vrrtoleranceus",
-        "vrrtimingpresetrevision", "absorbvrrmicrostutter", "highperformancegpupower",
+        "vrrtimingpresetrevision", "highperformancegpupower",
         "fullscreen", "vsync", "gameopts", "hostaudio", "multicontroller",
         "audiocfg", "videocfg", "hdr", "yuv444", "videodec", "windowmode",
         "mdns", "quitAppAfter", "mouseacceleration", "abstouchmode",
         "startwindowed", "framepacing", "connwarnings", "hidevrrbufferwarnings", "confwarnings",
-        "uidisplaymode", "richpresence", "gamepadmouse", "defaultver",
+        "uidisplaymode", "uiscale", "steamperformanceoverlaywarning", "richpresence", "gamepadmouse", "defaultver",
         "packetsize", "pyrowavepacembps", "detectnetblocking", "showperfoverlay", "showframetimegraph", "swapmousebuttons",
         "muteonfocusloss", "backgroundgamepad", "reversescroll", "swapfacebuttons",
         "capturesyskeys", "keepawake", "language", "renderer",
@@ -204,7 +204,10 @@ ProfileManager::migrateLegacyProfileData(QString profileId)
 
     for (const QString& key : keys) {
         const QString topLevelKey = key.section('/', 0, 0);
-        if (!legacyTopLevelKeys.contains(topLevelKey)) {
+        if (!legacyTopLevelKeys.contains(topLevelKey) &&
+                !key.startsWith("stream/appVideo/") &&
+                !key.startsWith("ui/selectedApps/") && !key.startsWith("ui/recentApps/") &&
+                key != "ui/lastHostUuid" && key != "ui/reducedMotion" && key != "ui/controllerFullscreen") {
             continue;
         }
 

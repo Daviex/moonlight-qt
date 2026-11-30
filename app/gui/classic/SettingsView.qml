@@ -20,7 +20,7 @@ Flickable {
     }
     CalibrationHostSelection {
         id: calibrationSelection
-        hosts: calibrationHosts.onlineHosts
+        hosts: calibrationHosts.calibrationHosts
         testedUuid: calibrationDialog.testedHostUuid
         onTestedHostUnavailable: {
             calibrationDialog.hasStarted = false
@@ -474,9 +474,11 @@ Flickable {
 
                     AutoResizingComboBox {
                         property int lastIndexValue
+                        property int fpsLimit: 0
 
                         function updateBitrateForSelection() {
                             var selectedFps = parseInt(model.get(fpsComboBox.currentIndex).video_fps)
+                            preferences.customFps = model.get(fpsComboBox.currentIndex).is_custom
                             var fpsChanged = preferences.fps !== selectedFps
                             preferences.fps = selectedFps
 
@@ -610,8 +612,37 @@ Flickable {
                             }
                         }
 
+                        function swapVrrRate(enabled) {
+                            if (preferences.customFps) return
+                            var fastestRefresh = Math.max.apply(null, getRefreshRates())
+                            if (!isFinite(fastestRefresh)) return
+
+                            var targetFps = preferences.fpsAfterVrrToggle(fastestRefresh, enabled)
+                            if (targetFps === preferences.fps) return
+
+                            preferences.fps = targetFps
+                            if (preferences.autoAdjustBitrate) {
+                                preferences.bitrateKbps = slider.defaultBitrate()
+                            }
+                            reinitialize()
+                        }
+
                         function reinitialize() {
-                            var choices = preferences.getFpsChoices(getRefreshRates())
+                            if (preferences.enableVrr && preferences.enableVsync &&
+                                    preferences.ultraLowLatencyVrr && !preferences.customFps) {
+                                var refresh = Math.max.apply(null, getRefreshRates())
+                                if (isFinite(refresh)) {
+                                    var recommended = preferences.fpsAfterVrrToggle(refresh, true)
+                                    if (recommended !== preferences.fps) {
+                                        preferences.fps = recommended
+                                        if (preferences.autoAdjustBitrate)
+                                            preferences.bitrateKbps = slider.defaultBitrate()
+                                    }
+                                }
+                            }
+                            fpsLimit = preferences.enableVrr && preferences.enableVsync &&
+                                       preferences.ultraLowLatencyVrr ? 1 : 0
+                            var choices = preferences.getFpsChoices(getRefreshRates(), fpsLimit)
                             model.clear()
                             var hasCustomChoice = false
 
@@ -662,6 +693,7 @@ Flickable {
                             languageChanged.connect(reinitialize)
                             preferences.enableVsyncChanged.connect(reinitialize)
                             preferences.enableVrrChanged.connect(reinitialize)
+                            preferences.ultraLowLatencyVrrChanged.connect(reinitialize)
                         }
 
                         model: ListModel {
@@ -828,7 +860,7 @@ Flickable {
 
                         stepSize: pyroWave ? 5000 : 500
                         from : pyroWave ? 5000 : 500
-                        to: pyroWave ? 3000000 : (preferences.unlockBitrate ? 500000 : 150000)
+                        to: pyroWave ? 3000000 : 500000
 
                         snapMode: "SnapOnRelease"
                         width: Math.min(bitrateDesc.implicitWidth, parent.width - (resetBitrateButton.visible ? resetBitrateButton.width + parent.spacing : 0))
@@ -1821,6 +1853,8 @@ Flickable {
                         checked: preferences.enableVrr
                         onToggled: {
                             preferences.enableVrr = checked
+                            if (Qt.platform.os === "windows" && !preferences.ultraLowLatencyVrr)
+                                fpsComboBox.swapVrrRate(checked)
                         }
 
                         ToolTip.delay: 1000
@@ -1831,6 +1865,65 @@ Flickable {
                                         :
                                           qsTr("VRR requires V-Sync. Enable V-Sync to change this setting.")
                     }
+                    Timer {
+                        id: gr10Detector
+                        property int dockState: SystemProperties.Gr10Absent
+                        interval: 2000
+                        repeat: true
+                        triggeredOnStart: true
+                        running: Qt.platform.os === "linux" && parent.visible
+                        onTriggered: dockState = SystemProperties.benqGr10State()
+                    }
+
+                    CheckBox {
+                        objectName: "benqGr10VrrRestart"
+                        width: parent.width
+                        visible: gr10Detector.dockState !== SystemProperties.Gr10Absent
+                        enabled: preferences.enableVrr && preferences.enableVsync
+                        text: qsTr("Restart BenQ dock to restore VRR")
+                        font.pointSize: 12
+                        checked: preferences.benqGr10VrrRestart
+                        onToggled: preferences.benqGr10VrrRestart = checked
+                        hoverEnabled: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("When Moonlight detects a lost VRR range on the display connected through a supported BenQ GR10, it can restart the dock before streaming. USB and Ethernet briefly disconnect.") +
+                                     (gr10Detector.dockState === SystemProperties.Gr10NeedsHelper ?
+                                          "\n\n" + qsTr("Install or update the SteamOS GR10 recovery helper to use this setting.") : "")
+                    }
+
+                    CheckBox {
+                        width: parent.width
+                        objectName: "ultraLowLatencyVrr"
+                        hoverEnabled: true
+                        text: qsTr("Ultra Low Latency VRR")
+                        visible: preferences.enableVrr
+                        enabled: preferences.enableVsync && preferences.enableVrr
+                        checked: preferences.ultraLowLatencyVrr
+                        onToggled: {
+                            if (checked) fpsComboBox.swapVrrRate(true)
+                            preferences.ultraLowLatencyVrr = checked
+                        }
+
+                        ToolTip.delay: 1000
+                        ToolTip.timeout: 10000
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Ultra Low Latency uses scheduled presentation on supported systems. Latency savings depend on the display, frame rate, and adaptive buffer.") + "\n\n" +
+                                      qsTr("Uses low-latency presentation on supported Windows 11 systems, external Mac VRR displays in native Metal fullscreen, SteamOS 3.10 or later, and Linux Wayland displays that support scheduled Vulkan presentation. SteamOS Desktop Mode also requires compositor commit timing. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
+                                      qsTr("Recommends 116 FPS on a 120 Hz display while preserving custom frame rates. If low-latency presentation is unavailable, standard VRR and the configured buffer are used.")
+                    }
+                }
+
+                CheckBox {
+                    width: parent.width
+                    objectName: "steamPerformanceOverlayWarning"
+                    text: qsTr("Warn when the Steam Performance Overlay is off")
+                    visible: SystemProperties.supportsSteamPerformanceOverlayWarning
+                    checked: preferences.steamPerformanceOverlayWarning
+                    onToggled: preferences.steamPerformanceOverlayWarning = checked
+
+                    ToolTip.delay: 1000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Gamescope bugs can prevent VRR from working with the Steam Performance Overlay off. The warning recommends setting the overlay to level 1 or higher.")
                 }
 
                 VrrTimingSettings {
@@ -1862,24 +1955,7 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 10000
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Leaves source frame-time variation within your tolerance unchanged. Corrects only the excess, with a total timing adjustment of at most one tolerance. Absorb microstutter allows more smoothing and delay. Does not blend images or eliminate game stalls.") + "\n\n" +
-                                  qsTr("Reconnect the stream after changing this setting.")
-                }
-
-                CheckBox {
-                    hoverEnabled: true
-                    text: qsTr("Absorb microstutter (adds latency)")
-                    font.pointSize: 12
-                    visible: preferences.enableVrr
-                    enabled: preferences.enableVsync && preferences.enableVrr &&
-                             preferences.smoothVrrFrameTiming
-                    checked: preferences.absorbVrrMicrostutter
-                    onCheckedChanged: preferences.absorbVrrMicrostutter = checked
-
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 10000
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Lets Reduce judder even out short frame-time spikes from the game or host. Keeps a small reserve and allows more delay while frame times are uneven. Requires Reduce judder. Large gaps remain visible.") + "\n\n" +
+                    ToolTip.text: qsTr("Adjusts when frames are shown to smooth small variations in frame timing. This can add a small amount of delay.") + "\n\n" +
                                   qsTr("Reconnect the stream after changing this setting.")
                 }
 
@@ -3161,25 +3237,6 @@ Flickable {
                     onActivated : {
                         preferences.rendererSelection = rendererListModel.get(currentIndex).val
                     }
-                }
-
-                CheckBox {
-                    id: unlockBitrate
-                    width: parent.width
-                    text: qsTr("Unlock bitrate limit (Experimental)")
-                    font.pointSize: 12
-
-                    checked: preferences.unlockBitrate
-                    onToggled: {
-                        preferences.unlockBitrate = checked
-                        preferences.bitrateKbps = Math.min(preferences.bitrateKbps, slider.to)
-                        slider.value = preferences.bitrateKbps
-                    }
-
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 5000
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("This unlocks extremely high video bitrates for use with Sunshine hosts. It should only be used when streaming over an Ethernet LAN connection.")
                 }
 
                 CheckBox {
