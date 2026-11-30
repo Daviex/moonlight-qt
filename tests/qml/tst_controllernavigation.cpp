@@ -10,7 +10,6 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlIncubator>
-#include <QQmlExpression>
 #include <QPointer>
 #include <QScopedValueRollback>
 #include <QQuickWindow>
@@ -185,19 +184,47 @@ private slots:
         window.keys.clear();
         window.onPress = {};
     }
+    void consoleTextFollowsProfileScale() {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick 2.9
+            import QtQuick.Window 2.2
+            Window {
+                property bool compactDesktop: true
+                property real profileUiScale: 1
+                width: 1280
+                height: 720
+                ConsoleText { objectName: "label"; text: "Moonlight" }
+            }
+        )", QUrl(QStringLiteral("qrc:/gui/ProfileScaleTest.qml")));
+        std::unique_ptr<QObject> window(component.create());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        auto* label = window->findChild<QObject*>("label");
+        QVERIFY(label);
+        auto pixelSize = [&] { return label->property("font").value<QFont>().pixelSize(); };
+        QCOMPARE(pixelSize(), 16);
+        QVERIFY(window->setProperty("profileUiScale", 2.0));
+        QCOMPARE(pixelSize(), 32);
+        QVERIFY(window->setProperty("compactDesktop", false));
+        QCOMPARE(pixelSize(), 40);
+        QVERIFY(window->setProperty("profileUiScale", 0.25));
+        QCOMPARE(pixelSize(), 5);
+    }
     void consoleBackdropLoadsWithOptionalBlur() {
         QQmlEngine engine;
         engine.addImportPath(QStringLiteral(CONSOLE_MOCKS_PATH));
         QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/gui/ConsoleBackdrop.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        auto* system = engine.singletonInstance<QObject*>(qmlTypeId("SystemProperties", 1, 0, "SystemProperties"));
-        QVERIFY(system);
         const bool hasEffectsModule = QT_VERSION >= QT_VERSION_CHECK(6, 5, 0);
-        QVERIFY(system->setProperty("supportsQuickEffects", hasEffectsModule));
         QQuickWindow backdropWindow;
         std::unique_ptr<QObject> object(component.create());
         auto* backdrop = qobject_cast<QQuickItem*>(object.get());
         QVERIFY2(backdrop != nullptr, qPrintable(component.errorString()));
+        QQmlExpression enableEffects(qmlContext(backdrop), backdrop, hasEffectsModule ?
+            QStringLiteral("SystemProperties.supportsQuickEffects = true") : QStringLiteral("SystemProperties.supportsQuickEffects = false"));
+        enableEffects.evaluate();
+        QVERIFY2(!enableEffects.hasError(), qPrintable(enableEffects.error().toString()));
         backdropWindow.resize(64, 64);
         backdrop->setSize(QSizeF(64, 64));
         backdrop->setParentItem(backdropWindow.contentItem());
@@ -1138,7 +1165,7 @@ private slots:
         press(SDL_CONTROLLER_BUTTON_X);
         QTRY_COMPARE(focusedText(), QString("View All Apps"));
         press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
-        QTRY_COMPARE(focusedText(), QString("Clear default host"));
+        QTRY_COMPARE(focusedText(), QString("Set as default host"));
         press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         QTRY_COMPARE(focusedText(), QString("Test Network"));
         press(SDL_CONTROLLER_BUTTON_B);
@@ -2204,7 +2231,10 @@ ApplicationWindow {
         QTRY_COMPARE(root->activeFocusItem(), resolution);
         QTest::keyClick(root, Qt::Key_F1);
         QTRY_VERIFY(dialog->property("visible").toBool());
+        QSignalSpy helpClosed(dialog, SIGNAL(closed()));
         QTest::keyClick(root, Qt::Key_Escape);
+        // Material keeps its modal input shield during the exit animation.
+        QTRY_COMPARE(helpClosed.count(), 1);
         QTRY_COMPARE(root->activeFocusItem(), resolution);
 
         auto* bitrateRow = root->findChild<QQuickItem*>("bitrateRow");

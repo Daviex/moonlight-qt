@@ -24,7 +24,11 @@ function useDesktopSettings(system, navigation) {
 function scale(width, height) { return Math.max(0.75, Math.min(3, Math.min(width / 1280, height / 720))) }
 function windowScale(window) { return window ? (window.compactDesktop ? 0.75 : scale(window.width, window.height)) * (window.profileUiScale || 1) : 1 }
 function px(value, window) { return Math.round(value * windowScale(window)) }
-function typePx(value, window) { return Math.round(value * (window && window.compactDesktop ? 0.8 : Math.max(0.875, windowScale(window)))) }
+function typePx(value, window) {
+    if (!window) return Math.round(value)
+    var baseScale = window.compactDesktop ? 0.8 : Math.max(0.875, scale(window.width, window.height))
+    return Math.round(value * baseScale * (window.profileUiScale || 1))
+}
 function typeSize(role, window) { return typePx(typeSizes[role] || 20, window) }
 function placeholder(source) { return !source || source.toString().indexOf("no_app_image.png") >= 0 }
 

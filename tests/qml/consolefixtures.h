@@ -44,7 +44,7 @@ public:
     QHash<int,QByteArray> roleNames() const override {
         return {{Qt::UserRole,"name"},{Qt::UserRole+1,"online"},{Qt::UserRole+2,"paired"},
             {Qt::UserRole+3,"busy"},{Qt::UserRole+4,"wakeable"},{Qt::UserRole+5,"statusUnknown"},
-            {Qt::UserRole+6,"serverSupported"},{Qt::UserRole+7,"details"}};
+            {Qt::UserRole+6,"serverSupported"},{Qt::UserRole+7,"details"},{Qt::UserRole+8,"uuid"}};
     }
     QVariant data(const QModelIndex& index, int role) const override {
         return get(index.row()).value(QString::fromUtf8(roleNames().value(role)));
