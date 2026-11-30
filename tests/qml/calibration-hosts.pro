@@ -1,6 +1,6 @@
 TEMPLATE = app
 TARGET = tst_calibrationhosts
-QT = core network qml testlib
+QT = core gui network qml testlib
 CONFIG += console testcase c++17
 CONFIG -= app_bundle
 INCLUDEPATH += $$PWD/../../app $$PWD/../../moonlight-common-c/moonlight-common-c/src
