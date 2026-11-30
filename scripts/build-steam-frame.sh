@@ -34,7 +34,10 @@ runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108
 runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
 fetch_verified "$runtime" "$runtime_url" "$runtime_sha256"
 
-mkdir -p "$build_dir/obj"
+# qmake keeps child Makefiles and does not invalidate objects when the version
+# and source revision passed on the command line change between builds.
+objects=$build_dir/obj/$commit/$CI_VERSION
+mkdir -p "$objects"
 if [[ $(uname -m) == aarch64 ]]; then
     qmake=(qmake6)
     strip=aarch64-linux-gnu-strip
@@ -47,7 +50,7 @@ else
     strip=aarch64-linux-gnu-strip
 fi
 (
-    cd "$build_dir/obj"
+    cd "$objects"
     "${qmake[@]}" "$root/moonlight-qt.pro" CONFIG+=release CONFIG+=steam-frame-xr \
         CONFIG+=disable-ffmpeg CONFIG+=disable-kwin-scanout-guard "MOONLIGHT_PACKAGE_SOURCE=$commit"
     make -j"${BUILD_JOBS:-$(nproc)}" release
@@ -61,13 +64,17 @@ for item in assets lib plugins qml qt.conf VERSION bug-report.sh docs; do
     mv "$upstream/app/$item" "$bundle/app/"
 done
 bash scripts/build-steam-frame-player.sh "$build_dir/player-build" "$bundle/app/moonlight-xr"
-install -m 755 "$build_dir/obj/app/moonlight" "$bundle/app/moonlight"
+install -m 755 "$objects/app/moonlight" "$bundle/app/moonlight"
 "$strip" --strip-unneeded "$bundle/app/moonlight"
 patchelf --set-rpath '$ORIGIN/lib' "$bundle/app/moonlight"
 for binary in moonlight moonlight-xr; do
     LC_ALL=C readelf -h "$bundle/app/$binary" | grep -Eq 'Machine: +AArch64'
 done
 test "$(patchelf --print-rpath "$bundle/app/moonlight")" = '$ORIGIN/lib'
+LC_ALL=C grep -aFq "Moonlight package source: $commit" "$bundle/app/moonlight" || {
+    echo "The launcher was not built from $commit" >&2
+    exit 1
+}
 install -m 755 packaging/steam-frame/launch.sh "$bundle/launch.sh"
 cp LICENSE "$bundle/LICENSE-moonlight-qt"
 cp "$upstream/LICENSE.txt" "$bundle/LICENSE-moonlight-xr"
