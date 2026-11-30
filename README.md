@@ -4,7 +4,7 @@
 
 Moonlight also has mobile versions for [Android](https://github.com/moonlight-stream/moonlight-android) and [iOS](https://github.com/moonlight-stream/moonlight-ios).
 
-This fork also builds a Linux ARM64 launcher for playing PC games on a virtual screen in Steam Frame. [Installation and controls](docs/steam-frame.md)
+This fork also builds an ARM64 AppImage for playing PC games on a virtual screen in Steam Frame. Add the AppImage directly to your Steam library. [Installation and controls](docs/steam-frame.md)
 
 You can follow development on our [Discord server](https://moonlight-stream.org/discord) and help translate Moonlight into your language on [Weblate](https://hosted.weblate.org/projects/moonlight/moonlight-qt/).
 

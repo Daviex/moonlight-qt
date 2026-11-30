@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Moonlight for Steam Frame
+Comment=Play games from your PC on a virtual screen in OpenXR
+Exec=AppRun
+Icon=com.moonlight_stream.Moonlight.SteamFrame
+Terminal=false
+Categories=Game;

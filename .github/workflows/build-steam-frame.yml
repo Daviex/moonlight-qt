@@ -19,7 +19,8 @@ jobs:
             qt6-svg-dev patchelf binutils python3 openssl cmake ninja-build glslc libvulkan-dev \
             libcurl4-openssl-dev libxml2-dev libpng-dev libpulse-dev libdrm-dev libwayland-dev \
             libwayland-bin wayland-protocols libx11-dev libxcb1-dev libxxf86vm-dev libxrandr-dev \
-            libgl-dev libegl-dev xz-utils
+            libgl-dev libegl-dev xz-utils squashfs-tools desktop-file-utils fuse3 \
+            xvfb xauth xdotool libxcb-cursor0
       - uses: actions/checkout@v5
         with:
           submodules: recursive
@@ -27,22 +28,59 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           bash scripts/build-steam-frame.sh
-      - name: Exercise packaged ARM64 launcher and session handoff
+      - name: Verify the ARM64 AppImage and tar payloads
         shell: bash
         run: |
           cd build/steam-frame
-          sha256sum -c Moonlight-*-linux-arm64.tar.gz.sha256
-          tar -xzf Moonlight-*-linux-arm64.tar.gz
-          bundle="$PWD/Moonlight-Steam-Frame"
+          sha256sum -c Moonlight-*-aarch64.AppImage.sha256 Moonlight-*-linux-arm64.tar.gz.sha256
+          images=(Moonlight-*-aarch64.AppImage)
+          test "${#images[@]}" = 1
+          image="$PWD/${images[0]}"
+          "$image" --appimage-extract > /dev/null
+          bundle="$PWD/squashfs-root"
+          grep -Fx "launcher_commit=$GITHUB_SHA" "$bundle/SOURCES"
           version=$(sed -n 's/^launcher_version=//p' "$bundle/SOURCES")
-          QT_QPA_PLATFORM=offscreen "$bundle/launch.sh" --version | grep -Fx "Moonlight $version"
-          # This exercises the real ARM binary and shared libraries before the
-          # deterministic session test uses a mock host and player.
+          test "${images[0]}" = "Moonlight-$version-aarch64.AppImage"
+          QT_QPA_PLATFORM=offscreen APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version | grep -Fx "Moonlight $version"
+          if [[ -r /dev/fuse && -w /dev/fuse ]] && { command -v fusermount3 || command -v fusermount; } >/dev/null; then
+            if QT_QPA_PLATFORM=offscreen env -u APPIMAGE_EXTRACT_AND_RUN "$image" --version > mounted-version.txt 2> fuse.log; then
+              grep -Fx "Moonlight $version" mounted-version.txt
+            elif grep -Eiq '(/dev/fuse|fusermount|mount).*(permission denied|operation not permitted)' fuse.log; then
+              cat fuse.log
+              echo '::notice::The runner denied the FUSE mount. Extract-and-run succeeded.'
+            else
+              cat fuse.log >&2
+              exit 1
+            fi
+          else
+            echo '::notice::FUSE mounting is unavailable on this runner. Extract-and-run succeeded.'
+          fi
+          tar -xzf "Moonlight-$version-linux-arm64.tar.gz" -C "$RUNNER_TEMP"
+          for item in app SOURCES launch.sh; do
+            diff -qr --no-dereference "$RUNNER_TEMP/Moonlight-Steam-Frame/$item" "$bundle/$item"
+          done
+      - name: Exercise the AppImage interface and XR handoff
+        shell: bash
+        run: |
+          cd build/steam-frame
+          bundle="$PWD/squashfs-root"
+          XDG_CONFIG_HOME="$RUNNER_TEMP/frame-config" XDG_CACHE_HOME="$RUNNER_TEMP/frame-cache" \
+            QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software timeout 30s xvfb-run -a \
+            bash "$GITHUB_WORKSPACE/scripts/smoke-appimage-startup.sh" "$bundle/AppRun"
+          # Load the packaged player before exercising both layouts with a loopback host.
           status=0
           "$bundle/app/moonlight-xr" --qt-handoff-v1 --network invalid > player.log 2>&1 || status=$?
           test "$status" = 2
           grep -F 'MLXR_ERROR: --network takes' player.log
           python3 "$GITHUB_WORKSPACE/tests/steam-frame/launcher-smoke.py" "$bundle/app/moonlight"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Moonlight-Steam-Frame-AppImage-aarch64
+          path: |
+            build/steam-frame/Moonlight-*-aarch64.AppImage
+            build/steam-frame/Moonlight-*-aarch64.AppImage.sha256
+          if-no-files-found: error
+          compression-level: 0
       - uses: actions/upload-artifact@v6
         with:
           name: Moonlight-Steam-Frame-linux-arm64

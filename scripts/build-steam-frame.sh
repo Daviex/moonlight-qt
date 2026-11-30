@@ -18,13 +18,21 @@ player_url=https://github.com/simplysanatori/moonlight-xr-steam-frame/releases/d
 digest=f88d11a0953cfc4d9cc1418051816cc6c0adf69060a22d417afd5fd0996659f8
 scratch=$(mktemp -d "$build_dir/package.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-if [[ ! -f $build_dir/$archive ]]; then
-    curl --fail --location --silent --show-error --retry 3 "$player_url" -o "$scratch/$archive"
-    printf '%s  %s\n' "$digest" "$scratch/$archive" | sha256sum --check
-    mv "$scratch/$archive" "$build_dir/$archive"
-else
-    printf '%s  %s\n' "$digest" "$build_dir/$archive" | sha256sum --check
-fi
+fetch_verified() {
+    local name=$1 url=$2 sha256=$3
+    if [[ -f $build_dir/$name ]]; then
+        printf '%s  %s\n' "$sha256" "$build_dir/$name" | sha256sum --check
+    else
+        curl --fail --location --silent --show-error --retry 3 "$url" -o "$scratch/$name"
+        printf '%s  %s\n' "$sha256" "$scratch/$name" | sha256sum --check
+        mv "$scratch/$name" "$build_dir/$name"
+    fi
+}
+fetch_verified "$archive" "$player_url" "$digest"
+runtime=runtime-aarch64
+runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/$runtime
+runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+fetch_verified "$runtime" "$runtime_url" "$runtime_sha256"
 
 mkdir -p "$build_dir/obj"
 if [[ $(uname -m) == aarch64 ]]; then
@@ -70,8 +78,24 @@ printf 'player_commit=%s\nplayer_patch_sha256=%s\n' \
     "$(git -C "$build_dir/player-build/src" rev-parse HEAD)" \
     "$(sha256sum packaging/steam-frame/player-handoff.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 
-output=Moonlight-$CI_VERSION-linux-arm64.tar.gz
-tar -czf "$scratch/$output" -C "$scratch" Moonlight-Steam-Frame
-(cd "$scratch" && sha256sum "$output" > "$output.sha256")
-mv "$scratch/$output" "$scratch/$output.sha256" "$build_dir/"
-printf '%s\n' "$build_dir/$output"
+tarball=Moonlight-$CI_VERSION-linux-arm64.tar.gz
+tar -czf "$scratch/$tarball" -C "$scratch" Moonlight-Steam-Frame
+
+# Preserve the player's layout and its relative paths to libraries and assets.
+desktop_id=com.moonlight_stream.Moonlight.SteamFrame
+install -m 644 "packaging/steam-frame/$desktop_id.desktop" "$bundle/"
+desktop-file-validate "$bundle/$desktop_id.desktop"
+install -m 644 app/res/moonlight.svg "$bundle/$desktop_id.svg"
+ln -s "$desktop_id.svg" "$bundle/.DirIcon"
+ln -s launch.sh "$bundle/AppRun"
+
+appimage=Moonlight-$CI_VERSION-aarch64.AppImage
+mksquashfs "$bundle" "$scratch/appdir.squashfs" -noappend -all-root -comp gzip \
+    -processors "${BUILD_JOBS:-$(nproc)}" -no-progress
+cat "$build_dir/$runtime" "$scratch/appdir.squashfs" > "$scratch/$appimage"
+chmod 755 "$scratch/$appimage"
+for output in "$tarball" "$appimage"; do
+    (cd "$scratch" && sha256sum "$output" > "$output.sha256")
+    mv "$scratch/$output" "$scratch/$output.sha256" "$build_dir/"
+    printf '%s\n' "$build_dir/$output"
+done

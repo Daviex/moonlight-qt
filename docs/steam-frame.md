@@ -4,10 +4,18 @@ The Linux ARM64 package uses this fork's Moonlight-Qt launcher for pairing, prof
 
 ## Install and play
 
-1. Copy the Linux ARM64 archive and its companion `.sha256` file to the headset. In a terminal in that directory, run `sha256sum -c <archive>.sha256`, replacing `<archive>` with the full filename including `.tar.gz`.
-2. Extract the archive under your home directory. Keep the entire `Moonlight-Steam-Frame` directory together. Add its `launch.sh` to Steam as a non-Steam game and use the native Linux launch mode.
+1. Download the **Moonlight-Steam-Frame-AppImage-aarch64** artifact from the latest successful Steam Frame build. Unzip the GitHub download and copy the `.AppImage` and its `.sha256` file into a folder on your headset. [Steam Frame builds](https://github.com/Daviex/moonlight-qt/actions/workflows/build-steam-frame.yml?query=branch%3Afeature%2Fsteam-frame-xr)
+2. In that folder, verify the download and make the AppImage executable. Add the `.AppImage` itself to Steam as a non-Steam game and leave the compatibility tool override off.
+
+   ```sh
+   sha256sum -c Moonlight-*-aarch64.AppImage.sha256
+   chmod +x Moonlight-*-aarch64.AppImage
+   ```
+
 3. Open the shortcut, select or create a Moonlight profile, pair with the PC and choose a game. For a first session, use 1920×1080 at 60 FPS, SDR, and the automatic or H.264 codec setting.
 4. In the headset, grab the screen's move handle to position it or a corner to resize it. The launcher's **UI scale** setting controls its menus. The gamepad disconnect shortcut is **Start + Select + L1 + R1**. Host settings determine whether the game keeps running after disconnection. [Player controls](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.3.4/docs/USER_GUIDE.md)
+
+If Steam reports a FUSE mount error, enter `APPIMAGE_EXTRACT_AND_RUN=1 %command%` in the shortcut's **Launch Options**. The runtime extracts the AppImage for that launch. The `.tar.gz` distribution also remains available for manual installations. Extract it and add `Moonlight-Steam-Frame/launch.sh` to Steam. [AppImage runtime options](https://docs.appimage.org/user-guide/troubleshooting/fuse.html#extract-and-run-type-2-appimages)
 
 The launcher passes the selected profile's pairing identity, pinned server certificate, game ID, and effective resolution, frame rate, bitrate, codec and audio setting to the player. A per-game override takes precedence over the profile default. Screen position and size are saved separately for each profile.
 
