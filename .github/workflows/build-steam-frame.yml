@@ -36,6 +36,12 @@ jobs:
           bundle="$PWD/Moonlight-Steam-Frame"
           version=$(sed -n 's/^launcher_version=//p' "$bundle/SOURCES")
           QT_QPA_PLATFORM=offscreen "$bundle/launch.sh" --version | grep -Fx "Moonlight $version"
+          # This exercises the real ARM binary and shared libraries before the
+          # deterministic session test uses a mock host and player.
+          status=0
+          "$bundle/app/moonlight-xr" --qt-handoff-v1 --network invalid > player.log 2>&1 || status=$?
+          test "$status" = 2
+          grep -F 'MLXR_ERROR: --network takes' player.log
           python3 "$GITHUB_WORKSPACE/tests/steam-frame/launcher-smoke.py" "$bundle/app/moonlight"
       - uses: actions/upload-artifact@v6
         with:
