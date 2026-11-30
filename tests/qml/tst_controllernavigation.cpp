@@ -2037,9 +2037,10 @@ ApplicationWindow {
         if (controller) press(SDL_CONTROLLER_BUTTON_A);
         else QTest::keyClick(root, Qt::Key_Right);
         QTRY_VERIFY(apply->hasActiveFocus());
+        QSignalSpy calibrationClosed(dialog, SIGNAL(closed()));
         if (controller) press(SDL_CONTROLLER_BUTTON_A);
         else QTest::keyClick(root, Qt::Key_Return);
-        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_COMPARE(calibrationClosed.count(), 1);
         QTRY_VERIFY(action->hasActiveFocus());
         QCOMPARE(prefs->bitrateKbps, 312501);
         QCOMPARE(prefs->pyroWavePaceMbps, 750);
@@ -2055,12 +2056,22 @@ ApplicationWindow {
         auto* reset = root->findChild<QQuickItem*>("resetBitrateRow");
         auto* resRow = root->findChild<QQuickItem*>("resolutionRow");
         QVERIFY(reset && resRow && reset->isVisible());
+        auto* resolution = resRow->property("editor").value<QObject*>();
+        QVERIFY(resolution);
+        auto* choices = resolution->property("popup").value<QObject*>();
+        QVERIFY(choices);
         auto selectResolution = [&](Qt::Key direction) {
+            const int index = resolution->property("currentIndex").toInt();
+            const int nextIndex = index + (direction == Qt::Key_Up ? -1 : 1);
             resRow->forceActiveFocus();
+            QTRY_VERIFY(resRow->hasActiveFocus());
             QTest::keyClick(root, Qt::Key_Return);
+            QTRY_VERIFY(choices->property("opened").toBool());
             QTest::keyClick(root, direction);
+            QTRY_COMPARE(resolution->property("highlightedIndex").toInt(), nextIndex);
             QTest::keyClick(root, Qt::Key_Return);
-            settleLayout(engine, root);
+            QTRY_COMPARE(resolution->property("currentIndex").toInt(), nextIndex);
+            QTRY_VERIFY(!choices->property("visible").toBool() && resRow->hasActiveFocus());
         };
         selectResolution(Qt::Key_Up);
         QVERIFY(prefs->width != 1920);
