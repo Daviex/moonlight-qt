@@ -187,8 +187,13 @@ private slots:
     }
     void consoleBackdropLoadsWithOptionalBlur() {
         QQmlEngine engine;
+        engine.addImportPath(QStringLiteral(CONSOLE_MOCKS_PATH));
         QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/gui/ConsoleBackdrop.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        auto* system = engine.singletonInstance<QObject*>(qmlTypeId("SystemProperties", 1, 0, "SystemProperties"));
+        QVERIFY(system);
+        const bool hasEffectsModule = QT_VERSION >= QT_VERSION_CHECK(6, 5, 0);
+        QVERIFY(system->setProperty("supportsQuickEffects", hasEffectsModule));
         QQuickWindow backdropWindow;
         std::unique_ptr<QObject> object(component.create());
         auto* backdrop = qobject_cast<QQuickItem*>(object.get());
@@ -207,8 +212,8 @@ private slots:
         QTRY_COMPARE(backdrop->property("settledArtwork").toUrl(), artwork);
 
         const bool sceneGraphHasEffects = backdropWindow.rendererInterface()->graphicsApi() != QSGRendererInterface::Software;
-        QTRY_COMPARE(backdrop->property("effectsAvailable").toBool(), sceneGraphHasEffects);
-        const bool canBlur = QT_VERSION >= QT_VERSION_CHECK(6, 5, 0) && sceneGraphHasEffects;
+        const bool canBlur = hasEffectsModule && sceneGraphHasEffects;
+        QTRY_COMPARE(backdrop->property("effectsAvailable").toBool(), canBlur);
         if (canBlur) {
             QTRY_VERIFY(blur());
             QCOMPARE(blur()->property("artwork").toUrl(), artwork);
@@ -1133,6 +1138,8 @@ private slots:
         press(SDL_CONTROLLER_BUTTON_X);
         QTRY_COMPARE(focusedText(), QString("View All Apps"));
         press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        QTRY_COMPARE(focusedText(), QString("Clear default host"));
+        press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         QTRY_COMPARE(focusedText(), QString("Test Network"));
         press(SDL_CONTROLLER_BUTTON_B);
         QTRY_VERIFY(pcs->hasActiveFocus());
@@ -1143,12 +1150,16 @@ private slots:
         const QPointF secondTile(pcs->property("cellWidth").toReal() + 35, pcs->property("cardY").toReal() + 20);
         QTest::mouseClick(root, Qt::RightButton, Qt::NoModifier, tile->mapToScene(secondTile).toPoint());
         QTRY_COMPARE(pcs->property("currentIndex").toInt(), 1);
+        QTRY_COMPARE(focusedText(), QString("Set as default host"));
+        press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         QTRY_COMPARE(focusedText(), QString("Wake PC"));
         press(SDL_CONTROLLER_BUTTON_B);
         QTRY_VERIFY(pcs->hasActiveFocus());
         auto* options = visualItem(root->contentItem(), "footerHint_options");
         QVERIFY(options && options->isVisible());
         QTest::mouseClick(root, Qt::LeftButton, Qt::NoModifier, options->mapToScene(options->boundingRect().center()).toPoint());
+        QTRY_COMPARE(focusedText(), QString("Set as default host"));
+        press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         QTRY_COMPARE(focusedText(), QString("Wake PC"));
         press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);

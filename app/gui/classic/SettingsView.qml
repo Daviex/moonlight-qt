@@ -903,9 +903,9 @@ Flickable {
                 Column {
                     width: parent.width
                     spacing: 5
-                    visible: !gameMode && slider.pyroWave && (Qt.platform.os === "linux" || Qt.platform.os === "windows")
+                    visible: !gameMode && slider.pyroWave && Qt.platform.os === "windows"
 
-                    Component.onCompleted: if (!gameMode) NetworkBuffers.refresh()
+                    Component.onCompleted: if (!gameMode && Qt.platform.os === "windows") NetworkBuffers.refresh()
 
                     Label {
                         width: parent.width
@@ -921,7 +921,6 @@ Flickable {
 
                         Button {
                             text: qsTr("Fix it")
-                            visible: NetworkBuffers.canApply
                             enabled: !NetworkBuffers.busy
                             onClicked: NetworkBuffers.apply()
 
@@ -935,14 +934,6 @@ Flickable {
                             text: qsTr("Copy command")
                             onClicked: NetworkBuffers.copyCommand()
                         }
-                    }
-
-                    Label {
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        visible: NetworkBuffers.needsFix && !NetworkBuffers.canApply
-                        font.pointSize: 9
-                        text: NetworkBuffers.manualHint + "\n" + NetworkBuffers.manualCommand
                     }
 
                     Label {
@@ -1867,18 +1858,18 @@ Flickable {
                     }
                     Timer {
                         id: gr10Detector
-                        property int dockState: SystemProperties.Gr10Absent
+                        property int dockState: !gameMode && parent.visible ? SystemProperties.benqGr10State() : SystemProperties.Gr10Absent
                         interval: 2000
                         repeat: true
                         triggeredOnStart: true
-                        running: Qt.platform.os === "linux" && parent.visible
+                        running: !gameMode && Qt.platform.os === "linux" && parent.visible
                         onTriggered: dockState = SystemProperties.benqGr10State()
                     }
 
                     CheckBox {
                         objectName: "benqGr10VrrRestart"
                         width: parent.width
-                        visible: gr10Detector.dockState !== SystemProperties.Gr10Absent
+                        visible: !gameMode && gr10Detector.dockState !== SystemProperties.Gr10Absent
                         enabled: preferences.enableVrr && preferences.enableVsync
                         text: qsTr("Restart BenQ dock to restore VRR")
                         font.pointSize: 12

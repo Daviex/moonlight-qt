@@ -1245,9 +1245,9 @@ FocusScope {
                 Column {
                     width: parent.width
                     spacing: Style.px(12, settingsShell.Window.window)
-                    visible: !gameMode && slider.pyroWave && (Qt.platform.os === "linux" || Qt.platform.os === "windows")
+                    visible: !gameMode && slider.pyroWave && Qt.platform.os === "windows"
 
-                    Component.onCompleted: if (!gameMode) NetworkBuffers.refresh()
+                    Component.onCompleted: if (!gameMode && Qt.platform.os === "windows") NetworkBuffers.refresh()
 
                     ConsoleText {
                         width: parent.width
@@ -1264,7 +1264,6 @@ FocusScope {
 
                         ConsoleListRow {
                             text: qsTr("Fix it")
-                            visible: NetworkBuffers.canApply
                             enabled: !NetworkBuffers.busy
                             onClicked: NetworkBuffers.apply()
 
@@ -1278,13 +1277,6 @@ FocusScope {
                             text: qsTr("Copy command")
                             onClicked: NetworkBuffers.copyCommand()
                         }
-                    }
-
-                    ConsoleText {
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        visible: NetworkBuffers.needsFix && !NetworkBuffers.canApply
-                        text: NetworkBuffers.manualHint + "\n" + NetworkBuffers.manualCommand
                     }
 
                     ConsoleText {
@@ -1524,11 +1516,11 @@ FocusScope {
 
                     Timer {
                         id: gr10Detector
-                        property int dockState: SystemProperties.Gr10Absent
+                        property int dockState: !gameMode && parent.visible ? SystemProperties.benqGr10State() : SystemProperties.Gr10Absent
                         interval: 2000
                         repeat: true
                         triggeredOnStart: true
-                        running: Qt.platform.os === "linux" && parent.visible
+                        running: !gameMode && Qt.platform.os === "linux" && parent.visible
                         onTriggered: dockState = SystemProperties.benqGr10State()
                     }
 
@@ -1536,7 +1528,7 @@ FocusScope {
                         objectName: "benqGr10VrrRestart"
                         readonly property bool helpDialogOnly: true
                         width: parent.width
-                        visible: gr10Detector.dockState !== SystemProperties.Gr10Absent
+                        visible: !gameMode && gr10Detector.dockState !== SystemProperties.Gr10Absent
                         enabled: preferences.enableVrr && preferences.enableVsync
                         text: qsTr("Restart BenQ dock to restore VRR")
                         font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
