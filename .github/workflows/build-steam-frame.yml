@@ -20,10 +20,24 @@ jobs:
             libcurl4-openssl-dev libxml2-dev libpng-dev libpulse-dev libdrm-dev libwayland-dev \
             libwayland-bin wayland-protocols libx11-dev libxcb1-dev libxxf86vm-dev libxrandr-dev \
             libgl-dev libegl-dev xz-utils squashfs-tools desktop-file-utils fuse3 \
-            xvfb xauth xdotool libxcb-cursor0
+            xvfb xauth xdotool libxcb-cursor0 libglib2.0-bin
       - uses: actions/checkout@v5
         with:
           submodules: recursive
+      - name: Test dashboard installation, updates and removal
+        run: python3 tests/steam-frame/test-installer.py
+      - name: Install and launch the public release on ARM64
+        shell: bash
+        run: |
+          frame_user_dir=$(mktemp -d "$RUNNER_TEMP/frame-user.XXXXXXXX")
+          export XDG_DATA_HOME="$frame_user_dir/share" XDG_CONFIG_HOME="$frame_user_dir/config" XDG_CACHE_HOME="$frame_user_dir/cache"
+          bash scripts/install-steam-frame.sh
+          entry="$XDG_DATA_HOME/applications/com.moonlight_stream.Moonlight.SteamFrame.desktop"
+          image="$XDG_DATA_HOME/moonlight-steam-frame/Moonlight.AppImage"
+          desktop-file-validate "$entry"
+          QT_QPA_PLATFORM=offscreen APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version | grep -F 'Moonlight '
+          bash scripts/install-steam-frame.sh --uninstall
+          test ! -e "$entry" && test ! -e "$image"
       - name: Build launcher and bundle the pinned player
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
