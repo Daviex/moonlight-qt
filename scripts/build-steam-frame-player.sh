@@ -102,12 +102,12 @@ fi
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 cmake -S "$src" -B "$work/obj" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cmake_cross[@]}" \
     -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_LITERT_DIR="$work/no-depth"
-cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher
+cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_prefs
 if [[ $(uname -m) == aarch64 ]]; then
     # The unmodified upstream player rejects --qt-handoff-v1 before it reaches --network.
     if "$work/obj/moonlight-xr" --qt-handoff-v1 --network bogus > "$work/argument-smoke.log" 2>&1; then exit 1; fi
     grep -Fq 'MLXR_ERROR: --network takes' "$work/argument-smoke.log"
-    (cd "$work/obj" && ctest -R '^m4_launcher$' --no-tests=error --output-on-failure)
+    (cd "$work/obj" && ctest -R '^m4_(launcher|prefs)$' --no-tests=error --output-on-failure)
 fi
 mkdir -p "$(dirname "$output")"
 install -m 755 "$work/obj/moonlight-xr" "$output"

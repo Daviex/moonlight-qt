@@ -140,6 +140,33 @@ private slots:
         QVERIFY(child.program().isEmpty());
     }
 
+    void nativeModeBoundsAndForcedHevc() {
+        QProcess child;
+        QString error;
+        prefs->width = 16385;
+        prefs->height = 1600;
+        prefs->fps = 200;
+        prefs->bitrateKbps = 32000;
+        prefs->videoCodecConfig = StreamingPreferences::VCC_FORCE_HEVC;
+        QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
+        prefs->width = 2560;
+        prefs->height = 63;
+        QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
+        prefs->height = 1600;
+        prefs->bitrateKbps = 499;
+        QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
+        prefs->bitrateKbps = 500;
+        const QByteArray saved("[stream]\ncodec = h264\nbitrate_wifi = 75000\n[screen]\nwidth_cm = 420\n");
+        QSettings().setValue("profiles/one/steamFrameXR/configIni", saved);
+        QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+        QVERIFY(child.arguments().contains("--qt-hevc"));
+        QVERIFY(!child.arguments().contains("--h264"));
+        QVERIFY(child.arguments().contains("2560x1600x144"));
+        QVERIFY(child.arguments().contains("500"));
+        const QDir state(child.processEnvironment().value("MLXR_CONFIG_DIR"));
+        QCOMPARE(readFile(state.filePath("config.ini")), saved);
+    }
+
     void cleanupTestCase() {
         IdentityManager::reset();
         if (createdPlayer) QVERIFY(QFile::remove(playerPath));

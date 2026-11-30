@@ -133,8 +133,12 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
         error = tr("For Steam Frame, select Automatic, H.264, or HEVC and turn off HDR and YUV 4:4:4 in the game or profile settings.");
         return false;
     }
-    if (prefs.width <= 0 || prefs.height <= 0 || prefs.fps <= 0 || prefs.bitrateKbps <= 0) {
-        error = tr("Select a positive resolution, frame rate, and bitrate for the Steam Frame player.");
+    if (prefs.width < 64 || prefs.width > 16384 || prefs.height < 64 || prefs.height > 16384) {
+        error = tr("The Steam Frame player accepts stream dimensions from 64 to 16384 pixels per side.");
+        return false;
+    }
+    if (prefs.fps < 1 || prefs.bitrateKbps < 500) {
+        error = tr("Select a positive frame rate and a bitrate of at least 500 kbps for the Steam Frame player.");
         return false;
     }
     auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
@@ -173,6 +177,7 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     default: args << "stereo"; break;
     }
     if (prefs.videoCodecConfig == StreamingPreferences::VCC_FORCE_H264) args << "--h264";
+    if (prefs.videoCodecConfig == StreamingPreferences::VCC_FORCE_HEVC) args << "--qt-hevc";
     if (prefs.videoDecoderSelection == StreamingPreferences::VDS_FORCE_SOFTWARE) args << "--sw-decode";
     if (prefs.packetSize > 0) args << "--packet-size" << QString::number(prefs.packetSize);
     if (!prefs.gameOptimizations) args << "--no-sops";

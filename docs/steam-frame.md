@@ -9,7 +9,9 @@ The Linux ARM64 package uses this fork's Moonlight-Qt launcher for pairing, prof
 3. Open the shortcut, select or create a Moonlight profile, pair with the PC and choose a game. For a first session, use 1920×1080 at 60 FPS, SDR, and the automatic or H.264 codec setting.
 4. In the headset, grab the screen's move handle to position it or a corner to resize it. The launcher's **UI scale** setting controls its menus. The gamepad disconnect shortcut is **Start + Select + L1 + R1**. Host settings determine whether the game keeps running after disconnection. [Player controls](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.3.4/docs/USER_GUIDE.md)
 
-The launcher passes the selected profile's pairing identity, pinned server certificate, game ID, and effective resolution, frame rate, bitrate and audio setting to the player. A per-game override takes precedence over the profile default. The baseline player supports H.264 and 8-bit HEVC. Its host request is capped at 144 FPS and 500 Mbps. HDR, 4:4:4 and PyroWave require a different player capability. The headset's OpenXR runtime controls presentation. This package builds the player with its optional synthetic 2D-to-3D depth effect disabled.
+The launcher passes the selected profile's pairing identity, pinned server certificate, game ID, and effective resolution, frame rate, bitrate, codec and audio setting to the player. A per-game override takes precedence over the profile default. Screen position and size are saved separately for each profile.
+
+The player supports H.264 and 8-bit HEVC in SDR. Selecting HEVC explicitly requires HEVC support on the host. Accepted stream dimensions are 64 to 16384 pixels per side, with a minimum bitrate of 500 kbps. Host requests are capped at 144 FPS and 500 Mbps. The headset's OpenXR runtime controls presentation. This package builds the player with its optional synthetic 2D-to-3D depth effect disabled.
 
 ## Build and verification
 
