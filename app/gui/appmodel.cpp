@@ -2,6 +2,8 @@
 #include "backend/profilemanager.h"
 #include "settings/streamingpreferences.h"
 
+#include <utility>
+
 AppModel::AppModel(QObject *parent)
     : QAbstractListModel(parent)
 {

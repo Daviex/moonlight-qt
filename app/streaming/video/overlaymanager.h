@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <QByteArray>
 
 #include "SDL_compat.h"
 #include <SDL_ttf.h>

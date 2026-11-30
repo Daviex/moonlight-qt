@@ -7,17 +7,31 @@
 #include <QQuickStyle>
 #include <QMutex>
 #include <QtDebug>
+#include <QNetworkProxy>
 #include <QNetworkProxyFactory>
-#include <QPalette>
 #include <QFont>
 #include <QFontDatabase>
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QTemporaryFile>
 #include <QRegularExpression>
+#include <QAtomicInt>
+#include <QTextStream>
+#include <QThreadPool>
+#include <QRunnable>
+#include <QTime>
+#include <QDateTime>
+#include <QDir>
+#include <QSettings>
+#include <QSurfaceFormat>
+#include <QUrl>
+
 #include <memory>
+#include <stdio.h>
+#include <stdlib.h>
 
 #ifdef Q_OS_UNIX
+#include <errno.h>
 #include <sys/socket.h>
 #include <signal.h>
 #endif
@@ -985,10 +999,6 @@ int main(int argc, char *argv[])
     // After the QGuiApplication is created, the platform stuff will be initialized
     // and we can set the SDL video driver to match Qt.
     if (QGuiApplication::platformName() == "xcb") {
-        if (WMUtils::isRunningWayland()) {
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "Detected XWayland. This will probably break hardware decoding! Try running with QT_QPA_PLATFORM=wayland or switch to X11.");
-        }
         qputenv("SDL_VIDEODRIVER", "x11");
     }
     else if (QGuiApplication::platformName().startsWith("wayland")) {

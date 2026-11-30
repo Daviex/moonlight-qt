@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSysInfo>
 #include <limits>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>

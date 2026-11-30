@@ -13,7 +13,10 @@
 #include <QUrl>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
-#include <atomic>
+#include <QImage>
+#include <QVector>
+
+#include <exception>
 #include <memory>
 
 class NvComputer;

@@ -6,6 +6,7 @@
 #include "settings/gamestreamingsettings.h"
 
 #include <QAbstractListModel>
+#include <QVector>
 
 class AppModel : public QAbstractListModel
 {

@@ -13,6 +13,9 @@ class SteamControllerHost;
 class SteamControllerLink;
 
 
+#include <QSet>
+#include <QStringList>
+
 struct GamepadState {
     SDL_GameController* controller;
     bool hapticsAttached;

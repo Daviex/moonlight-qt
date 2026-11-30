@@ -4,6 +4,7 @@
 #include <QNetworkAccessManager>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QVector>
 
 class AutoUpdateChecker : public QObject
 {

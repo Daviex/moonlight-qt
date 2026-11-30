@@ -3,6 +3,7 @@
 #include "settings/gamestreamingsettings.h"
 #include "onlinecomputerentries.h"
 
+#include <QRunnable>
 #include <QThreadPool>
 
 ComputerModel::ComputerModel(QObject* object)

@@ -1,3 +1,4 @@
+#include "nvhttp.h"
 #include "nvcomputer.h"
 #include "identitymanager.h"
 #include "profilemanager.h"
@@ -5,6 +6,7 @@
 #include "poweractions.h"
 #include <Limelight.h>
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QUuid>
 #include <QtNetwork/QNetworkReply>
@@ -12,12 +14,14 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QXmlStreamReader>
-#include <QSslKey>
 #include <QImageReader>
 #include <QtEndian>
 #include <QNetworkProxy>
 #include <QUdpSocket>
+#include <QTextStream>
+
 #include <stdexcept>
+#include <string.h>
 
 #define FAST_FAIL_TIMEOUT_MS 2000
 #define REQUEST_TIMEOUT_MS 5000

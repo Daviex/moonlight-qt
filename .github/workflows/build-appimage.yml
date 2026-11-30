@@ -74,7 +74,7 @@ jobs:
           # compiler/linker/build tool versions, dependency refs and patches.
           { printf '%s\n' "$ImageOS" "$ImageVersion"; dpkg-query -W; gcc --version; g++ --version; ld --version; cmake --version; meson --version; ninja --version; } > toolchain-fingerprint.txt
           # Include the resolved IDs behind version tags, not only their names.
-          for dependency in 'sdl https://github.com/libsdl-org/SDL.git release-3.4.20' 'sdlcompat https://github.com/libsdl-org/sdl2-compat.git bebc6eb01397497130ca58a1cb48c8bd141422f5' 'libplacebo https://github.com/haasn/libplacebo.git v7.387.0' 'libva https://github.com/intel/libva.git 2.24.1' 'ffmpeg https://github.com/FFmpeg/FFmpeg.git n9.0.2' 'dav1d https://code.videolan.org/videolan/dav1d.git 1.5.4'; do
+          for dependency in 'sdl https://github.com/libsdl-org/SDL.git ae7dae5b630d870d02795878d0109d67c212518e' 'sdlcompat https://github.com/libsdl-org/sdl2-compat.git 0cc83e9ad87e0f7881914862661da24c8c457eef' 'libplacebo https://github.com/haasn/libplacebo.git v7.387.0' 'libva https://github.com/intel/libva.git 2.24.1' 'ffmpeg https://github.com/FFmpeg/FFmpeg.git n9.1' 'dav1d https://code.videolan.org/videolan/dav1d.git 1.5.5'; do
             read -r name repository ref <<< "$dependency"
             if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
               refs=$ref
@@ -205,7 +205,7 @@ jobs:
         if: steps.dependencies.outputs.cache-hit != 'true'
         working-directory: deps
         env:
-          DAV1D_VER: 1.5.4
+          DAV1D_VER: 1.5.5
         run: |
           git clone --branch $DAV1D_VER --depth 1 https://code.videolan.org/videolan/dav1d.git
           pushd dav1d

@@ -1,7 +1,11 @@
 #include "streamutils.h"
 
 #include <Qt>
+#include <QAtomicInt>
 #include <QDir>
+
+#include <stdio.h>
+#include <string.h>
 
 #ifdef Q_OS_DARWIN
 #include <ApplicationServices/ApplicationServices.h>
@@ -10,6 +14,9 @@
 
 #ifdef Q_OS_WINDOWS
 #include <Windows.h>
+#if defined(_MSC_VER) && defined(Q_PROCESSOR_X86)
+#include <intrin.h>
+#endif
 #endif
 
 #ifdef Q_OS_UNIX
