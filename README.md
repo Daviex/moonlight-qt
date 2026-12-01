@@ -4,13 +4,21 @@
 
 Moonlight also has mobile versions for [Android](https://github.com/moonlight-stream/moonlight-android) and [iOS](https://github.com/moonlight-stream/moonlight-ios).
 
-Play PC games on a virtual screen in Steam Frame with the ARM64 AppImage. The headset installer adds **Moonlight for Steam Frame** to the dashboard's **+ → Launch a program** menu. [Installation and controls](docs/steam-frame.md)
-
 You can follow development on our [Discord server](https://moonlight-stream.org/discord) and help translate Moonlight into your language on [Weblate](https://hosted.weblate.org/projects/moonlight/moonlight-qt/).
 
  [![Build](https://img.shields.io/github/actions/workflow/status/moonlight-stream/moonlight-qt/build.yml?branch=master)](https://github.com/moonlight-stream/moonlight-qt/actions/workflows/build.yml?query=branch%3Amaster)
  [![Downloads](https://img.shields.io/github/downloads/moonlight-stream/moonlight-qt/total)](https://github.com/moonlight-stream/moonlight-qt/releases)
  [![Translation Status](https://hosted.weblate.org/widgets/moonlight/-/moonlight-qt/svg-badge.svg)](https://hosted.weblate.org/projects/moonlight/moonlight-qt/)
+
+## Install on Steam Frame
+
+Open Konsole on your Steam Frame and run the following command as your regular user.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Daviex/moonlight-qt/feature/steam-frame-xr/scripts/install-steam-frame.sh | bash
+```
+
+Open **+ → Launch a program → Moonlight for Steam Frame** to play on a virtual screen. Run the same command again to update. [Installation and controls](docs/steam-frame.md)
 
 ## Features
  - Hardware accelerated video decoding on Windows, Mac, and Linux
