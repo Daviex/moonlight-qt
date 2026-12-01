@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -20,6 +21,109 @@ def executable(path, script):
     path.chmod(0o755)
 
 
+def shortcut_database(records):
+    """Encode the KeyValues types Steam uses for appids, strings, records and tags."""
+    def field(key, value):
+        name = os.fsencode(key) + b"\0"
+        if isinstance(value, dict):
+            return b"\0" + name + b"".join(field(k, v) for k, v in value.items()) + b"\x08"
+        if isinstance(value, int):
+            return b"\x02" + name + value.to_bytes(4, "little")
+        return b"\x01" + name + os.fsencode(value) + b"\0"
+
+    return field("shortcuts", {str(i): record for i, record in enumerate(records)}) + b"\x08"
+
+
+def exercise_steam(root, env, script, run, launch):
+    home = Path(env["HOME"])
+    data = Path(env["XDG_DATA_HOME"])
+    steam = home / ".local/share/Steam"
+    (home / ".steam").mkdir()
+    (home / ".steam/steam").symlink_to(steam, target_is_directory=True)
+    active = steam / "userdata/1234/config/shortcuts.vdf"
+    inactive = steam / "userdata/2345/config/shortcuts.vdf"
+    image = data / "moonlight-steam-frame/Moonlight.AppImage"
+    descriptor = image.with_name("Moonlight.desktop")
+    menu = data / "applications" / DESKTOP
+    for path in (active.parent, inactive.parent, steam / "config"):
+        path.mkdir(parents=True)
+    (steam / "config/loginusers.vdf").write_text(
+        '"users"\n{\n' + ''.join(
+            f'"{76561197960265728 + account}"\n{{\n"PersonaName" "name {{literal}}"\n'
+            f'"MostRecent" "{recent}"\n}}\n' for account, recent in ((2345, 0), (1234, 1))
+        ) + '}\n')
+    # Names are editable, and another shortcut to the same executable may launch a game directly.
+    others = [{"AppName": "Moonlight for Steam Frame", "exe": str(image) + ".copy", "appid": 0x80001111},
+              {"exe": str(image), "LaunchOptions": "stream host Desktop", "appid": 0x80002222}]
+    appid = 0xF1234567
+    valid = {"TAGS": {"0": "OpenXR", "1": "Favourites"}, "ExE": f'"{image}"',
+             "appname": "My PC", "LAUNCHOPTIONS": "", "aPpId": appid}
+    old_account = shortcut_database([{**valid, "aPpId": 0x80003333}])
+    inactive.write_bytes(old_account)
+    active.write_bytes(shortcut_database(others))
+    after_import = shortcut_database([*others, valid])
+    (root / "imported.vdf").write_bytes(after_import)
+    env["TEST_LIBRARY"] = str(active)
+    tools = root / "bin"
+    executable(tools / "steam", 'printf "%s\\n" "$@" > "$TEST_PROBE"\n')
+    executable(tools / "steamos-add-to-steam", """
+test "$#" = 1
+printf '%s\\n' "$1" >> "$TEST_ROOT/imports"
+if [ -e "$TEST_ROOT/save-later" ]; then exit 0; fi
+cp -- "$TEST_ROOT/imported.vdf" "$TEST_LIBRARY"
+""")
+    imports = root / "imports"
+    run(script)
+    assert imports.read_text().splitlines() == [str(descriptor)], "Expected one private Steam import"
+    assert active.read_bytes() == after_import and inactive.read_bytes() == old_account
+    launch(descriptor, "second")
+    target_uri = f"steam://rungameid/{(appid << 32) | 0x02000000}"
+    launch(menu, target_uri)
+    run(script)
+    assert imports.read_text().splitlines() == [str(descriptor)], "Reinstall created a duplicate shortcut"
+    launch(menu, target_uri)
+    active.write_bytes(b"partial binary KeyValues")
+    run(script)
+    launch(menu, target_uri)
+    assert active.read_bytes() == b"partial binary KeyValues", "Installer rewrote Steam's database"
+    active.write_bytes(after_import)
+    run(script, "--uninstall")
+    assert not any(p.exists() for p in (menu, descriptor, image))
+    assert active.read_bytes() == after_import and inactive.read_bytes() == old_account
+
+    active.write_bytes(b"partial binary KeyValues")
+    run(script)
+    launch(menu, "second")
+    assert active.read_bytes() == b"partial binary KeyValues" and inactive.read_bytes() == old_account
+    assert imports.read_text().splitlines() == [str(descriptor)]
+    run(script, "--uninstall")
+
+    # Steam may return from its add helper before it flushes shortcuts.vdf.
+    active.write_bytes(shortcut_database(others))
+    (root / "save-later").touch()
+    run(script)
+    launch(menu, "second")
+    run(script)
+    assert imports.read_text().splitlines() == [str(descriptor)] * 2, "Duplicated the pending Steam request"
+    pending = image.with_name(".steam-shortcut-pending")
+    assert pending.read_text().split()[0] == "1234"
+    pending.write_text(f"1234 {int(time.time()) - 90}\n")
+    (root / "save-later").unlink()
+    run(script)
+    launch(menu, target_uri)
+    assert imports.read_text().splitlines() == [str(descriptor)] * 3 and not pending.exists()
+    run(script, "--uninstall")
+    assert active.read_bytes() == after_import
+
+    # Some SteamOS helpers cannot handle quotes in the import path. The direct entry still works.
+    quoted = home / 'data with "quotes"'
+    env["XDG_DATA_HOME"] = str(quoted)
+    run(script)
+    launch(quoted / "applications" / DESKTOP, "second")
+    assert imports.read_text().splitlines() == [str(descriptor)] * 3
+    run(script, "--uninstall")
+
+
 def exercise(root):
     home = root / "home"
     data = home / "application data"
@@ -34,8 +138,12 @@ def exercise(root):
     other = install / "user-file.txt"
     tools = root / "bin"
     tools.mkdir()
+    # Keep the real Steam client and its registration helper out of this test, even on SteamOS.
+    for program in ("bash", "cat", "chmod", "cmp", "cp", "flock", "gio", "install", "ln", "mkdir",
+                    "mktemp", "python3", "rm", "rmdir", "sed", "sha256sum"):
+        (tools / program).symlink_to(shutil.which(program))
     env = dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(home / ".config"),
-               PATH=f"{tools}:{os.environ['PATH']}", TEST_ARCH="aarch64", TEST_PROBE=str(probe),
+               PATH=str(tools), TEST_ARCH="aarch64", TEST_PROBE=str(probe),
                TEST_PAYLOAD=str(payload), TEST_ICON=str(ICON), TEST_ROOT=str(root))
     executable(tools / "uname", 'if [ "$1" = -m ]; then echo "$TEST_ARCH"; else exec /usr/bin/uname "$@"; fi\n')
     executable(tools / "curl", """
@@ -137,6 +245,9 @@ exec /usr/bin/mv "$@"
     run(second)
     launch(special / "applications" / DESKTOP, "second")
     run(second, "--uninstall")
+
+    env["XDG_DATA_HOME"] = str(data)
+    exercise_steam(root, env, second, run, launch)
 
 
 if __name__ == "__main__":

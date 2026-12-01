@@ -2,8 +2,8 @@
 # Install the native Steam Frame client and register it in Steam's Launch a Program menu.
 set -euo pipefail
 
-image_url='https://github.com/Daviex/moonlight-qt/releases/download/steam-frame-a221c397/Moonlight-6.2.0-steam-frame-a221c397-aarch64.AppImage'
-image_sha256='cf03b197f93d02468be8be76457f2b3bddd36a7e5094e42439eff900d4883ef6'
+image_url='https://github.com/Daviex/moonlight-qt/releases/download/steam-frame-9c31ae5b/Moonlight-6.2.0-steam-frame-9c31ae5b-aarch64.AppImage'
+image_sha256='d82ef06ddaf55f765411aa6c1bb1ffaa80672a1542658cedca5ee5677db44c10'
 icon_url='https://raw.githubusercontent.com/Daviex/moonlight-qt/a221c397856d3dfca51c7b7272c02d37d4b56e0f/app/deploy/steamlink/moonlight.png'
 icon_sha256='6f73546965b091f2e0b1be247f66299ca9a8bf38e6ef19d10ddfa5655fb10de1'
 
@@ -42,6 +42,176 @@ desktop_exec() {
     s=${s//\$/\\\$}
     s=${s//\`/\\\`}
     printf '"%s"' "$(desktop_string "${s//%/%%}")"
+}
+
+# Steam assigns each non-Steam shortcut a random appid. Let SteamOS register
+# the real executable, then read the result from the current user's library.
+steam_game_id() {
+    python3 - "$@" <<'PY'
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+image, descriptor, pending = map(Path, sys.argv[1:])
+home = Path.home()
+
+
+def account_directory():
+    data_home = Path(os.environ.get("XDG_DATA_HOME", ""))
+    roots = (home / ".steam/steam", home / ".steam/root",
+             (data_home if data_home.is_absolute() else home / ".local/share") / "Steam",
+             home / ".local/share/Steam")
+    root = next((path for path in roots if (path / "userdata").is_dir()), None)
+    if not root:
+        raise ValueError("Steam user data is unavailable")
+    accounts = {int(p.name): p for p in (root / "userdata").iterdir()
+                if p.name.isascii() and p.name.isdigit() and int(p.name) and p.is_dir()}
+    if len(accounts) == 1:
+        return next(iter(accounts.values()))
+    # loginusers.vdf contains a flat block of quoted key/value pairs per SteamID64.
+    # Parse quoted tokens so names containing braces or quotes don't split a block.
+    logins = (root / "config/loginusers.vdf").read_text(encoding="utf-8-sig")
+    quoted = r'"((?:\\.|[^"\\])*)"'
+    users = {}
+    for steam_id, block in re.findall(r'"([0-9]+)"\s*\{((?:[^"{}]|"(?:\\.|[^"\\])*")*)\}', logins):
+        users[int(steam_id) & 0xffffffff] = {
+            key.lower(): value for key, value in re.findall(quoted + r'\s*' + quoted, block)
+        }
+    for flag in ("mostrecent", "autologin"):
+        active = [key for key, fields in users.items() if fields.get(flag) == "1"]
+        if len(active) == 1 and active[0] in accounts:
+            return accounts[active[0]]
+    raise ValueError("the active Steam account could not be identified")
+
+
+def shortcut_id(path):
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    cursor = 0
+
+    def string():
+        nonlocal cursor
+        end = data.index(b"\0", cursor)
+        value = data[cursor:end]
+        cursor = end + 1
+        return value
+
+    def section(depth):
+        nonlocal cursor
+        fields = {}
+        while cursor < len(data) and depth < 32:
+            kind = data[cursor]
+            cursor += 1
+            if kind == 8:  # End of this binary KeyValues object.
+                return fields
+            key = string().lower()
+            if kind == 0:
+                fields[key] = section(depth + 1)
+            elif kind == 1:
+                fields[key] = string()
+            elif kind == 5:
+                # UTF-16 fields end on an aligned two-byte NUL.
+                while cursor + 2 <= len(data) and data[cursor:cursor + 2] != b"\0\0":
+                    cursor += 2
+                cursor += 2
+            elif kind in (2, 3, 4, 6, 7, 10):
+                length = 8 if kind in (7, 10) else 4
+                if cursor + length > len(data):
+                    break
+                if kind == 2:
+                    fields[key] = int.from_bytes(data[cursor:cursor + length], "little")
+                cursor += length
+            else:
+                raise ValueError("unrecognized Steam shortcut file format")
+        raise ValueError("incomplete Steam shortcut file")
+
+    shortcuts = section(0).get(b"shortcuts")
+    if not isinstance(shortcuts, dict) or cursor != len(data):
+        raise ValueError("invalid Steam shortcut file")
+    executable = os.fsencode(image)
+    matches = set()
+    for item in shortcuts.values():
+        if not isinstance(item, dict):
+            continue
+        if item.get(b"exe") not in (executable, b'"' + executable + b'"'):
+            continue
+        # A user-created "stream PC Game" entry for the same binary is
+        # a separate game, not a way to enter the Moonlight launcher.
+        options = item.get(b"launchoptions", b"")
+        if not isinstance(options, bytes):
+            raise ValueError("invalid Steam shortcut launch options")
+        if options.strip():
+            continue
+        appid = item.get(b"appid")
+        if not isinstance(appid, int) or not 0x80000000 <= appid <= 0xffffffff:
+            raise ValueError("invalid non-Steam appid")
+        matches.add(appid)
+    if len(matches) > 1:
+        raise ValueError("more than one Steam shortcut launches this AppImage")
+    return next(iter(matches), None)
+
+
+def register():
+    account = account_directory()
+    library = account / "config/shortcuts.vdf"
+    appid = shortcut_id(library)
+    requests = {}
+    if pending.is_file():
+        for line in pending.read_text().splitlines():
+            user, _, timestamp = line.partition(" ")
+            if user.isdigit() and timestamp.isdigit():
+                requests[user] = int(timestamp)
+
+    def save_requests():
+        if requests:
+            pending.write_text("".join(f"{user} {stamp}\n" for user, stamp in requests.items()))
+        else:
+            pending.unlink(missing_ok=True)
+
+    if appid is None:
+        # Steam acknowledges requests asynchronously. Suppress immediate duplicates
+        # but allow another attempt after a lost request or Steam restart.
+        now = int(time.time())
+        if not 0 <= now - requests.get(account.name, 0) < 60:
+            # Desktop Exec requires an env wrapper for certain special paths.
+            # In that case import the executable directly so Steam stores its real path.
+            target = image if re.search("[%=]", str(image)) else descriptor
+            # Some SteamOS helpers interpolate the canonical filename inside a
+            # Python string. Leave unusual paths for Steam's own file chooser.
+            if re.search(r'["\\\x00-\x1f\x7f]', os.path.realpath(target)):
+                raise ValueError("use Steam's Add a Non-Steam Game chooser for this installation path")
+            requests[account.name] = now
+            save_requests()
+            result = subprocess.run(["steamos-add-to-steam", target], stdin=subprocess.DEVNULL,
+                                    stdout=sys.stderr, check=False)
+            if result.returncode:
+                requests.pop(account.name)
+                save_requests()
+                raise ValueError("Steam declined the add request")
+        for _ in range(25):
+            time.sleep(0.2)
+            appid = shortcut_id(library)
+            if appid is not None:
+                break
+        if appid is None:
+            raise ValueError("Steam has not saved the shortcut; retry in one minute with Steam running")
+    if account.name in requests:
+        requests.pop(account.name)
+        save_requests()
+    return (appid << 32) | 0x02000000
+
+
+try:
+    print(register())
+except (OSError, ValueError) as error:
+    print(f"Steam shortcut: {error}.", file=sys.stderr)
+    sys.exit(1)
+PY
 }
 
 publish_file() {
@@ -84,6 +254,7 @@ main() {
     local install_dir=$data_home/moonlight-steam-frame applications=$data_home/applications
     local image=$install_dir/Moonlight.AppImage icon=$install_dir/icon.png
     local entry=$applications/com.moonlight_stream.Moonlight.SteamFrame.desktop
+    local import_entry=$install_dir/Moonlight.desktop pending=$install_dir/.steam-shortcut-pending
 
     if [[ $action == install ]]; then
         [[ $(uname -s) == Linux ]] || fail 'This package requires ARM64 Linux.'
@@ -98,11 +269,14 @@ main() {
     flock -x 9
     [[ ! -L $install_dir ]] || fail "Refusing to modify a linked installation directory: $install_dir"
     local destination
-    for destination in "$image" "$icon" "$entry"; do
+    for destination in "$image" "$icon" "$entry" "$import_entry" "$pending"; do
         [[ ! -d $destination ]] || fail "A directory occupies the expected file path: $destination"
     done
     if [[ $action == uninstall ]]; then
-        rm -f -- "$entry" "$image" "$icon"
+        if [[ -f $import_entry ]]; then
+            printf 'In Steam Library, use Manage > Remove non-Steam game for Moonlight for Steam Frame.\n'
+        fi
+        rm -f -- "$entry" "$image" "$icon" "$import_entry" "$pending"
         if [[ -d $install_dir ]]; then rmdir --ignore-fail-on-non-empty -- "$install_dir"; fi
         printf 'Moonlight for Steam Frame removed.\n'
         return
@@ -115,7 +289,7 @@ main() {
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    local new_image new_icon new_entry
+    local new_image new_icon new_entry new_import steam_entry steam_available=false
     new_image=$(mktemp -- "$install_dir/.Moonlight.AppImage.XXXXXXXX"); temp_files+=("$new_image")
     new_icon=$(mktemp -- "$install_dir/.icon.png.XXXXXXXX"); temp_files+=("$new_icon")
     new_entry=$(mktemp -- "$applications/.moonlight-steam-frame.XXXXXXXX"); temp_files+=("$new_entry")
@@ -144,7 +318,45 @@ DESKTOP
     if [[ -s $new_icon ]]; then publish_file "$new_icon" "$icon"; fi
     if [[ -s $new_image ]]; then publish_file "$new_image" "$image"; fi
     if [[ ! -x $image ]]; then chmod u+x -- "$image"; fi
+    if command -v steamos-add-to-steam >/dev/null && command -v steam >/dev/null && command -v python3 >/dev/null; then
+        steam_available=true
+        [[ ! -L $pending && ( ! -e $pending || -f $pending ) ]] || fail "Invalid Steam request file: $pending"
+        new_import=$(mktemp -- "$install_dir/.Moonlight.desktop.XXXXXXXX"); temp_files+=("$new_import")
+        # Steam always imports the actual program, even after + starts routing through Steam.
+        install -m 0644 -- "$new_entry" "$new_import"
+        if [[ -L $import_entry ]] || ! cmp -s -- "$new_import" "$import_entry"; then
+            publish_file "$new_import" "$import_entry"
+        fi
+        steam_entry=$(mktemp -- "$applications/.moonlight-steam-frame.XXXXXXXX"); temp_files+=("$steam_entry")
+        # Preserve the last working route during an update until Steam confirms the ID.
+        local old_id=
+        if [[ -f $entry && ! -L $entry ]]; then
+            old_id=$(sed -nE 's|^Exec=steam steam://rungameid/([0-9]{1,20})$|\1|p' "$entry")
+        fi
+        if [[ $old_id =~ ^[0-9]{1,20}$ ]]; then
+            sed "s|^Exec=.*|Exec=steam steam://rungameid/$old_id|" "$import_entry" > "$new_entry"
+        fi
+    fi
     if [[ -L $entry ]] || ! cmp -s -- "$new_entry" "$entry"; then publish_file "$new_entry" "$entry"; fi
+    if [[ $steam_available == true ]]; then
+        # The AppImage and a working menu entry are now installed. Let Steam register
+        # its own library record. An unavailable client leaves the direct launcher usable.
+        local game_id
+        if game_id=$(steam_game_id "$image" "$import_entry" "$pending"); then
+            sed "s|^Exec=.*|Exec=steam steam://rungameid/$game_id|" "$import_entry" > "$steam_entry"
+        else
+            printf 'For Steam Input, add the AppImage to your Steam Library if missing, then rerun the installer.\n' >&2
+            # Preserve a previously installed Steam route across an offline update.
+            cat -- "$entry" > "$steam_entry"
+        fi
+        if cmp -s -- "$steam_entry" "$entry" || { chmod 0644 "$steam_entry" && mv -fT -- "$steam_entry" "$entry"; }; then
+            if [[ -n $game_id ]]; then
+                printf 'Moonlight will launch through Steam with its own controller layout.\n'
+            fi
+        else
+            printf 'Open Moonlight for Steam Frame from your Steam Library to use its controller layout.\n' >&2
+        fi
+    fi
     printf 'Open the + (Launch a program) menu and select Moonlight for Steam Frame.\n'
 }
 

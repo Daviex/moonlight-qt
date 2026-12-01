@@ -26,6 +26,13 @@ jobs:
           submodules: recursive
       - name: Test dashboard installation, updates and removal
         run: python3 tests/steam-frame/test-installer.py
+      - name: Test launcher gamepad environment and XR handoff
+        run: |
+          mkdir "$RUNNER_TEMP/frame-handoff-tests"
+          cd "$RUNNER_TEMP/frame-handoff-tests"
+          qmake6 "$GITHUB_WORKSPACE/tests/steam-frame/steam-frame.pro"
+          make -j"$(nproc)"
+          ./tst_steamframehandoff
       - name: Install and launch the public release on ARM64
         shell: bash
         run: |

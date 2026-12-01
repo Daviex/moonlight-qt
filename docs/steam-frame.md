@@ -4,21 +4,25 @@ The Linux ARM64 package uses this fork's Moonlight-Qt launcher for pairing, prof
 
 ## Install and play
 
-1. On the Frame, open **+ → Launch a program → Desktop**, then open Konsole. You can also use an SSH session on the headset. Run the following as your regular user:
+1. Leave Steam running on the Frame, signed in to the account that will use Moonlight. Open **+ → Launch a program → Desktop**, then Konsole, or connect to the headset over SSH. Run the installer as your regular user to register Moonlight in **Library → Non-Steam**.
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/Daviex/moonlight-qt/feature/steam-frame-xr/scripts/install-steam-frame.sh | bash
    ```
 
-2. Reopen **+ → Launch a program** and select **Moonlight for Steam Frame**. The installer verifies the release download, installs the AppImage in your home directory and adds this menu entry. Run the same command again to update to the release selected by the installer.
-3. Select or create a Moonlight profile, pair with the PC and choose a game. For a first session, use 1920×1080 at 60 FPS, SDR, and the automatic or H.264 codec setting.
-4. In the headset, grab the screen's move handle to position it or a corner to resize it. The launcher's **UI scale** setting controls its menus. The gamepad disconnect shortcut is **Start + Select + L1 + R1**. Host settings determine whether the game keeps running after disconnection. [Player controls](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.3.4/docs/USER_GUIDE.md)
+2. Reopen **+ → Launch a program** and select **Moonlight for Steam Frame**. This opens the same shortcut as the Steam library, so both launch paths use Moonlight's Steam Input layout. Run the same install command again to update the AppImage.
+3. In the Moonlight menus, use the **D-pad** to move, **A** to select and **B** to go back or dismiss a dialog. Select or create a Moonlight profile, pair with the PC and choose a game. For a first session, use 1920×1080 at 60 FPS, SDR, and the automatic or H.264 codec setting.
+4. Once the stream opens, hold **left View + left grip** for half a second to switch between pointer and gamepad mode. In gamepad mode, the XR player sends the two Frame controllers to the host as one Xbox controller. [Player controls](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.3.4/docs/USER_GUIDE.md#gamepad-mode)
+
+Grab the screen's move handle to position it or a corner to resize it. The launcher's **UI scale** setting controls its menus. The gamepad disconnect shortcut is **Start + Select + L1 + R1**. Host settings determine whether the game keeps running after disconnection.
 
 To remove the installed AppImage and its menu entry while keeping your Moonlight profiles and paired PCs, run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Daviex/moonlight-qt/feature/steam-frame-xr/scripts/install-steam-frame.sh | bash -s -- --uninstall
 ```
+
+If the library shortcut remains, open **Library → Non-Steam → Moonlight for Steam Frame**, select the gear icon, then **Manage → Remove non-Steam game from your library**.
 
 ### Manual installation in the Steam library
 
