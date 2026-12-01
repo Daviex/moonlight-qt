@@ -135,20 +135,16 @@ unix:if(!macx|disable-prebuilts) {
                 }
             }
         }
+    }
 
-        !disable-wayland {
-            packagesExist(wayland-client) {
-                CONFIG += wayland
-                PKGCONFIG += wayland-client
-            }
-        }
-
-        !disable-x11 {
-            packagesExist(x11) {
-                DEFINES += HAS_X11
-                PKGCONFIG += x11
-            }
-        }
+    # The Qt launcher probes the window system even when a separate player decodes the stream.
+    !disable-wayland:packagesExist(wayland-client) {
+        CONFIG += wayland
+        PKGCONFIG += wayland-client
+    }
+    !disable-x11:packagesExist(x11) {
+        DEFINES += HAS_X11
+        PKGCONFIG += x11
     }
 }
 win32 {
@@ -562,7 +558,8 @@ gpuslow {
 
     DEFINES += GL_IS_SLOW VULKAN_IS_SLOW
 }
-wayland {
+wayland: DEFINES += HAS_WAYLAND
+wayland:ffmpeg {
     linux {
         SOURCES += streaming/video/ffmpeg-renderers/gamescoperepaint.cpp \
                    streaming/video/ffmpeg-renderers/protocols/gamescope-private-protocol.c
@@ -571,7 +568,6 @@ wayland {
     }
     message(Wayland extensions enabled)
 
-    DEFINES += HAS_WAYLAND
     SOURCES += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.cpp
     SOURCES += streaming/video/ffmpeg-renderers/waylandfeedback/wayland.cpp \
                streaming/video/ffmpeg-renderers/protocols/presentation-time-protocol.c

@@ -78,8 +78,13 @@ jobs:
         run: |
           cd build/steam-frame
           bundle="$PWD/squashfs-root"
-          XDG_CONFIG_HOME="$RUNNER_TEMP/frame-config" XDG_CACHE_HOME="$RUNNER_TEMP/frame-cache" \
-            QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software timeout 30s xvfb-run -a \
+          # The Frame dashboard exposes X11 and Gamescope's private socket. Let
+          # the launcher choose its Qt platform and require a visible X11 window.
+          env -u QT_QPA_PLATFORM -u WAYLAND_DISPLAY -u DISABLE_GAMESCOPE_WSI \
+            XDG_CURRENT_DESKTOP=gamescope XDG_SESSION_TYPE=x11 \
+            GAMESCOPE_WAYLAND_DISPLAY=gamescope-0 ENABLE_GAMESCOPE_WSI=1 \
+            XDG_CONFIG_HOME="$RUNNER_TEMP/frame-config" XDG_CACHE_HOME="$RUNNER_TEMP/frame-cache" \
+            QT_QUICK_BACKEND=software timeout 30s xvfb-run -a \
             bash "$GITHUB_WORKSPACE/scripts/smoke-appimage-startup.sh" "$bundle/AppRun"
           # Load the packaged player before exercising both layouts with a loopback host.
           status=0
