@@ -24,6 +24,8 @@
 
 namespace {
 const char xrSettingsKey[] = "steamFrameXR/configIni";
+const char steamVirtualGamepadEnv[] = "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD";
+bool launcherEnabledSteamVirtualGamepad = false;
 
 QString tr(const char* message)
 {
@@ -113,6 +115,15 @@ bool SteamFrameHandoff::isEnabled()
 #endif
 }
 
+void SteamFrameHandoff::configureLauncherGamepad()
+{
+    // Gamescope presents the Frame controllers to the flat Qt UI as a Steam
+    // virtual gamepad. SDL reads this process environment variable directly.
+    if (isEnabled() && !qEnvironmentVariableIsSet(steamVirtualGamepadEnv)) {
+        launcherEnabledSteamVirtualGamepad = qputenv(steamVirtualGamepadEnv, "1");
+    }
+}
+
 bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, const NvComputer& computer,
                                 const NvApp& app, const StreamingPreferences& prefs, QString& error)
 {
@@ -185,6 +196,8 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     args << "--qt-handoff-v1" << "--exit-to-caller";
 
     auto env = QProcessEnvironment::systemEnvironment();
+    // The OpenXR player handles the Frame controllers itself.
+    if (launcherEnabledSteamVirtualGamepad) env.remove(steamVirtualGamepadEnv);
     for (const char* name : {"LD_LIBRARY_PATH", "MESA_GL_VERSION_OVERRIDE", "MESA_GLSL_VERSION_OVERRIDE",
                              "QT_SCALE_FACTOR", "QSG_RENDER_LOOP", "QML_DISK_CACHE_PATH", "SDL_VIDEODRIVER",
                              "SDL_VIDEO_WAYLAND_WMCLASS", "SDL_VIDEO_X11_WMCLASS", "MLXR_APP_UUID"}) env.remove(name);

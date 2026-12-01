@@ -44,6 +44,10 @@
 #define SDL_MAIN_HANDLED
 #include "SDL_compat.h"
 
+#ifdef HAVE_STEAM_FRAME_XR
+#include "streaming/steamframehandoff.h"
+#endif
+
 #ifdef HAVE_FFMPEG
 #include "streaming/video/ffmpeg.h"
 #endif
@@ -493,6 +497,9 @@ int main(int argc, char *argv[])
         return fflush(stdout) == 0 ? 0 : 1;
     }
 
+#ifdef HAVE_STEAM_FRAME_XR
+    SteamFrameHandoff::configureLauncherGamepad();
+#endif
     SDL_SetMainReady();
 
     // Set the app version for the QCommandLineParser's showVersion() command

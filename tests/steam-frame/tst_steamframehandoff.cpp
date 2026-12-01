@@ -167,6 +167,33 @@ private slots:
         QCOMPARE(readFile(state.filePath("config.ini")), saved);
     }
 
+    void launcherGamepadEnvironment() {
+        const char* setting = "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD";
+        qunsetenv(setting);
+        qunsetenv("MOONLIGHT_STEAM_FRAME_XR");
+        SteamFrameHandoff::configureLauncherGamepad();
+        QVERIFY(!qEnvironmentVariableIsSet(setting));
+        qputenv("MOONLIGHT_STEAM_FRAME_XR", "1");
+
+        QString error;
+        for (const QByteArray& value : {QByteArray("0"), QByteArray("1"), QByteArray("")}) {
+            QVERIFY(qputenv(setting, value));
+            SteamFrameHandoff::configureLauncherGamepad();
+            QCOMPARE(qgetenv(setting), value);
+            QProcess child;
+            QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+            QVERIFY(child.processEnvironment().contains(setting));
+            QCOMPARE(child.processEnvironment().value(setting).toLatin1(), value);
+        }
+
+        qunsetenv(setting);
+        SteamFrameHandoff::configureLauncherGamepad();
+        QCOMPARE(qgetenv(setting), QByteArray("1"));
+        QProcess child;
+        QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+        QVERIFY(!child.processEnvironment().contains(setting));
+    }
+
     void cleanupTestCase() {
         IdentityManager::reset();
         if (createdPlayer) QVERIFY(QFile::remove(playerPath));
