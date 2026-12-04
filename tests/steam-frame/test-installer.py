@@ -78,8 +78,16 @@ cp -- "$TEST_ROOT/imported.vdf" "$TEST_LIBRARY"
     assert active.read_bytes() == after_import and inactive.read_bytes() == old_account
     launch(descriptor, "second")
     target_uri = f"steam://rungameid/{(appid << 32) | 0x02000000}"
+    launcher = image.with_name("launch-moonlight")
+    assert os.access(launcher, os.X_OK) and "steam://" not in menu.read_text()
+    assert f"TryExec={launcher}" in menu.read_text()
     launch(menu, target_uri)
+    # Reinstalling a legacy Steam URI entry must restore the dedicated executable.
+    menu.write_text("\n".join(f"Exec=steam {target_uri}" if row.startswith("Exec=") else row
+                              for row in descriptor.read_text().splitlines()) + "\n")
+    launcher.unlink()
     run(script)
+    assert launcher.is_file() and "steam://" not in menu.read_text()
     assert imports.read_text().splitlines() == [str(descriptor)], "Reinstall created a duplicate shortcut"
     launch(menu, target_uri)
     active.write_bytes(b"partial binary KeyValues")
@@ -88,7 +96,7 @@ cp -- "$TEST_ROOT/imported.vdf" "$TEST_LIBRARY"
     assert active.read_bytes() == b"partial binary KeyValues", "Installer rewrote Steam's database"
     active.write_bytes(after_import)
     run(script, "--uninstall")
-    assert not any(p.exists() for p in (menu, descriptor, image))
+    assert not any(p.exists() for p in (menu, descriptor, image, launcher))
     assert active.read_bytes() == after_import and inactive.read_bytes() == old_account
 
     active.write_bytes(b"partial binary KeyValues")

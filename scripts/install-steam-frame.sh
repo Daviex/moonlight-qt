@@ -253,6 +253,7 @@ main() {
     if [[ $data_home != /* ]]; then data_home=$HOME/.local/share; fi
     local install_dir=$data_home/moonlight-steam-frame applications=$data_home/applications
     local image=$install_dir/Moonlight.AppImage icon=$install_dir/icon.png
+    local launcher=$install_dir/launch-moonlight
     local entry=$applications/com.moonlight_stream.Moonlight.SteamFrame.desktop
     local import_entry=$install_dir/Moonlight.desktop pending=$install_dir/.steam-shortcut-pending
 
@@ -269,14 +270,14 @@ main() {
     flock -x 9
     [[ ! -L $install_dir ]] || fail "Refusing to modify a linked installation directory: $install_dir"
     local destination
-    for destination in "$image" "$icon" "$entry" "$import_entry" "$pending"; do
+    for destination in "$image" "$icon" "$entry" "$import_entry" "$pending" "$launcher"; do
         [[ ! -d $destination ]] || fail "A directory occupies the expected file path: $destination"
     done
     if [[ $action == uninstall ]]; then
         if [[ -f $import_entry ]]; then
             printf 'In Steam Library, use Manage > Remove non-Steam game for Moonlight for Steam Frame.\n'
         fi
-        rm -f -- "$entry" "$image" "$icon" "$import_entry" "$pending"
+        rm -f -- "$entry" "$image" "$icon" "$import_entry" "$pending" "$launcher"
         if [[ -d $install_dir ]]; then rmdir --ignore-fail-on-non-empty -- "$install_dir"; fi
         printf 'Moonlight for Steam Frame removed.\n'
         return
@@ -331,10 +332,10 @@ DESKTOP
         # Preserve the last working route during an update until Steam confirms the ID.
         local old_id=
         if [[ -f $entry && ! -L $entry ]]; then
-            old_id=$(sed -nE 's|^Exec=steam steam://rungameid/([0-9]{1,20})$|\1|p' "$entry")
+            old_id=$(sed -nE 's@^(Exec=steam steam://rungameid/|X-Moonlight-SteamGameId=)([0-9]{1,20})$@\2@p' "$entry")
         fi
         if [[ $old_id =~ ^[0-9]{1,20}$ ]]; then
-            sed "s|^Exec=.*|Exec=steam steam://rungameid/$old_id|" "$import_entry" > "$new_entry"
+            cat -- "$entry" > "$new_entry"
         fi
     fi
     if [[ -L $entry ]] || ! cmp -s -- "$new_entry" "$entry"; then publish_file "$new_entry" "$entry"; fi
@@ -342,11 +343,36 @@ DESKTOP
         # The AppImage and a working menu entry are now installed. Let Steam register
         # its own library record. An unavailable client leaves the direct launcher usable.
         local game_id
-        if game_id=$(steam_game_id "$image" "$import_entry" "$pending"); then
-            sed "s|^Exec=.*|Exec=steam steam://rungameid/$game_id|" "$import_entry" > "$steam_entry"
-        else
+        if ! game_id=$(steam_game_id "$image" "$import_entry" "$pending"); then
             printf 'For Steam Input, add the AppImage to your Steam Library if missing, then rerun the installer.\n' >&2
-            # Preserve a previously installed Steam route across an offline update.
+            game_id=$old_id
+        fi
+        if [[ $game_id =~ ^[0-9]{1,20}$ ]]; then
+            # Give Launch a program its own executable instead of advertising
+            # another copy of Steam. The library shortcut still runs the image.
+            local helper line
+            helper=$(mktemp -- "$install_dir/.launch-moonlight.XXXXXXXX"); temp_files+=("$helper")
+            printf '#!/bin/sh\nexec steam steam://rungameid/%s\n' "$game_id" > "$helper"
+            chmod 0755 "$helper"
+            if [[ ! -x $launcher || -L $launcher ]] || ! cmp -s -- "$helper" "$launcher"; then
+                publish_file "$helper" "$launcher"
+            fi
+            if [[ $launcher =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+                command=$launcher
+            elif [[ $launcher == *[%=]* ]]; then
+                command="/usr/bin/env -C $(desktop_exec "$install_dir") ./launch-moonlight"
+            else
+                command=$(desktop_exec "$launcher")
+            fi
+            while IFS= read -r line; do
+                if [[ $line == Exec=* ]]; then
+                    printf 'Exec=%s\nTryExec=%s\nX-Moonlight-SteamGameId=%s\n' \
+                        "$command" "$(desktop_string "$launcher")" "$game_id"
+                else
+                    printf '%s\n' "$line"
+                fi
+            done < "$import_entry" > "$steam_entry"
+        else
             cat -- "$entry" > "$steam_entry"
         fi
         if cmp -s -- "$steam_entry" "$entry" || { chmod 0644 "$steam_entry" && mv -fT -- "$steam_entry" "$entry"; }; then
