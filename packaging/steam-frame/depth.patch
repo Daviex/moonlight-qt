@@ -1,0 +1,119 @@
+--- a/ui/settings.c
++++ b/ui/settings.c
+@@ -271,5 +271,5 @@
+     DI("3d", "separation", separation, -1, COG_SEP_STEPS, -1, "seekbar_vr_separation: tenths of a percent of frame width; -1 is the depth model's own (ZipDepth 6, MiDaS 5)"),
+     DI("3d", "convergence", convergence, -1, 100, -1, "seekbar_vr_convergence: percent; -1 is the depth model's own (50)"),
+-    DB("3d", "stereo", stereo, 1, "native: the 3D switch (bar button, 3D tab) as it was last left; on to begin with, as upstream started every session"),
++    DB("3d", "stereo", stereo, 0, "Start flat and remember the 3D switch from the bar or the 3D tab."),
+     DI("3d", "eye_balance", eye_balance, EYE_BALANCE_MIN, EYE_BALANCE_MAX, EYE_BALANCE_DEFAULT, "native: 3D Eye Balance, percent. How the depth shift is shared by the eyes: 0 evenly, +100 all in the left eye (the right eye keeps the picture as streamed), -100 all in the right. The total between the eyes does not change"),
+     DE("3d", "stereo_source", stereo_source, SOURCE3D_NAMES, STEREO_SOURCE_DEPTH, "native: the 3D tab's 3D source: depth (the depth model makes the 3D from a 2D stream), sbs (the PC renders a side by side pair, left eye in the left half: a 3D film, a game's own SBS mode, ReShade SuperDepth3D) or top-bottom (left eye in the top half); with sbs and top-bottom no depth model runs, the convergence track moves the halves apart or together, and [debug] eye_swap swaps them"),
+--- a/tests/m4/test_prefs.c
++++ b/tests/m4/test_prefs.c
+@@ -16,6 +16,12 @@
+     Scene* s = scene_new();
+     Settings back = s->settings;
++    CHECK(back.stereo == 0 && back.depth_source == DEPTH_SOURCE_LIGHT);
+     xrSettingsFromCtx(s->ctx, &back);
+     CHECK(settings_equal(&back, &s->settings));
++    SettingsLoadInfo info;
++    settings_from_text(&back, "[3d]\nstereo=true\n[vr]\ndepth_source=zipdepth\n", &info);
++    CHECK(back.stereo == 1 && back.depth_source == DEPTH_SOURCE_FULL);
++    settings_from_text(&back, "[vr]\ndepth_source=midas\n", &info);
++    CHECK(back.stereo == 1 && back.depth_source == 1);
+     scene_free(s);
+ }
+--- a/depth/tools/build-litert.sh
++++ b/depth/tools/build-litert.sh
+@@ -17,20 +17,50 @@
+ JOBS="${JOBS:-3}"
+ mkdir -p "$ROOT/src"
+-if [ ! -d "$SRC" ]; then
+-    curl -sL -o "$ROOT/tf-${TF_TAG#v}.tar.gz" \
+-        "https://github.com/tensorflow/tensorflow/archive/refs/tags/$TF_TAG.tar.gz"
+-    tar -xzf "$ROOT/tf-${TF_TAG#v}.tar.gz" -C "$ROOT/src"
++unpack() {
++    local archive="$ROOT/$1.tar.gz" url=$2 digest=$3
++    if [[ ! -f $archive ]]; then
++        curl --fail --location --silent --show-error --retry 3 "$url" -o "$archive.part"
++        printf '%s  %s\n' "$digest" "$archive.part" | sha256sum --check
++        mv "$archive.part" "$archive"
++    fi
++    printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
++    tar -xzf "$archive" -C "$ROOT/src"
++}
++unpack "tf-${TF_TAG#v}" "https://github.com/tensorflow/tensorflow/archive/refs/tags/$TF_TAG.tar.gz" \
++    ef3568bb4865d6c1b2564fb5689c19b6b9a5311572cd1f2ff9198636a8520921
++# Same revisions as tensorflow/lite/tools/cmake/modules. Avoid cloning all of XNNPACK's history.
++xnn=25b42dfddb0ee22170d73ff0d4b333ea1e6edfeb
++unpack xnnpack "https://github.com/google/XNNPACK/archive/$xnn.tar.gz" \
++    e43c5b7b2d4749ae9bac10363597122648b4534410eaa1f8058da64fcd7afc25
++flat=25.9.23
++unpack "flatbuffers-v$flat" "https://github.com/google/flatbuffers/archive/refs/tags/v$flat.tar.gz" \
++    9102253214dea6ae10c2ac966ea1ed2155d22202390b532d1dea64935c518ada
++
++target=()
++cross=()
++if [[ $(uname -m) != aarch64 ]]; then
++    # flatc is a host tool. All the static libraries and the link probe target the Frame.
++    cmake -G Ninja -S "$ROOT/src/flatbuffers-$flat" -B "$ROOT/host-flatc" \
++        -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DFLATBUFFERS_BUILD_TESTS=OFF
++    cmake --build "$ROOT/host-flatc" --target flatc --parallel "$JOBS"
++    target=(--target=aarch64-linux-gnu)
++    cross=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64
++           -DCMAKE_C_COMPILER_TARGET=aarch64-linux-gnu -DCMAKE_CXX_COMPILER_TARGET=aarch64-linux-gnu
++           -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=aarch64-linux-gnu
++           -DTFLITE_HOST_TOOLS_DIR="$ROOT/host-flatc" -DFLATC_BIN="$ROOT/host-flatc/flatc")
+ fi
+ mkdir -p "$B"
+-if [ ! -f "$B/build.ninja" ]; then
++(
+     # TENSORFLOW_SOURCE_DIR matters: without it the CMake fetches a different
+     # (older) TensorFlow for its headers and the build fails on macros.h
+-    nice -n 10 cmake -G Ninja -S "$SRC/tensorflow/lite/c" -B "$B" \
++    nice -n 10 cmake -G Ninja -S "$SRC/tensorflow/lite/c" -B "$B" "${cross[@]}" \
+         -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
++        -DFETCHCONTENT_SOURCE_DIR_XNNPACK="$ROOT/src/XNNPACK-$xnn" \
++        -DFETCHCONTENT_SOURCE_DIR_FLATBUFFERS="$ROOT/src/flatbuffers-$flat" \
+         -DTENSORFLOW_SOURCE_DIR="$SRC" -DTFLITE_C_BUILD_SHARED_LIBS=OFF \
+         -DTFLITE_ENABLE_XNNPACK=ON -DTFLITE_ENABLE_GPU=OFF -DTFLITE_ENABLE_NNAPI=OFF \
+         -DTFLITE_ENABLE_EXTERNAL_DELEGATE=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+         -DABSL_PROPAGATE_CXX_STD=ON
+-fi
++)
+ nice -n 10 ninja -C "$B" -j"$JOBS" tensorflowlite_c
+
+@@ -56,16 +86,22 @@
+ }
+ C
+-clang -O2 -c "$ROOT/probe/probe.c" -I"$SRC" -o "$ROOT/probe/probe.o" -H 2>&1 \
+-    | grep -o "$SRC/[^ ]*\.h" | sort -u > "$ROOT/probe/headers.txt"
+-ALL=$(find "$B" -name "*.a" | sort)
+-clang++ -o "$ROOT/probe/probe" "$ROOT/probe/probe.o" -Wl,--start-group $ALL -Wl,--end-group \
+-    -static-libstdc++ -static-libgcc -lpthread -ldl -lm -Wl,--trace 2>&1 \
+-    | grep "^$B" | sed -E 's/\(.*//' | sort -u > "$ROOT/probe/used.txt"
+-{
+-    echo "CREATE $D/lib/libmlxr_litert.a"
+-    while read -r a; do echo "ADDLIB $a"; done < "$ROOT/probe/used.txt"
+-    echo "SAVE"; echo "END"
+-} | ar -M
+-ranlib "$D/lib/libmlxr_litert.a"
++clang "${target[@]}" -O2 -c "$ROOT/probe/probe.c" -I"$SRC" -o "$ROOT/probe/probe.o" -H 2>&1 \
++    | sed -nE 's/^[.]+ (.*\.h)$/\1/p' | grep -F "$SRC/" | sort -u > "$ROOT/probe/headers.txt"
++# Work relative to the build tree. MRI archive commands do not quote paths with spaces.
++(
++    cd "$B"
++    mapfile -t archives < <(find . -name '*.a' ! -name libmlxr_litert.a | sort)
++    clang++ "${target[@]}" -o "$ROOT/probe/probe" "$ROOT/probe/probe.o" \
++        -Wl,--start-group "${archives[@]}" -Wl,--end-group \
++        -static-libstdc++ -static-libgcc -lpthread -ldl -lm -Wl,--trace \
++        | grep '^\./' | sed -E 's/\(.*//' | sort -u > "$ROOT/probe/used.txt"
++    {
++        echo 'CREATE libmlxr_litert.a'
++        while read -r a; do echo "ADDLIB $a"; done < "$ROOT/probe/used.txt"
++        echo "SAVE"; echo "END"
++    } | aarch64-linux-gnu-ar -M
++    aarch64-linux-gnu-ranlib libmlxr_litert.a
++    mv libmlxr_litert.a "$D/lib/"
++)
+ while read -r h; do
+     rel="${h#$SRC/}"

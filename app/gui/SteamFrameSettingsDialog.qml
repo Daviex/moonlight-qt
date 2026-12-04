@@ -167,8 +167,38 @@ NavigableDialog {
                 choice("vr/keyboard_keymap", qsTr("Keyboard layout"), "qwerty", ["qwerty", "azerty", "qwertz"],
                        ["QWERTY", "AZERTY", "QWERTZ"])
             ]
+        },
+        {
+            title: qsTr("3D video"),
+            help: SteamFrameSettings.depthAvailable
+                  ? qsTr("ZipDepth converts a 2D stream in the headset. Side-by-side and top-bottom require a stereo picture from the PC.")
+                  : qsTr("This build can display side-by-side or top-bottom video from the PC. Local depth conversion is unavailable."),
+            rows: [
+                choice("3d/stereo_source", qsTr("Video source"), "depth", ["depth", "sbs", "top-bottom"],
+                       [SteamFrameSettings.depthAvailable ? qsTr("Local depth model") : qsTr("Flat video"),
+                        qsTr("Side-by-side"), qsTr("Top-bottom")]),
+                toggle("3d/stereo", qsTr("Enable 3D"), false, function() {
+                    return read("3d/stereo_source", "depth") !== "depth" ||
+                           (SteamFrameSettings.depthAvailable && read("vr/depth_source", "zipdepth-int8") !== "off")
+                }),
+                toggle("3d/sbs_full", qsTr("Full resolution per eye"), false,
+                       function() { return read("3d/stereo_source", "depth") !== "depth" }),
+                choice("vr/depth_source", qsTr("Depth model"), "zipdepth-int8", ["zipdepth-int8", "zipdepth", "midas", "off"],
+                       [qsTr("ZipDepth Light"), qsTr("ZipDepth Full"), qsTr("MiDaS"), qsTr("Off")],
+                       function() { return SteamFrameSettings.depthAvailable && read("3d/stereo_source", "depth") === "depth" }),
+                number("debug/depth_rate", qsTr("Depth maps per second"), 20, 5, 45, 1, localDepthEnabled),
+                number("3d/separation", qsTr("Depth (0.1% of width)"), -1, -1, 15, 1, localDepthEnabled, qsTr("Default")),
+                number("3d/eye_balance", qsTr("Eye balance (%)"), 0, -100, 100, 5, localDepthEnabled),
+                number("3d/convergence", qsTr("Convergence (%)"), -1, -1, 100, 1, null, qsTr("Default")),
+                toggle("debug/eye_swap", qsTr("Swap left and right eyes"), false)
+            ]
         }
     ]
+    function localDepthEnabled() {
+        return SteamFrameSettings.depthAvailable && read("3d/stereo_source", "depth") === "depth" &&
+               read("vr/depth_source", "zipdepth-int8") !== "off"
+    }
+
     readonly property var currentSection: sections[Math.max(0, sectionPicker.currentIndex)]
 
     function reveal(row) {

@@ -10,7 +10,13 @@ class SteamFrameSettings : public QObject
 
 public:
     static constexpr const char* configKey = "steamFrameXR/configIni";
-    bool depthAvailable() const { return false; }
+    bool depthAvailable() const {
+#ifdef HAVE_STEAM_FRAME_DEPTH
+        return true;
+#else
+        return false;
+#endif
+    }
     Q_INVOKABLE QVariant getValue(const QString& key, const QVariant& fallback) const;
     Q_INVOKABLE bool setValue(const QString& key, const QVariant& value);
     Q_INVOKABLE bool resetValue(const QString& key);

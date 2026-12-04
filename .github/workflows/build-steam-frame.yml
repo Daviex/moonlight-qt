@@ -16,7 +16,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends git ca-certificates curl g++ make pkg-config \
             libssl-dev libopus-dev libsdl2-dev libsdl2-ttf-dev qt6-base-dev qt6-declarative-dev \
-            qt6-svg-dev patchelf binutils python3 openssl cmake ninja-build glslc libvulkan-dev \
+            qt6-svg-dev patchelf binutils python3 openssl cmake ninja-build clang glslc libvulkan-dev \
             libcurl4-openssl-dev libxml2-dev libpng-dev libpulse-dev libdrm-dev libwayland-dev \
             libwayland-bin wayland-protocols libx11-dev libxcb1-dev libxxf86vm-dev libxrandr-dev \
             libgl-dev libegl-dev xz-utils squashfs-tools desktop-file-utils fuse3 \

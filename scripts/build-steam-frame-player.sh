@@ -12,7 +12,7 @@ work=$(cd "$1" && pwd -P)
 output=$(realpath -m "$2")
 src=$work/src
 prefix=$work/prefix
-patch=$root/packaging/steam-frame/player-handoff.patch
+patches=("$root/packaging/steam-frame/player-handoff.patch" "$root/packaging/steam-frame/depth.patch")
 revision=009ae4726eb02c46e579348759db831d0539d678
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"
@@ -33,13 +33,13 @@ trap 'rm -f -- "$index_dir/index"; rmdir -- "$index_dir"' EXIT
 expected_tree=$(
     export GIT_INDEX_FILE="$index_dir/index"
     git -C "$src" read-tree "$revision"
-    git -C "$src" apply --cached "$patch"
+    git -C "$src" apply --cached "${patches[@]}"
     git -C "$src" write-tree
 )
 if ! git -C "$src" diff --quiet "$expected_tree"; then
     previous_tree=$(cat "$work/player-source-tree" 2>/dev/null || true)
     if git -C "$src" diff --quiet "$revision"; then
-        git -C "$src" apply "$patch"
+        git -C "$src" apply "${patches[@]}"
     elif [[ $previous_tree =~ ^[0-9a-f]{40}$ ]] && git -C "$src" diff --quiet "$previous_tree"; then
         git -C "$src" diff --binary "$previous_tree" "$expected_tree" | git -C "$src" apply
     else
@@ -99,15 +99,34 @@ if [[ ! -e $prefix/lib/pkgconfig/libxml-2.0.pc ]]; then
     )
 fi
 
+# Only cache the staged ARM64 library and headers, never CMake's absolute paths.
+litert=$(realpath -m "$work/litert")
+builder=$src/depth/tools/build-litert.sh
+build_id=$(sha256sum "$builder" | cut -d' ' -f1)
+if [[ ! -f $litert/dist/build-id || $(cat "$litert/dist/build-id") != "$build_id" ]] ||
+   ! (cd "$litert/dist" && sha256sum --check --status SHA256SUMS); then
+    MLXR_LITERT_ROOT="$litert" JOBS="${LITERT_JOBS:-3}" bash "$builder"
+    (
+        cd "$litert/dist"
+        find include lib -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+        printf '%s\n' "$build_id" > build-id
+    )
+fi
+
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 cmake -S "$src" -B "$work/obj" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cmake_cross[@]}" \
-    -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_LITERT_DIR="$work/no-depth"
-cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_prefs
+    -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_LITERT_DIR="$litert/dist"
+cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_prefs test_depth
+# Upstream skips its entire depth path if the archive is absent. Verify the actual player before stripping.
+"$triplet-nm" "$work/obj/moonlight-xr" | grep -E ' T TfLiteXNNPackDelegateCreate$' >/dev/null
 if [[ $(uname -m) == aarch64 ]]; then
     # The unmodified upstream player rejects --qt-handoff-v1 before it reaches --network.
     if "$work/obj/moonlight-xr" --qt-handoff-v1 --network bogus > "$work/argument-smoke.log" 2>&1; then exit 1; fi
     grep -Fq 'MLXR_ERROR: --network takes' "$work/argument-smoke.log"
-    (cd "$work/obj" && ctest -R '^m4_(launcher|prefs)$' --no-tests=error --output-on-failure)
+    # depth_order runs all three models. The separate engine benchmark requires
+    # a sustained 8 maps/s and is specific to headset performance.
+    (cd "$work/obj" && ctest -R '^(m4_(launcher|prefs)|depth_(spec|order|norm|motion|scale))$' \
+        --no-tests=error --output-on-failure)
 fi
 mkdir -p "$(dirname "$output")"
 install -m 755 "$work/obj/moonlight-xr" "$output"

@@ -131,6 +131,10 @@ the game title separately for bindings and stages profile or shared copies of
 The Qt XR settings dialog edits individual fields in the active profile's
 `steamFrameXR/configIni`. It preserves native per-game sections. On a normal
 exit the player can replace that snapshot only if the original is unchanged.
+The ARM64 bundle links LiteRT and XNNPACK into the player. Stereo starts
+disabled. With local depth enabled the player infers a depth map from the
+decoded picture independently of the host frame rate. Side-by-side and
+top-bottom use a pair already supplied by the host and bypass inference.
 [Steam Frame package and device checks](docs/steam-frame.md)
 
 Moonlight is the client. The host captures and encodes video, sends compressed

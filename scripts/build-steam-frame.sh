@@ -52,7 +52,8 @@ fi
 (
     cd "$objects"
     "${qmake[@]}" "$root/moonlight-qt.pro" CONFIG+=release CONFIG+=steam-frame-xr \
-        CONFIG+=disable-ffmpeg CONFIG+=disable-kwin-scanout-guard "MOONLIGHT_PACKAGE_SOURCE=$commit"
+        CONFIG+=disable-ffmpeg CONFIG+=disable-kwin-scanout-guard DEFINES+=HAVE_STEAM_FRAME_DEPTH \
+        "MOONLIGHT_PACKAGE_SOURCE=$commit"
     make -j"${BUILD_JOBS:-$(nproc)}" release
 )
 
@@ -64,6 +65,9 @@ for item in assets lib plugins qml qt.conf VERSION bug-report.sh docs; do
     mv "$upstream/app/$item" "$bundle/app/"
 done
 bash scripts/build-steam-frame-player.sh "$build_dir/player-build" "$bundle/app/moonlight-xr"
+for model in zipdepth_256_int8dr zipdepth_512x288_fp16 midas_v21_small_256_fp16; do
+    test -s "$bundle/app/assets/depth/$model.tflite"
+done
 install -m 755 "$objects/app/moonlight" "$bundle/app/moonlight"
 "$strip" --strip-unneeded "$bundle/app/moonlight"
 patchelf --set-rpath '$ORIGIN/lib' "$bundle/app/moonlight"
@@ -84,6 +88,8 @@ printf 'launcher_commit=%s\nlauncher_version=%s\nplayer_assets_url=%s\nplayer_as
 printf 'player_commit=%s\nplayer_patch_sha256=%s\n' \
     "$(git -C "$build_dir/player-build/src" rev-parse HEAD)" \
     "$(sha256sum packaging/steam-frame/player-handoff.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
+printf 'depth_patch_sha256=%s\nlitert_version=2.21.0\n' \
+    "$(sha256sum packaging/steam-frame/depth.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 
 tarball=Moonlight-$CI_VERSION-linux-arm64.tar.gz
 tar -czf "$scratch/$tarball" -C "$scratch" Moonlight-Steam-Frame
