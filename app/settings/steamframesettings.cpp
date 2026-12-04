@@ -83,11 +83,40 @@ QByteArray SteamFrameSettings::withControls(QByteArray ini, const QVariantMap& c
     return ini;
 }
 
+void SteamFrameSettings::readDiagnostic(QVariantMap& summary, const QByteArray& line)
+{
+    // Never retain raw player output, addresses, eye coordinates or free text.
+    // Only the fields defined by the bundled XR player can reach the profile.
+    if (line.size() > 40 || !line.startsWith("MLXR_DIAG ")) return;
+    const auto fields = line.split(' ');
+    if (fields.size() != 3) return;
+    const auto key = fields.at(1);
+    bool ok = false;
+    const int value = fields.at(2).toInt(&ok);
+    if (!ok || value < 0) return;
+    if ((key == "fdm" && value <= 2) || (key == "gaze" && value == 1) ||
+        (key == "path" && value <= 4) || (key == "fps" && value >= 1 && value <= 144) ||
+        (key == "bitrate" && value >= 500 && value <= 500000) ||
+        ((key == "width" || key == "height" || key == "eye_width" || key == "eye_height") &&
+         value >= 1 && value <= 16384)) {
+        summary.insert(QString::fromLatin1(key), value);
+    }
+}
+
+void SteamFrameSettings::saveDiagnostics(const QString& profileId, const QVariantMap& summary)
+{
+    if (profileId.isEmpty() || profileId != ProfileManager::activeProfileId()) return;
+    QSettings settings;
+    ProfileManager::beginProfileSettings(settings, profileId);
+    settings.setValue("steamFrameXR/lastStream", summary);
+}
+
 QVariant SteamFrameSettings::getValue(const QString& key, const QVariant& fallback) const
 {
     if (!ProfileManager::hasActiveProfile()) return fallback;
     QSettings settings;
     ProfileManager::beginProfileSettings(settings);
+    if (key == "diagnostics/last_stream") return settings.value("steamFrameXR/lastStream", fallback);
     // Launcher choices become command-line arguments. Keep them outside the
     // player-owned INI, which may be rewritten when a session ends.
     if (key.startsWith("launcher/")) {

@@ -351,6 +351,31 @@ private slots:
         QVERIFY(!editor.getValue("launcher/link_rates", false).toBool());
     }
 
+    void lastStreamDiagnostics() {
+        SteamFrameSettings editor;
+        profile = "diagnostics";
+        QVariantMap summary;
+        for (auto field : {"fdm 2", "eye_width 3408", "eye_height 3408", "gaze 1", "path 1",
+                           "width 2560", "height 1440", "fps 90", "bitrate 40000", "path 2"}) {
+            editor.readDiagnostic(summary, QByteArray("MLXR_DIAG ") + field);
+        }
+        const auto valid = summary;
+        QCOMPARE(valid.size(), 9);
+        QCOMPARE(valid.value("path").toInt(), 2);
+        for (auto field : {"gaze_x 17", "gaze 123", "fdm off", "fps -1", "path 5", "host 123",
+                           "width 123456789", "height 0", "bitrate 900000", "fps 60 extra"}) {
+            editor.readDiagnostic(summary, QByteArray("MLXR_DIAG ") + field);
+        }
+        QCOMPARE(summary, valid);
+        editor.saveDiagnostics(profile, summary);
+        QCOMPARE(editor.getValue("diagnostics/last_stream", QVariant()).toMap(), valid);
+        profile = "other-diagnostics";
+        editor.saveDiagnostics("diagnostics", {});
+        QVERIFY(!editor.getValue("diagnostics/last_stream", QVariant()).isValid());
+        profile = "diagnostics";
+        QCOMPARE(editor.getValue("diagnostics/last_stream", QVariant()).toMap(), valid);
+    }
+
     void cleanupTestCase() {
         IdentityManager::reset();
         if (createdPlayer) QVERIFY(QFile::remove(playerPath));

@@ -15,6 +15,7 @@
 #include "session.h"
 #ifdef HAVE_STEAM_FRAME_XR
 #include "steamframehandoff.h"
+#include "settings/steamframesettings.h"
 #include "backend/profilemanager.h"
 #endif
 #include "settings/streamingpreferences.h"
@@ -2491,6 +2492,9 @@ void Session::readSteamFrameOutput()
             }
             emit connectionStarted();
         }
+        else if (line.startsWith("MLXR_DIAG ")) {
+            SteamFrameSettings::readDiagnostic(m_SteamFrameDiagnostics, line);
+        }
         else if (line.startsWith("MLXR_ERROR: ")) {
             m_SteamFrameError = QString::fromUtf8(line.mid(sizeof("MLXR_ERROR: ") - 1));
         }
@@ -2502,6 +2506,7 @@ void Session::finishSteamFrame(const QString& error)
     auto* player = m_SteamFramePlayer;
     if (!player) return;
     m_SteamFramePlayer = nullptr;
+    if (m_SteamFrameStreaming) SteamFrameSettings::saveDiagnostics(m_SteamFrameProfile, m_SteamFrameDiagnostics);
     if (m_SteamFrameStreaming && m_QtWindow && WMUtils::isGamescopeDesktop()) {
         if (QGuiApplication::platformName() == "xcb") m_QtWindow->setOpacity(m_SteamFramePreviousOpacity);
         // Gamescope can leave the launcher minimized after the headset goes

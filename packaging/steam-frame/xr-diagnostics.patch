@@ -1,0 +1,71 @@
+--- a/xr/mlxr_log.h
++++ b/xr/mlxr_log.h
+@@ -7,2 +7,12 @@
+ #define MLOG_W(...) mlxr_logf('W', __VA_ARGS__)
+ #define MLOG_E(...) mlxr_logf('E', __VA_ARGS__)
++
++// Numeric-only session summary for the Qt launcher, independent of file logging.
++#include <stdio.h>
++#include <stdlib.h>
++
++static inline void qtDiagnostic(const char* field, int value) {
++    if (getenv("MLXR_QT_APP_NAME") == NULL) return;
++    fprintf(stdout, "MLXR_DIAG %s %d\n", field, value);
++    fflush(stdout);
++}
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -1670,4 +1670,5 @@
+     }
+     const char* off = getenv("DISABLE_VULKAN_FDM_INJECTION_LAYER");
++    qtDiagnostic("fdm", !layerThere ? 0 : off && *off ? 1 : 2);
+     atomic_store(&g_fdmOffByEnv, byEnv);
+     atomic_store(&g_fdmOffApplied, off != NULL && off[0] != 0);
+@@ -1843,4 +1844,6 @@
+         ctx->recommendedEyeWidth = (int)cv[0].recommendedImageRectWidth;
+         ctx->recommendedEyeHeight = (int)cv[0].recommendedImageRectHeight;
++        qtDiagnostic("eye_width", ctx->recommendedEyeWidth);
++        qtDiagnostic("eye_height", ctx->recommendedEyeHeight);
+         ctx->maxEyeWidth = (int)cv[0].maxImageRectWidth;
+         ctx->maxEyeHeight = (int)cv[0].maxImageRectHeight;
+--- a/xr/xr_assist.c
++++ b/xr/xr_assist.c
+@@ -7,4 +7,5 @@
+ #include "xr_renderer.h"
+ #include "xr_native.h"
++#include "mlxr_log.h"
+ #include <math.h>
+
+@@ -145,4 +146,5 @@
+     if (ctx->gazeValid == 1 && !ctx->gazeSeen) {
+         ctx->gazeSeen = 1;
++        qtDiagnostic("gaze", 1);
+         LOGEV("eye gaze: the first tracked gaze pose arrived (location flags 0x%x, action active %d, "
+               "supportsEyeGazeInteraction %d)", ctx->gazeFlags, actionActive, ctx->gazeSupportFlag);
+--- a/app/main.c
++++ b/app/main.c
+@@ -1500,5 +1500,6 @@
+     // standalone INI codec to override the launcher. Resolve again on reconnect.
+     const Settings* linkRates = g_args.qtLinkRates ? &g_settings : streamOverrides;
+-    g_job.cfg.bitrate = xrStreamBitrate(linkRates, mlxr_net_kind_for_address(n->address[pc]), g_args.bitrate, w, h, fps,
++    const int linkKind = mlxr_net_kind_for_address(n->address[pc]);
++    g_job.cfg.bitrate = xrStreamBitrate(linkRates, linkKind, g_args.bitrate, w, h, fps,
+                                         bitrateWhy, sizeof(bitrateWhy));
+     if (g_args.qtPyroWave && !pyroWave) {
+@@ -1579,4 +1580,6 @@
+         return -1;
+     }
++    qtDiagnostic("path", linkKind + 1); // unknown, Wi-Fi, adapter, wired, USB
++    qtDiagnostic("bitrate", g_job.cfg.bitrate);
+     atomic_store(&g_streaming, 1);
+     xr_app_set_streaming(1);
+--- a/stream/session.c
++++ b/stream/session.c
+@@ -299,4 +299,7 @@
+     // Common-c may fall back to H.264 even if the caller requested HEVC alone.
+     if (!(videoFormat & ((const STREAM_CONFIGURATION*)ctx)->supportedVideoFormats)) return STREAM_CODEC_MISMATCH;
++    qtDiagnostic("width", width);
++    qtDiagnostic("height", height);
++    qtDiagnostic("fps", redrawRate);
+ #ifdef MLXR_HAVE_PYROWAVE
+     if (videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {

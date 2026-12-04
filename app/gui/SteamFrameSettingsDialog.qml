@@ -61,6 +61,20 @@ NavigableDialog {
                  step: step, available: available, minimumLabel: minimumLabel, divisor: divisor }
     }
     function linkRatesEnabled() { return read("launcher/link_rates", false) }
+    function lastStreamSummary() {
+        var stats = read("diagnostics/last_stream", null)
+        if (!stats || !stats.width || !stats.height) return qsTr("No completed XR stream recorded in this profile yet.")
+        var paths = [qsTr("Unknown"), qsTr("Wi-Fi"), qsTr("6 GHz adapter"), qsTr("Ethernet"), qsTr("USB cable")]
+        var fdm = [qsTr("Unavailable"), qsTr("Off"), qsTr("Enabled")]
+        var result = qsTr("Last stream · %1×%2 at %3 FPS · %4").arg(stats.width).arg(stats.height)
+                .arg(stats.fps || "—").arg(paths[stats.path] || paths[0])
+        if (stats.bitrate) result += qsTr(" · %1 Mbps").arg(stats.bitrate / 1000)
+        if (stats.eye_width && stats.eye_height)
+            result += "\n" + qsTr("OpenXR recommendation per eye · %1×%2").arg(stats.eye_width).arg(stats.eye_height)
+        result += "\n" + qsTr("Valve foveation layer · %1").arg(fdm[stats.fdm] || qsTr("Unknown"))
+        result += "\n" + (stats.gaze ? qsTr("Eye tracking signal received") : qsTr("No eye tracking signal recorded"))
+        return result
+    }
     function choice(key, label, fallback, values, labels, available) {
         return { key: key, label: label, fallback: fallback, values: values, labels: labels, available: available }
     }
@@ -195,6 +209,17 @@ NavigableDialog {
             ]
         },
         {
+            title: qsTr("Connection and diagnostics"),
+            help: qsTr("Automatic picks one connection at a time. Failover can reconnect on another link if video loss persists. Only the last stream summary is saved here, without addresses or gaze coordinates."),
+            diagnostics: true,
+            rows: [
+                choice("stream/network_path", qsTr("Connection"), "auto", ["auto", "home", "adapter", "usb"],
+                       [qsTr("Automatic"), qsTr("Home network"), qsTr("6 GHz adapter"), qsTr("USB cable")]),
+                choice("stream/failover", qsTr("Automatic failover (experimental)"), "off", ["off", "on"],
+                       [qsTr("Off"), qsTr("On")], function() { return read("stream/network_path", "auto") === "auto" })
+            ]
+        },
+        {
             title: qsTr("Streaming quality"),
             help: qsTr("Fast uses 75% of the game bitrate and the lowest latency. Balanced keeps the game bitrate. Quality uses 125% and favors smooth video. A connection bitrate overrides the preset on the next stream."),
             rows: [
@@ -266,6 +291,14 @@ NavigableDialog {
             text: dialog.errorMessage || dialog.currentSection.help
             wrapMode: Text.Wrap
             opacity: dialog.errorMessage ? 1 : 0.8
+        }
+        Label {
+            Layout.fillWidth: true
+            objectName: "xrLastStreamSummary"
+            visible: !!dialog.currentSection.diagnostics
+            text: visible ? dialog.lastStreamSummary() : ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
         }
         Flickable {
             id: viewport

@@ -12,6 +12,8 @@ class SteamFrameSettings : public QObject
 
 public:
     static constexpr const char* configKey = "steamFrameXR/configIni";
+    static void readDiagnostic(QVariantMap& summary, const QByteArray& line);
+    static void saveDiagnostics(const QString& profileId, const QVariantMap& summary);
     static QVariantMap gameControls(const StreamingPreferences& prefs);
     static QByteArray withControls(QByteArray ini, const QVariantMap& controls,
                                    const QByteArray* restoreFrom = nullptr);

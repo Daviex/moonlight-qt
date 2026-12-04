@@ -320,6 +320,7 @@ private:
     std::unique_ptr<NvComputer> m_SteamFrameComputer;
     QProcess* m_SteamFramePlayer = nullptr;
     QString m_SteamFrameError;
+    QVariantMap m_SteamFrameDiagnostics;
     bool m_SteamFrameStreaming = false;
     bool m_SteamFrameInterrupted = false;
     qreal m_SteamFramePreviousOpacity = 1.0;
