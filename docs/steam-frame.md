@@ -18,6 +18,10 @@ Grab the screen's move handle to position it or a corner to resize it. The launc
 
 In builds from this branch, open **Settings → UI → Steam Frame XR settings** before starting a game. Both interfaces save changes to the active profile. Choose screen geometry, environment, picture adjustments and disconnect timers. A room or a saved game layout can override the starting placement. Reset applies only to the selected section. The installer continues to fetch the pinned release until a new package is published.
 
+**Audio and tracking** can place stereo, 5.1 or 7.1 speakers around the virtual screen using the player's binaural renderer. The Qt audio setting selects the channel count. Hand tracking and gaze require runtime support and permission. Head pointing with dwell clicks also works without gaze. Enable opentrack only when you want to send head pose to a receiver on your host.
+
+**Frame controllers** changes the gamepad shortcut, grips, face buttons, rumble, mouse and keyboard. Gyroscope forwarding is optional and requires host support for PlayStation motion input. Switch gamepad mode off and on to pick up a new gyro source.
+
 To remove the installed AppImage and its menu entry while keeping your Moonlight profiles and paired PCs, run:
 
 ```sh

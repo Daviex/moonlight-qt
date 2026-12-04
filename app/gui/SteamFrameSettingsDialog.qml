@@ -122,6 +122,51 @@ NavigableDialog {
                 number("stream/doff_disconnect", qsTr("Headset removed (seconds)"), 60, 0, 3600, 15, null, qsTr("Never")),
                 number("stream/idle_disconnect", qsTr("No input (minutes)"), 0, 0, 1440, 1, null, qsTr("Never"))
             ]
+        },
+        {
+            title: qsTr("Audio and tracking"),
+            help: qsTr("Virtual surround places speakers around the screen. Hand and eye tracking depend on the headset runtime and permissions."),
+            rows: [
+                toggle("stream/virtual_surround", qsTr("Virtual surround"), false),
+                toggle("vr/hand_tracking", qsTr("Hand tracking and pinch clicks"), false),
+                toggle("vr/gaze", qsTr("Point with eyes when controllers rest"), false),
+                choice("vr/pointer_source", qsTr("Pointer"), "controller", ["controller", "head", "gaze"],
+                       [qsTr("Controller"), qsTr("Head"), qsTr("Eyes (experimental)")]),
+                choice("vr/head_dwell_ms", qsTr("Dwell click delay"), 0, [0, 600, 900, 1200, 1500],
+                       [qsTr("Off"), qsTr("600 ms"), qsTr("900 ms"), qsTr("1200 ms"), qsTr("1500 ms")],
+                       function() { return read("vr/pointer_source", "controller") !== "controller" }),
+                choice("vr/assist_dwell_style", qsTr("Dwell action"), "simple", ["simple", "radial"],
+                       [qsTr("Click"), qsTr("Radial menu")],
+                       function() { return read("vr/head_dwell_ms", 0) > 0 && read("vr/pointer_source", "controller") !== "controller" }),
+                toggle("vr/opentrack", qsTr("Send head pose to opentrack on the host"), false),
+                number("vr/opentrack_port", qsTr("opentrack UDP port"), 4242, 1, 65535, 1,
+                       function() { return read("vr/opentrack", false) })
+            ]
+        },
+        {
+            title: qsTr("Frame controllers"),
+            help: qsTr("Each stream starts in pointer mode. Use the shortcut to switch to gamepad mode and back to the XR controls."),
+            rows: [
+                choice("vr/gamepad_toggle", qsTr("Gamepad shortcut"), "menu_grip", ["menu_grip", "sticks", "triggers_grips"],
+                       [qsTr("Left View + left grip"), qsTr("Both stick clicks"), qsTr("Both triggers + grips")]),
+                choice("vr/pad_grip", qsTr("Grip buttons"), "bumpers", ["bumpers", "none", "stick_clicks"],
+                       [qsTr("Bumpers"), qsTr("Disabled"), qsTr("Stick clicks")]),
+                toggle("vr/flip_face_buttons", qsTr("Swap A/B and X/Y"), false),
+                toggle("vr/back_as_guide", qsTr("Use View as Guide"), false),
+                choice("vr/pad_gyro", qsTr("Gamepad gyroscope"), "off", ["off", "controller", "head"],
+                       [qsTr("Off"), qsTr("Controller"), qsTr("Head")]),
+                choice("vr/pad_gyro_ratchet", qsTr("Send gyroscope data"), "always", ["always", "stick_touch"],
+                       [qsTr("Always"), qsTr("Touch right stick")], function() { return read("vr/pad_gyro", "off") !== "off" }),
+                number("vr/rumble_intensity", qsTr("Rumble strength (%)"), 100, 0, 100, 5),
+                choice("vr/rumble_mix", qsTr("Rumble distribution"), "both", ["both", "split"],
+                       [qsTr("Both hands"), qsTr("Low left, high right")]),
+                choice("vr/mouse_mode", qsTr("Mouse movement"), "absolute", ["absolute", "relative"],
+                       [qsTr("Absolute"), qsTr("Relative")]),
+                choice("vr/keyboard_layout", qsTr("Keyboard size"), "compact", ["compact", "full"],
+                       [qsTr("Compact"), qsTr("Full")]),
+                choice("vr/keyboard_keymap", qsTr("Keyboard layout"), "qwerty", ["qwerty", "azerty", "qwertz"],
+                       ["QWERTY", "AZERTY", "QWERTZ"])
+            ]
         }
     ]
     readonly property var currentSection: sections[Math.max(0, sectionPicker.currentIndex)]
@@ -235,6 +280,7 @@ NavigableDialog {
                                     from: row.spec.minimum
                                     to: row.spec.maximum
                                     stepSize: row.spec.step
+                                    editable: to === 65535
                                     value: row.saved
                                     textFromValue: function(value, locale) {
                                         if (row.spec.minimumLabel && value === from) return row.spec.minimumLabel
