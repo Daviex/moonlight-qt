@@ -18,9 +18,7 @@ struct MlxrPyroWave {
     pyrowave_device device = nullptr;
     pyrowave_decoder decoder = nullptr;
     PyroWaveFraming::Frame frame;
-    std::array<std::vector<uint8_t>, 3> storage;
     pyrowave_cpu_buffer output{};
-    int strides[3]{};
 
     ~MlxrPyroWave()
     {
@@ -93,15 +91,9 @@ void reportGpu(pyrowave_device device)
                 vk12.timelineSemaphore);
 }
 
-struct Check {
-    unsigned sequence;
-    bool valid = false;
-};
-
-void checkPixels(void* context, const uint8_t* const planes[3], const int strides[3])
+bool checkPixels(unsigned sequence, uint8_t* const planes[3], const int strides[3])
 {
-    auto& check = *static_cast<Check*>(context);
-    check.valid = true;
+    bool valid = true;
     for (unsigned i = 0; i < 3; ++i) {
         const int scale = i == 0 ? 1 : 2;
         uint8_t low = 255, high = 0;
@@ -114,11 +106,12 @@ void checkPixels(void* context, const uint8_t* const planes[3], const int stride
         // Coarse coefficient 1.5 * 0.25 * (0.5 / 2^plane), shifted by 0.5.
         // Allow UNORM and intermediate floating-point rounding.
         const int magnitude = 48 >> i;
-        const int expected = 128 + ((i + check.sequence) % 2 ? -magnitude : magnitude);
+        const int expected = 128 + ((i + sequence) % 2 ? -magnitude : magnitude);
         std::printf("frame=%u plane=%u min=%d max=%d expected=%d\n",
-                    check.sequence, i, low, high, expected);
-        check.valid &= low >= expected - 2 && high <= expected + 2;
+                    sequence, i, low, high, expected);
+        valid &= low >= expected - 2 && high <= expected + 2;
     }
+    return valid;
 }
 }
 
@@ -153,13 +146,6 @@ try {
     codec->output.width = width;
     codec->output.height = height;
     codec->output.format = PYROWAVE_CPU_BUFFER_FORMAT_YUV420P;
-    for (int i = 0; i < 3; ++i) {
-        const int scale = i == 0 ? 1 : 2;
-        codec->storage[i].resize((width / scale) * (height / scale));
-        codec->output.data[i] = codec->storage[i].data();
-        codec->output.plane_size_in_bytes[i] = codec->storage[i].size();
-        codec->output.row_stride_in_bytes[i] = codec->strides[i] = width / scale;
-    }
     return codec.release();
 }
 catch (const std::exception& error) {
@@ -168,9 +154,17 @@ catch (const std::exception& error) {
 }
 
 int mlxr_pyrowave_decode(MlxrPyroWave* codec, const uint8_t* data, size_t size,
-                         MlxrPyroWaveOutput output, void* context)
+                         uint8_t* const planes[3], const int strides[3])
 try {
-    if (!codec || !data || !size || !output) return -1;
+    if (!codec || !data || !size || !planes || !strides) return -1;
+    auto output = codec->output;
+    for (int i = 0; i < 3; ++i) {
+        const int scale = i ? 2 : 1;
+        if (!planes[i] || strides[i] < int(output.width) / scale) return -1;
+        output.data[i] = planes[i];
+        output.row_stride_in_bytes[i] = strides[i];
+        output.plane_size_in_bytes[i] = size_t(strides[i]) * (output.height / scale);
+    }
     const PyroWaveFraming::StreamGeometry geometry{codec->output.width, codec->output.height, false};
     std::string error;
     if (!PyroWaveFraming::parse(data, size, geometry, codec->frame, error)) {
@@ -188,13 +182,11 @@ try {
         std::fprintf(stderr, "PyroWave incomplete frame\n");
         return -1;
     }
-    const auto result = pyrowave_decoder_decode_cpu_buffer_synchronous(codec->decoder, &codec->output);
+    const auto result = pyrowave_decoder_decode_cpu_buffer_synchronous(codec->decoder, &output);
     if (result != PYROWAVE_SUCCESS) {
         std::fprintf(stderr, "PyroWave synchronous GPU decode result=%d\n", result);
         return -1;
     }
-    const uint8_t* planes[] = {codec->storage[0].data(), codec->storage[1].data(), codec->storage[2].data()};
-    output(context, planes, codec->strides);
     return 0;
 }
 catch (const std::exception& error) {
@@ -213,11 +205,13 @@ try {
     if (!codec) return -1;
     // An accepted device and a successfully submitted decode can still produce
     // corrupt pixels. Check each plane, then invert signs to detect stale data.
+    std::vector<uint8_t> storage(Width * Height * 3 / 2);
+    uint8_t* planes[] = {storage.data(), storage.data() + Width * Height, storage.data() + Width * Height * 5 / 4};
+    const int strides[] = {Width, Width / 2, Width / 2};
     for (unsigned sequence = 0; sequence < 2; ++sequence) {
         const auto input = knownFrame(sequence);
-        Check check{sequence};
-        if (mlxr_pyrowave_decode(codec.get(), input.data(), input.size(), checkPixels, &check) ||
-            !check.valid) {
+        if (mlxr_pyrowave_decode(codec.get(), input.data(), input.size(), planes, strides) ||
+            !checkPixels(sequence, planes, strides)) {
             std::fprintf(stderr, "FAIL PyroWave known-frame decode or pixel check\n");
             return -1;
         }

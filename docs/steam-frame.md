@@ -8,6 +8,12 @@ In a build from this branch, select **Video codec → PyroWave (XR, experimental
 
 To check the GPU alone, run `./Moonlight.AppImage --pyrowave-probe`. A pass checks decoded pixels and readback. Real streaming also depends on the host, network, video upload and OpenXR runtime.
 
+### Measure GPU decoding
+
+Run `./Moonlight.AppImage --pyrowave-probe --benchmark 1920 1080 90 --compute` on the headset. An optional final `--fragment` selects the alternate shader path. Five warmup frames precede the samples. The probe alternates two synthetic pictures and verifies all visible pixels outside the timed section.
+
+On one Frame (Turnip Adreno 750), two 90-frame compute runs with direct readback measured 1.90–1.93 ms median at 1080p and 10.53–11.23 ms at 4K. A comparison with the extra plane copy measured 2.11–2.48 ms and 10.98–11.08 ms respectively. Results overlap at 4K. This measures synthetic decoding and CPU readback only. It excludes transport, video upload, depth inference, composition and display. Start at 1080p and check a real game before raising resolution.
+
 ## Install and play
 
 1. Leave Steam running on the Frame, signed in to the account that will use Moonlight. Open **+ → Launch a program → Desktop**, then Konsole, or connect to the headset over SSH. Run the installer as your regular user to register Moonlight in **Library → Non-Steam**.

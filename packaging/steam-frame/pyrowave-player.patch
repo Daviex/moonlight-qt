@@ -136,7 +136,7 @@ diff --git a/stream/session.c b/stream/session.c
 index 7902290..dfb5f47 100644
 --- a/stream/session.c
 +++ b/stream/session.c
-@@ -31,6 +31,13 @@
+@@ -31,6 +31,17 @@
  #include "log_throttle.h"
  #include "reconnect.h"
  #include "sw_decoder.h"
@@ -145,12 +145,16 @@ index 7902290..dfb5f47 100644
 +#include "pyrowave-frame.h"
 +
 +static MlxrPyroWave* g_pyroWave;
-+static AVFrame* g_pyroFrame;
++static AVFrame* g_pyroFrames[3]; // renderer, pending mailbox and decoder
++
++static void releasePyroFrames(void) {
++    for (int i = 0; i < 3; ++i) av_frame_free(&g_pyroFrames[i]);
++}
 +#endif
 
  static FrameSlot* g_video;
  static int g_useHw = 1;
-@@ -287,6 +294,26 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
+@@ -287,6 +298,35 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
      (void)flags;
      // Common-c may fall back to H.264 even if the caller requested HEVC alone.
      if (!(videoFormat & ((const STREAM_CONFIGURATION*)ctx)->supportedVideoFormats)) return STREAM_CODEC_MISMATCH;
@@ -159,17 +163,26 @@ index 7902290..dfb5f47 100644
 +        const char* revision = LiGetHostPyroWaveBitstreamId();
 +        if (videoFormat != VIDEO_FORMAT_PYROWAVE || (revision && *revision && strcmp(revision, PYROWAVE_BITSTREAM_ID)))
 +            return STREAM_CODEC_MISMATCH;
-+        if (!g_video || !(g_pyroFrame = av_frame_alloc())) return STREAM_PYROWAVE_SETUP_FAILED;
++        if (!g_video) return STREAM_PYROWAVE_SETUP_FAILED;
++        for (int i = 0; i < 3; ++i) {
++            AVFrame* frame = g_pyroFrames[i] = av_frame_alloc();
++            if (frame) {
++                frame->width = width;
++                frame->height = height;
++                frame->format = AV_PIX_FMT_YUV420P;
++                frame->colorspace = AVCOL_SPC_BT709;
++                frame->color_range = AVCOL_RANGE_MPEG;
++            }
++            if (!frame || av_frame_get_buffer(frame, 64) < 0) {
++                releasePyroFrames();
++                return STREAM_PYROWAVE_SETUP_FAILED;
++            }
++        }
 +        g_pyroWave = mlxr_pyrowave_create(width, height);
 +        if (!g_pyroWave) {
-+            av_frame_free(&g_pyroFrame);
++            releasePyroFrames();
 +            return STREAM_PYROWAVE_SETUP_FAILED;
 +        }
-+        g_pyroFrame->width = width;
-+        g_pyroFrame->height = height;
-+        g_pyroFrame->format = AV_PIX_FMT_YUV420P;
-+        g_pyroFrame->colorspace = AVCOL_SPC_BT709;
-+        g_pyroFrame->color_range = AVCOL_RANGE_MPEG;
 +        MLOG_I("video setup: PyroWave %dx%d at %d fps, Vulkan to YUV420P", width, height, redrawRate);
 +        return 0;
 +    }
@@ -177,38 +190,18 @@ index 7902290..dfb5f47 100644
      int hevc = (videoFormat & VIDEO_FORMAT_MASK_H265) != 0;
      MLOG_I("video setup: %s %dx%d at %d fps, %s decode", hevc ? "HEVC" : "H.264", width, height, redrawRate,
             g_useHw ? "hardware" : "software");
-@@ -309,6 +336,11 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
+@@ -309,6 +349,11 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
  }
 
  static void drCleanup(void) {
 +#ifdef MLXR_HAVE_PYROWAVE
-+    av_frame_free(&g_pyroFrame);
++    releasePyroFrames();
 +    if (g_pyroWave) mlxr_pyrowave_destroy(g_pyroWave);
 +    g_pyroWave = NULL;
 +#endif
      // Native (lane decoder-recovery): unpublished before the frame loop is asked to let go of its imports
      // (xr_app_release_video), so the loop cannot pick the stopping decoder up again in the same pass and
      // build imports on it while stream_close_video frees it
-@@ -322,6 +354,19 @@ static void drCleanup(void) {
-     mlxr_au_gather_free(&g_gather);
- }
-
-+#ifdef MLXR_HAVE_PYROWAVE
-+static void publishPyroWave(void* context, const uint8_t* const planes[3], const int strides[3]) {
-+    const uint64_t start = *(const uint64_t*)context;
-+    for (int i = 0; i < 3; ++i) {
-+        g_pyroFrame->data[i] = (uint8_t*)planes[i];
-+        g_pyroFrame->linesize[i] = strides[i];
-+    }
-+    // This descriptor has no AVBufferRef. frame_slot_put's av_frame_clone
-+    // copies the borrowed planes before this synchronous callback returns.
-+    frame_slot_put(g_video, g_pyroFrame, (LiGetMicroseconds() - start) / 1000.0);
-+}
-+#endif
-+
- static int drSubmit(PDECODE_UNIT du) {
-     noteFrameLatency(du);
-     if (g_hw) {
 @@ -355,11 +400,15 @@ static int drSubmit(PDECODE_UNIT du) {
          }
          return DR_OK;
@@ -225,7 +218,7 @@ index 7902290..dfb5f47 100644
              atomic_fetch_add(&g_idr, 1);
              return DR_NEED_IDR;
          }
-@@ -368,11 +417,26 @@ static int drSubmit(PDECODE_UNIT du) {
+@@ -368,11 +417,33 @@ static int drSubmit(PDECODE_UNIT du) {
      }
      size_t off = 0;
      for (PLENTRY e = du->bufferList; e; e = e->next) {
@@ -243,9 +236,16 @@ index 7902290..dfb5f47 100644
      atomic_fetch_add(&g_units, 1);
 +#ifdef MLXR_HAVE_PYROWAVE
 +    if (g_pyroWave) {
-+        uint64_t start = LiGetMicroseconds();
-+        // A rejected access unit produces no output. Keep the previous image.
-+        mlxr_pyrowave_decode(g_pyroWave, g_au, off, publishPyroWave, &start);
++        // frame_slot_put clones a reference. Never reuse a buffer while the
++        // renderer or mailbox owns it, and never wait on the render thread.
++        for (int i = 0; i < 3; ++i) {
++            AVFrame* frame = g_pyroFrames[i];
++            if (!av_frame_is_writable(frame)) continue;
++            const uint64_t start = LiGetMicroseconds();
++            if (mlxr_pyrowave_decode(g_pyroWave, g_au, off, frame->data, frame->linesize) == 0)
++                frame_slot_put(g_video, frame, (LiGetMicroseconds() - start) / 1000.0);
++            break;
++        }
 +        return DR_OK;
 +    }
 +#endif
@@ -253,7 +253,7 @@ index 7902290..dfb5f47 100644
      if (sw_decoder_submit(g_dec, g_au, off) != 0) {
          atomic_fetch_add(&g_idr, 1);
          return DR_NEED_IDR;
-@@ -734,7 +798,14 @@ int stream_hud(MlxrHudCum* out) {
+@@ -734,7 +805,14 @@ int stream_hud(MlxrHudCum* out) {
      out->rttMs = rtt;
      out->rttVarMs = var;
      out->poor = atomic_load(&g_poor);

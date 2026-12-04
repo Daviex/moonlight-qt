@@ -141,6 +141,11 @@ back complete SDR 4:2:0 frames into the latest-frame mailbox for XR upload.
 Lost records discard that picture. Compression and partial reconstruction
 are disabled. The local pixel test precedes launch, so a fallback to H.264
 can lower bitrate before starting the connection.
+Readback targets one of three reference-counted FFmpeg frames. The mailbox
+clones its reference, so neither the pending nor the displayed frame can be
+overwritten. If all buffers are busy the decoder drops the incoming picture.
+The standalone probe times decode and readback into preallocated planes,
+excluding the pixel check, upload and headset presentation.
 [Steam Frame package and device checks](docs/steam-frame.md)
 
 Moonlight is the client. The host captures and encodes video, sends compressed
