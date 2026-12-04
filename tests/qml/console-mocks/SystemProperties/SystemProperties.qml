@@ -17,6 +17,7 @@ QtObject {
 
     property bool hasDesktopEnvironment: true
     property bool isGamescopeSession: false
+    property bool steamFrameSession: false
     property bool supportsSteamPerformanceOverlayWarning: false
     property bool hasDiscordIntegration: true
     property bool hasPyroWave: true

@@ -25,6 +25,7 @@
         <file>gui/GameShelf.qml</file>
         <file>gui/GameStreamProfile.qml</file>
         <file>gui/SettingsView.qml</file>
+        <file>gui/SteamFrameSettingsDialog.qml</file>
         <file>gui/GameSettingsView.qml</file>
         <file>gui/DesktopSettingHint.qml</file>
         <file>gui/DesktopSettingsResults.qml</file>

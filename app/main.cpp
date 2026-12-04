@@ -46,6 +46,7 @@
 
 #ifdef HAVE_STEAM_FRAME_XR
 #include "streaming/steamframehandoff.h"
+#include "settings/steamframesettings.h"
 #endif
 
 #ifdef HAVE_FFMPEG
@@ -1099,6 +1100,15 @@ int main(int argc, char *argv[])
         "GameStreamingSettings", "Created by AppModel");
     qmlRegisterType<RecentAppsModel>("AppModel", 1, 0, "RecentAppsModel");
     qmlRegisterUncreatableType<Session>("Session", 1, 0, "Session", "Session cannot be created from QML");
+#ifdef HAVE_STEAM_FRAME_XR
+    qmlRegisterSingletonType<SteamFrameSettings>("SteamFrameSettings", 1, 0, "SteamFrameSettings",
+        [](QQmlEngine*, QJSEngine*) -> QObject* {
+            auto settings = new SteamFrameSettings;
+            QObject::connect(ProfileManager::get(), &ProfileManager::activeProfileChanged,
+                             settings, &SteamFrameSettings::settingsChanged);
+            return settings;
+        });
+#endif
     qmlRegisterSingletonType<ProfileManager>("ProfileManager", 1, 0,
                                              "ProfileManager",
                                              [](QQmlEngine* qmlEngine, QJSEngine*) -> QObject* {

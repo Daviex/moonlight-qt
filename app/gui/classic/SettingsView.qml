@@ -34,6 +34,11 @@ Flickable {
     property var preferences: StreamingPreferences
     property bool gameMode: false
     property bool manageLifecycle: true
+    Loader {
+        id: xrSettings
+        active: SystemProperties.steamFrameSession && !settingsPage.gameMode
+        source: "SteamFrameSettingsDialog.qml"
+    }
     readonly property bool singleColumn: width < 1100
 
     signal languageChanged()
@@ -2210,6 +2215,14 @@ Flickable {
             Column {
                 anchors.fill: parent
                 spacing: 5
+
+                Button {
+                    id: xrButton
+                    objectName: "steamFrameSettingsButton"
+                    visible: xrSettings.active
+                    text: qsTr("Steam Frame XR settings")
+                    onClicked: xrSettings.item.openFor(xrButton)
+                }
 
                 Label {
                     width: parent.width

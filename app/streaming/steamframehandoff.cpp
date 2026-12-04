@@ -3,6 +3,7 @@
 #include "backend/nvcomputer.h"
 #include "backend/profilemanager.h"
 #include "settings/streamingpreferences.h"
+#include "settings/steamframesettings.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -24,7 +25,7 @@
 #endif
 
 namespace {
-const char xrSettingsKey[] = "steamFrameXR/configIni";
+constexpr auto xrSettingsKey = SteamFrameSettings::configKey;
 const char steamVirtualGamepadEnv[] = "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD";
 bool launcherEnabledSteamVirtualGamepad = false;
 

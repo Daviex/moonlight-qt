@@ -128,6 +128,9 @@ with `MLXR_STREAMING` and returns control to Qt on exit.
 The numeric launch ID also identifies the per-PC screen layout. Qt passes
 the game title separately for bindings and stages profile or shared copies of
 `bindings.ini` and `macros.ini` in the private session directory.
+The Qt XR settings dialog edits individual fields in the active profile's
+`steamFrameXR/configIni`. It preserves native per-game sections. On a normal
+exit the player can replace that snapshot only if the original is unchanged.
 [Steam Frame package and device checks](docs/steam-frame.md)
 
 Moonlight is the client. The host captures and encodes video, sends compressed

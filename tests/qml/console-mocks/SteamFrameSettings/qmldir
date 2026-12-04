@@ -1,0 +1,2 @@
+module SteamFrameSettings
+singleton SteamFrameSettings 1.0 SteamFrameSettings.qml

@@ -4,6 +4,7 @@ TARGET = tst_steamframehandoff
 INCLUDEPATH += ../../app ../../moonlight-common-c/moonlight-common-c/src
 LIBS += -lcrypto
 SOURCES += tst_steamframehandoff.cpp \
+    ../../app/settings/steamframesettings.cpp \
     ../../app/streaming/steamframehandoff.cpp \
     ../../app/backend/identitymanager.cpp \
     ../../app/backend/nvaddress.cpp \
@@ -11,4 +12,4 @@ SOURCES += tst_steamframehandoff.cpp \
     ../../app/streaming/vrrratepolicy.cpp \
     ../../app/diagnostics/diagnosticcapture.cpp \
     ../../app/diagnostics/diagnosticzip.cpp
-HEADERS += ../../app/settings/streamingpreferences.h
+HEADERS += ../../app/settings/streamingpreferences.h ../../app/settings/steamframesettings.h

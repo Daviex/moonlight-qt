@@ -1,0 +1,267 @@
+import QtQuick 2.12
+import QtQuick.Controls 2.5
+import QtQuick.Layouts 1.3
+import SdlGamepadKeyNavigation 1.0
+import SteamFrameSettings 1.0
+
+NavigableDialog {
+    id: dialog
+    objectName: "steamFrameSettingsDialog"
+    parent: Overlay.overlay
+    title: qsTr("Steam Frame XR")
+    focus: true
+    width: Math.min(38 * metrics.height, parent ? parent.width / scale - 24 : 720)
+    height: Math.min(31 * metrics.height, parent ? parent.height / scale - 24 : 640)
+    property Item opener
+    property int revision: 0
+    property string errorMessage
+    FontMetrics { id: metrics; font: dialog.font }
+
+    function openFor(button) {
+        opener = button
+        errorMessage = ""
+        revision++
+        open()
+    }
+    onOpened: sectionPicker.forceActiveFocus(Qt.TabFocusReason)
+    onClosed: Qt.callLater(function() {
+        if (opener && opener.visible && opener.enabled) opener.forceActiveFocus(Qt.TabFocusReason)
+    })
+
+    Connections {
+        target: SteamFrameSettings
+        function onSettingsChanged() { dialog.revision++ }
+    }
+
+    function read(key, fallback) {
+        // Track changes to the singleton without rebuilding the editor model.
+        revision
+        return SteamFrameSettings.getValue(key, fallback)
+    }
+    function write(key, value) {
+        errorMessage = SteamFrameSettings.setValue(key, value) ? "" : qsTr("Could not save this setting.")
+        if (errorMessage) revision++
+    }
+    function resetSection() {
+        var rows = currentSection.rows
+        for (var i = 0; i < rows.length; ++i) {
+            if (!SteamFrameSettings.resetValue(rows[i].key)) {
+                errorMessage = qsTr("Could not reset %1.").arg(rows[i].label)
+                return
+            }
+        }
+        errorMessage = ""
+    }
+
+    function toggle(key, label, fallback, available) {
+        return { key: key, label: label, fallback: fallback, available: available }
+    }
+    function number(key, label, fallback, minimum, maximum, step, available, minimumLabel) {
+        return { key: key, label: label, fallback: fallback, minimum: minimum, maximum: maximum,
+                 step: step, available: available, minimumLabel: minimumLabel }
+    }
+    function choice(key, label, fallback, values, labels, available) {
+        return { key: key, label: label, fallback: fallback, values: values, labels: labels, available: available }
+    }
+
+    readonly property var qualityLabels: [qsTr("Off"), qsTr("Normal"), qsTr("Quality")]
+    readonly property var sections: [
+        {
+            title: qsTr("Screen"),
+            help: qsTr("These are the starting values for a new game. Saved game layouts and rooms can override placement."),
+            rows: [
+                number("screen/width_cm", qsTr("Width (cm)"), 300, 80, 800, 5),
+                number("screen/distance_cm", qsTr("Distance (cm)"), 300, 20, 800, 5),
+                number("screen/height_cm", qsTr("Height offset (cm)"), 0, -200, 200, 5),
+                number("screen/tilt_deg", qsTr("Tilt (°)"), 0, -40, 40, 1),
+                number("screen/rotate_deg", qsTr("Rotation (°)"), 0, -90, 90, 1),
+                number("screen/curve", qsTr("Curvature (%)"), 0, 0, 100, 5),
+                toggle("display/head_locked", qsTr("Lock screen to head"), false),
+                toggle("display/head_follow", qsTr("Follow head movements"), false,
+                       function() { return !read("display/head_locked", false) }),
+                toggle("screen/angular_lock", qsTr("Keep apparent size when moving"), true),
+                toggle("screen/per_app", qsTr("Remember layout per game"), true)
+            ]
+        },
+        {
+            title: qsTr("Environment"),
+            help: qsTr("Choose the surroundings for your next session. You can also switch rooms from the bar below the video."),
+            rows: [
+                choice("vr/environment", qsTr("Environment"), "auto",
+                       ["auto", "passthrough", "void", "home_theater", "grand_cinema", "synthwave"],
+                       [qsTr("Automatic"), qsTr("Passthrough"), qsTr("Black void"), qsTr("Home Theater"), qsTr("Grand Cinema"), qsTr("Synthwave")]),
+                choice("vr/env_res", qsTr("Room resolution"), "standard", ["low", "standard", "high", "ultra"],
+                       [qsTr("Low"), qsTr("Standard"), qsTr("High"), qsTr("Ultra (experimental)")]),
+                number("vr/background_dim", qsTr("Background dimming (%)"), 0, 0, 100, 5),
+                toggle("display/screen_light", qsTr("Light the room from the screen"), true),
+                toggle("display/glow", qsTr("Screen glow outside rooms"), false),
+                number("display/glow_level", qsTr("Glow intensity (%)"), 50, 0, 100, 5)
+            ]
+        },
+        {
+            title: qsTr("Picture"),
+            help: qsTr("Supersampling applies to flat 2D screens. Foveated rendering concentrates detail in the center of your view."),
+            rows: [
+                choice("display/sharpening", qsTr("Sharpening"), "normal", ["off", "normal", "quality"], qualityLabels),
+                choice("display/supersampling", qsTr("Supersampling"), "normal", ["off", "normal", "quality"], qualityLabels),
+                choice("display/foveated", qsTr("Foveated rendering"), "auto", ["auto", "on", "off"],
+                       [qsTr("Automatic"), qsTr("On"), qsTr("Off")]),
+                number("vr/picture_brightness", qsTr("Brightness"), 0, -50, 50, 1),
+                number("vr/picture_contrast", qsTr("Contrast (%)"), 100, 50, 150, 5),
+                number("vr/picture_gamma", qsTr("Gamma (%)"), 100, 50, 200, 5),
+                number("vr/picture_saturation", qsTr("Saturation (%)"), 100, 0, 200, 5),
+                toggle("display/stats", qsTr("Show performance statistics"), false),
+                choice("display/stats_style", qsTr("Statistics layout"), "full", ["full", "hud", "lite"],
+                       [qsTr("Full"), qsTr("Compact"), qsTr("Minimal")], function() { return read("display/stats", false) })
+            ]
+        },
+        {
+            title: qsTr("Session"),
+            help: qsTr("Removing the headset mutes audio and releases held buttons. Choose how long the player waits before disconnecting."),
+            rows: [
+                number("stream/doff_disconnect", qsTr("Headset removed (seconds)"), 60, 0, 3600, 15, null, qsTr("Never")),
+                number("stream/idle_disconnect", qsTr("No input (minutes)"), 0, 0, 1440, 1, null, qsTr("Never"))
+            ]
+        }
+    ]
+    readonly property var currentSection: sections[Math.max(0, sectionPicker.currentIndex)]
+
+    function reveal(row) {
+        if (row.y < viewport.contentY) viewport.contentY = row.y
+        else if (row.y + row.height > viewport.contentY + viewport.height)
+            viewport.contentY = row.y + row.height - viewport.height
+    }
+
+    function changeSection(offset) {
+        sectionPicker.currentIndex = (sectionPicker.currentIndex + sections.length + offset) % sections.length
+        sectionPicker.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    component Selector: ComboBox {
+        popup.scale: dialog.scale
+        popup.transformOrigin: Item.TopLeft
+        popup.onAboutToShow: SdlGamepadKeyNavigation.setUiNavMode(false)
+        popup.onAboutToHide: SdlGamepadKeyNavigation.setUiNavMode(true)
+        Keys.onLeftPressed: function(event) {
+            event.accepted = !popup.visible
+            if (event.accepted) decrementCurrentIndex()
+        }
+        Keys.onRightPressed: function(event) {
+            event.accepted = !popup.visible
+            if (event.accepted) incrementCurrentIndex()
+        }
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 8
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+                dialog.changeSection(event.key === Qt.Key_PageUp ? -1 : 1)
+                event.accepted = true
+            }
+        }
+        Selector {
+            id: sectionPicker
+            objectName: "xrSectionPicker"
+            Layout.fillWidth: true
+            Accessible.name: qsTr("Settings section")
+            model: dialog.sections
+            textRole: "title"
+            onCurrentIndexChanged: if (viewport) viewport.contentY = 0
+        }
+        Label {
+            Layout.fillWidth: true
+            text: dialog.errorMessage || dialog.currentSection.help
+            wrapMode: Text.Wrap
+            opacity: dialog.errorMessage ? 1 : 0.8
+        }
+        Flickable {
+            id: viewport
+            objectName: "xrSettingsViewport"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: width
+            contentHeight: fields.height
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { }
+            Column {
+                id: fields
+                width: viewport.width - 12
+                Repeater {
+                    model: dialog.currentSection.rows
+                    delegate: RowLayout {
+                        id: row
+                        width: fields.width
+                        spacing: 10
+                        readonly property var spec: modelData
+                        readonly property var saved: dialog.read(spec.key, spec.fallback)
+                        enabled: !spec.available || spec.available()
+                        Label {
+                            Layout.fillWidth: true
+                            text: row.spec.label
+                            wrapMode: Text.Wrap
+                            font.bold: field.activeFocus
+                        }
+                        Loader {
+                            id: field
+                            onActiveFocusChanged: if (activeFocus) dialog.reveal(row)
+                            Layout.preferredWidth: row.width * 0.47
+                            sourceComponent: row.spec.values ? dropdown : typeof row.spec.fallback === "boolean" ? flag : numeric
+                            Component {
+                                id: flag
+                                Switch {
+                                    objectName: row.spec.key
+                                    Accessible.name: row.spec.label
+                                    checked: row.saved
+                                    onToggled: dialog.write(row.spec.key, checked)
+                                }
+                            }
+                            Component {
+                                id: dropdown
+                                Selector {
+                                    objectName: row.spec.key
+                                    Accessible.name: row.spec.label
+                                    model: row.spec.labels
+                                    currentIndex: row.spec.values.indexOf(row.saved)
+                                    onActivated: dialog.write(row.spec.key, row.spec.values[currentIndex])
+                                }
+                            }
+                            Component {
+                                id: numeric
+                                SpinBox {
+                                    objectName: row.spec.key
+                                    Accessible.name: row.spec.label
+                                    from: row.spec.minimum
+                                    to: row.spec.maximum
+                                    stepSize: row.spec.step
+                                    value: row.saved
+                                    textFromValue: function(value, locale) {
+                                        if (row.spec.minimumLabel && value === from) return row.spec.minimumLabel
+                                        return value.toLocaleString(locale, "f", 0)
+                                    }
+                                    onValueModified: dialog.write(row.spec.key, value)
+                                    Keys.onLeftPressed: dialog.write(row.spec.key, Math.max(from, value - stepSize))
+                                    Keys.onRightPressed: dialog.write(row.spec.key, Math.min(to, value + stepSize))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Button {
+                objectName: "xrResetSection"
+                text: qsTr("Reset section")
+                onClicked: dialog.resetSection()
+            }
+            Item { Layout.fillWidth: true }
+            Button {
+                text: qsTr("Done")
+                onClicked: dialog.accept()
+            }
+        }
+    }
+}

@@ -19,6 +19,11 @@ FocusScope {
     property var preferences: StreamingPreferences
     property bool gameMode: false
     property bool manageLifecycle: true
+    Loader {
+        id: xrSettings
+        active: SystemProperties.steamFrameSession && !settingsShell.gameMode
+        source: "SteamFrameSettingsDialog.qml"
+    }
     property int category: 0
     readonly property real uiScale: Style.windowScale(Window.window)
     readonly property bool categoryMenuFocused: categoryList.activeFocus
@@ -1896,6 +1901,15 @@ FocusScope {
             Column {
                 anchors.fill: parent
                 spacing: 0
+
+                ConsoleButton {
+                    id: xrButton
+                    objectName: "steamFrameSettingsButton"
+                    visible: xrSettings.active
+                    text: qsTr("Steam Frame XR settings")
+                    textAlignment: Text.AlignLeft
+                    onClicked: xrSettings.item.openFor(xrButton)
+                }
 
                 ConsoleButton {
                     objectName: "uiFullscreenButton"

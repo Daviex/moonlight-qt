@@ -304,8 +304,8 @@ HEADERS += \
 
 linux:steam-frame-xr {
     DEFINES += HAVE_STEAM_FRAME_XR
-    SOURCES += streaming/steamframehandoff.cpp
-    HEADERS += streaming/steamframehandoff.h
+    SOURCES += streaming/steamframehandoff.cpp settings/steamframesettings.cpp
+    HEADERS += streaming/steamframehandoff.h settings/steamframesettings.h
 }
 
 # Platform-specific renderers and decoders

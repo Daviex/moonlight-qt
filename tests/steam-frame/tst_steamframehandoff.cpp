@@ -2,6 +2,7 @@
 #include "backend/nvcomputer.h"
 #include "backend/profilemanager.h"
 #include "settings/streamingpreferences.h"
+#include "settings/steamframesettings.h"
 #include "streaming/steamframehandoff.h"
 
 #include <QProcess>
@@ -68,6 +69,36 @@ private slots:
         profile = "one";
         qputenv("MOONLIGHT_STEAM_FRAME_XR", "1");
         prefs->reload();
+    }
+
+    void profileEditor() {
+        SteamFrameSettings editor;
+        QSignalSpy changed(&editor, &SteamFrameSettings::settingsChanged);
+        profile = "editor";
+        QSettings store;
+        ProfileManager::beginProfileSettings(store);
+        const QByteArray layout("# private layout\n[screen.00000042]\nwidth_cm=612\n");
+        store.setValue(editor.configKey, "[Screen]\nwidth_cm=101\nWIDTH_CM = 222\n" + layout);
+        QCOMPARE(editor.getValue("screen/width_cm", 300).toInt(), 222);
+        QVERIFY(editor.setValue("screen/width_cm", 305.0));
+        QVERIFY(editor.setValue("display/glow", true));
+        QVERIFY(editor.setValue("vr/environment", "auto"));
+        QCOMPARE(changed.count(), 3);
+        QVERIFY(store.value(editor.configKey).toByteArray().contains(layout));
+        QVERIFY(!editor.setValue("screen/width_cm", "300\n[stream]"));
+        QVERIFY(!editor.setValue("screen.00000042/width_cm", 400));
+        profile = "another";
+        QCOMPARE(editor.getValue("screen/width_cm", 300).toInt(), 300);
+        QVERIFY(!editor.getValue("display/glow", false).toBool());
+        profile = "editor";
+        QCOMPARE(editor.getValue("screen/width_cm", 300).toInt(), 305);
+        QVERIFY(editor.getValue("display/glow", false).toBool());
+        QCOMPARE(editor.getValue("vr/environment", "").toString(), QString("auto"));
+        QVERIFY(editor.resetValue("screen/width_cm"));
+        QCOMPARE(editor.getValue("screen/width_cm", 300).toInt(), 300);
+        QVERIFY(store.value(editor.configKey).toByteArray().contains(layout));
+        profile.clear();
+        QVERIFY(!editor.setValue("display/glow", false));
     }
 
     void configuredPlayerAndPrivateFiles() {

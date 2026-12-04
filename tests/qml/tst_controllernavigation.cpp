@@ -2367,6 +2367,83 @@ ApplicationWindow {
         QVERIFY(dialog->property("text").toString().contains("Install or update the SteamOS GR10 recovery helper"));
     }
 
+    void steamFrameSettingsNavigation() {
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(CONSOLE_MOCKS_PATH));
+        const QByteArray wrapper = R"(
+import QtQuick 2.12
+import QtQuick.Controls 2.5
+import SystemProperties 1.0
+import SteamFrameSettings 1.0
+import "." as Views
+ApplicationWindow {
+    visible: true; width: 960; height: 540
+    property bool pollingActive: false
+    property bool frame: false
+    property int savedWidth: -1
+    property string environment: ""
+    onFrameChanged: SystemProperties.steamFrameSession = frame
+    Connections {
+        target: SteamFrameSettings
+        function onSettingsChanged() {
+            savedWidth = SteamFrameSettings.getValue("screen/width_cm", -1)
+            environment = SteamFrameSettings.getValue("vr/environment", "")
+        }
+    }
+    Item { id: stackView; property bool focusViewAfterDialog: false }
+    Views.SettingsView { id: settings; objectName: "settings"; anchors.fill: parent; category: 4 }
+}
+)";
+        engine.loadData(wrapper, QUrl::fromLocalFile(QStringLiteral(CONSOLE_GUI_PATH) + "/SteamFrameTest.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* root = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(root);
+        root->requestActivate();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), root);
+        auto* button = root->findChild<QQuickItem*>("steamFrameSettingsButton");
+        QVERIFY(button && !button->isVisible());
+        QVERIFY(root->setProperty("frame", true));
+        QTRY_VERIFY(button->isVisible());
+        button->forceActiveFocus();
+        QTest::keyClick(root, Qt::Key_Return);
+        auto* dialog = root->findChild<QObject*>("steamFrameSettingsDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto* picker = root->findChild<QQuickItem*>("xrSectionPicker");
+        QVERIFY(picker);
+        QTRY_VERIFY(picker->hasActiveFocus());
+        QTest::keyClick(root, Qt::Key_Tab);
+        auto* width = visualItem(root->contentItem(), "screen/width_cm");
+        QVERIFY(width);
+        QTRY_VERIFY(width->hasActiveFocus());
+        QTest::keyClick(root, Qt::Key_Right);
+        QTRY_COMPARE(root->property("savedWidth").toInt(), 305);
+        QTest::keyClick(root, Qt::Key_PageDown);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
+        QTest::keyClick(root, Qt::Key_Tab);
+        QTest::keyClick(root, Qt::Key_Right);
+        QTRY_COMPARE(root->property("environment").toString(), QString("passthrough"));
+        QTest::keyClick(root, Qt::Key_PageUp);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+        auto* reset = root->findChild<QQuickItem*>("xrResetSection");
+        QVERIFY(reset);
+        reset->forceActiveFocus();
+        QTest::keyClick(root, Qt::Key_Space);
+        QTRY_COMPARE(root->property("savedWidth").toInt(), -1);
+        QCOMPARE(root->property("environment").toString(), QString("passthrough"));
+        for (int i = 1; i < picker->property("count").toInt(); ++i) {
+            QTest::keyClick(root, Qt::Key_PageDown);
+            QTRY_COMPARE(picker->property("currentIndex").toInt(), i);
+            QTest::keyClick(root, Qt::Key_Tab);
+            QVERIFY(!picker->hasActiveFocus());
+        }
+        QTest::keyClick(root, Qt::Key_Escape);
+        QTRY_VERIFY(button->hasActiveFocus());
+        auto* settings = root->findChild<QQuickItem*>("settings");
+        QVERIFY(settings && settings->setProperty("gameMode", true));
+        QTRY_VERIFY(!button->isVisible());
+    }
+
     void settingsCategoriesAndFocus() {
         QQmlApplicationEngine engine;
         engine.addImportPath(QStringLiteral(CONSOLE_MOCKS_PATH));

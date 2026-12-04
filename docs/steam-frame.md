@@ -16,6 +16,8 @@ The Linux ARM64 package uses this fork's Moonlight-Qt launcher for pairing, prof
 
 Grab the screen's move handle to position it or a corner to resize it. The launcher's **UI scale** setting controls its menus. The gamepad disconnect shortcut is **Start + Select + L1 + R1**. Host settings determine whether the game keeps running after disconnection.
 
+In builds from this branch, open **Settings → UI → Steam Frame XR settings** before starting a game. Both interfaces save changes to the active profile. Choose screen geometry, environment, picture adjustments and disconnect timers. A room or a saved game layout can override the starting placement. Reset applies only to the selected section. The installer continues to fetch the pinned release until a new package is published.
+
 To remove the installed AppImage and its menu entry while keeping your Moonlight profiles and paired PCs, run:
 
 ```sh
