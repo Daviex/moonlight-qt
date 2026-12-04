@@ -125,6 +125,9 @@ application and owns network streaming, decoding, audio, input and OpenXR
 presentation. The launcher's desktop SDL decoder checks, Pacer, and VRR
 telemetry do not measure that session. The player reports the first picture
 with `MLXR_STREAMING` and returns control to Qt on exit.
+Removing the headset mutes the player and releases held input. Both native
+disconnect timers default to zero in the bundle. An explicit profile timeout
+still ends the stream and Qt raises its Gamescope window on player exit.
 The numeric launch ID also identifies the per-PC screen layout. Qt passes
 the game title separately for bindings and stages profile or shared copies of
 `bindings.ini` and `macros.ini` in the private session directory.

@@ -2504,7 +2504,12 @@ void Session::finishSteamFrame(const QString& error)
     m_SteamFramePlayer = nullptr;
     if (m_SteamFrameStreaming && m_QtWindow && WMUtils::isGamescopeDesktop()) {
         if (QGuiApplication::platformName() == "xcb") m_QtWindow->setOpacity(m_SteamFramePreviousOpacity);
-        else m_QtWindow->show();
+        // Gamescope can leave the launcher minimized after the headset goes
+        // idle. Restore it even if the QML launch page has already gone away.
+        if (m_QtWindow->visibility() == QWindow::Minimized) m_QtWindow->showNormal();
+        m_QtWindow->show();
+        m_QtWindow->raise();
+        m_QtWindow->requestActivate();
     }
     s_ActiveSession = nullptr;
     s_ActiveSessionSemaphore.release();

@@ -117,9 +117,9 @@ NavigableDialog {
         },
         {
             title: qsTr("Session"),
-            help: qsTr("Removing the headset mutes audio and releases held buttons. Choose how long the player waits before disconnecting."),
+            help: qsTr("Removing the headset mutes audio and releases held buttons. The stream stays connected by default and resumes when you put the headset back on. Set a timeout to save battery."),
             rows: [
-                number("stream/doff_disconnect", qsTr("Headset removed (seconds)"), 60, 0, 3600, 15, null, qsTr("Never")),
+                number("stream/doff_disconnect", qsTr("Headset removed (seconds)"), 0, 0, 3600, 15, null, qsTr("Never")),
                 number("stream/idle_disconnect", qsTr("No input (minutes)"), 0, 0, 1440, 1, null, qsTr("Never"))
             ]
         },
