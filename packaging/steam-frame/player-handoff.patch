@@ -71,7 +71,17 @@
      if (quitFirst && comp->current_game != 0 && comp->current_game != appId) {
          MLOG_I("ending app %d on %s before starting %d", comp->current_game, n->hosts.v[pc].name, appId);
          mlxr_server_quit_app(s, &err);
-@@ -1455,7 +1466,10 @@
+@@ -1445,7 +1456,8 @@
+             }
+         }
+         pthread_mutex_unlock(&g_lock);
+-        xrSetStreamIdentity(n->hosts.v[pc].name, appName);
++        // The Qt shortcut bypasses the app list. Keep the layout stable across title changes.
++        xrSetStreamIdentity(n->hosts.v[pc].name, g_args.qtHandoff ? g_args.app : appName);
+     }
+     memset(&g_job, 0, sizeof(g_job));
+     mlxr_fill_server_info(&g_job.si, n->address[pc], comp, n->rtsp);
+@@ -1455,7 +1467,10 @@
      // Native (lane wave4b-abr, flat-input): the network path's own bitrate, else --bitrate, else [stream] bitrate_kbps,
      // else the default; logged with where it came from, which the stream's start line repeats
      char bitrateWhy[128];
@@ -120,7 +130,18 @@
          return -1;
      }
      atomic_store(&g_streaming, 1);
-@@ -1793,6 +1809,16 @@
+@@ -1526,6 +1543,10 @@
+         for (int i = 0; i < g_launch.appCount; i++)
+             if (g_launch.apps[i].id == appId) snprintf(appName, sizeof(appName), "%s", g_launch.apps[i].name);
+         pthread_mutex_unlock(&g_lock);
++        if (g_args.qtHandoff) {
++            const char* title = getenv("MLXR_QT_APP_NAME");
++            snprintf(appName, sizeof(appName), "%s", title && *title ? title : g_args.app);
++        }
+         if (!appName[0] && g_args.app) {
+             char* end = NULL;
+             strtol(g_args.app, &end, 10);
+@@ -1793,6 +1814,16 @@
          launcher_pc_status(&g_launch, pc, UI_PC_OFFLINE, 1, 0);
          pthread_mutex_unlock(&g_lock);
          if (g_args.exitToCaller) endForCaller(EXIT_HOST_UNREACHABLE, "%s is unreachable (is the PC on?)", n->hosts.v[pc].name);

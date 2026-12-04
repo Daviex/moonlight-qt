@@ -13,6 +13,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QUrl>
 
 #include <memory>
 
@@ -89,6 +90,21 @@ bool writeHost(const QDir& dir, const NvComputer& computer, QString& uuid, QStri
     const auto cert = computer.serverCert.toPem();
     lock.unlock();
     return writePrivateFile(dir, "server.pem", cert) && writePrivateFile(dir, "hosts.ini", host);
+}
+
+bool copyControllerSettings(const QDir& session, const QString& profileId)
+{
+    const QDir base(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/moonlight-xr");
+    const QDir profile(base.filePath("profiles/" + QString::fromLatin1(QUrl::toPercentEncoding(profileId, {}, "."))));
+    for (const auto& name : {QStringLiteral("bindings.ini"), QStringLiteral("macros.ini")}) {
+        const auto path = profile.exists(name) ? profile.filePath(name) : base.filePath(name);
+        if (!QFileInfo::exists(path)) continue;
+        QFile source(path);
+        if (!QFileInfo(path).isFile() || !source.open(QIODevice::ReadOnly) || source.size() > 1024 * 1024) return false;
+        const auto data = source.readAll();
+        if (source.error() != QFileDevice::NoError || !writePrivateFile(session, name, data)) return false;
+    }
+    return true;
 }
 
 void savePlayerSettings(const QDir& dir, const QString& profileId, const QByteArray& previous)
@@ -178,6 +194,10 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     ProfileManager::beginProfileSettings(settings, profileId);
     const auto previous = settings.value(xrSettingsKey).toByteArray();
     if (!previous.isEmpty() && !writePrivateFile(dir, "config.ini", previous)) return false;
+    if (!copyControllerSettings(dir, profileId)) {
+        error = tr("Cannot read the Steam Frame controller bindings or keyboard macros.");
+        return false;
+    }
 
     const QString mode = QStringLiteral("%1x%2x%3").arg(prefs.width).arg(prefs.height).arg(qMin(prefs.fps, 144));
     QStringList args{"--host", uuid, "--app", QString::number(app.id), "--mode", mode,
@@ -202,6 +222,7 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
                              "QT_SCALE_FACTOR", "QSG_RENDER_LOOP", "QML_DISK_CACHE_PATH", "SDL_VIDEODRIVER",
                              "SDL_VIDEO_WAYLAND_WMCLASS", "SDL_VIDEO_X11_WMCLASS", "MLXR_APP_UUID"}) env.remove(name);
     env.insert("MLXR_CONFIG_DIR", dir.absolutePath());
+    env.insert("MLXR_QT_APP_NAME", app.name.simplified().remove(QChar::Null));
     process.setProgram(player.absoluteFilePath());
     process.setWorkingDirectory(bundle.absolutePath());
     process.setArguments(args);

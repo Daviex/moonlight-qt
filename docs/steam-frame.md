@@ -34,6 +34,12 @@ The launcher passes the selected profile's pairing identity, pinned server certi
 
 The player supports H.264 and 8-bit HEVC in SDR. Selecting HEVC explicitly requires HEVC support on the host. Accepted stream dimensions are 64 to 16384 pixels per side, with a minimum bitrate of 500 kbps. Host requests are capped at 144 FPS and 500 Mbps. The headset's OpenXR runtime controls presentation. This package builds the player with its optional synthetic 2D-to-3D depth effect disabled.
 
+## Game layouts and button bindings
+
+In the headset, turn on **Remember per app** to keep a screen layout for each game on a PC. The Qt launcher uses the numeric game ID for the layout and the server's game title for custom button bindings.
+
+The launcher reads `bindings.ini` and `macros.ini` from `~/.config/moonlight-xr/` (or `$XDG_CONFIG_HOME/moonlight-xr/`). For profile-specific overrides, put either file under `profiles/<profile-id>/` in that directory. Each file overrides its shared counterpart independently. Edits take effect on the next stream. [Binding syntax](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.3.4/docs/BINDINGS.md)
+
 ## Build and verification
 
 The **Build Steam Frame ARM64** workflow compiles the launcher and the player. The player uses Moonlight XR for Frame v1.3.4 with a small patch for starting games from Qt. It accepts the selected host-issued game ID directly, including games beyond the first 96 entries. If a different game has started on the PC, the player returns to the launcher so you can choose whether to close it. The runtime assets come from the checksum-verified ARM64 release. [Player release and corresponding source](https://github.com/simplysanatori/moonlight-xr-steam-frame/releases/tag/v1.3.4)

@@ -37,6 +37,7 @@ class SteamFrameHandoffTest : public QObject
 private slots:
     void initTestCase() {
         QVERIFY(store.isValid());
+        qputenv("XDG_CONFIG_HOME", store.path().toUtf8());
         QCoreApplication::setOrganizationName("MoonlightTests");
         QCoreApplication::setApplicationName("SteamFrameHandoff");
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -60,6 +61,7 @@ private slots:
         pc.serverCert = QSslCertificate(IdentityManager::get()->getCertificate());
         QVERIFY(!pc.serverCert.isNull());
         app.id = 42;
+        app.name = "Game 42";
     }
 
     void init() {
@@ -121,6 +123,28 @@ private slots:
         QVERIFY2(SteamFrameHandoff::prepare(restored, profile, pc, app, *prefs, error), qPrintable(error));
         QCOMPARE(readFile(QDir(restored.processEnvironment().value("MLXR_CONFIG_DIR")).filePath("config.ini")),
                  QByteArray("[room]\nwidth=3\n"));
+    }
+
+    void controllerOverridesFollowProfile() {
+        QDir root(store.filePath("moonlight-xr"));
+        QVERIFY(root.mkpath("profiles/one"));
+        for (const QString& name : QStringList{"bindings.ini", "macros.ini", "profiles/one/bindings.ini"}) {
+            QFile file(root.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(name.toUtf8()), name.size());
+        }
+        for (const QString& id : QStringList{"one", "two"}) {
+            profile = id;
+            QProcess child;
+            QString error;
+            QVERIFY2(SteamFrameHandoff::prepare(child, id, pc, app, *prefs, error), qPrintable(error));
+            const auto env = child.processEnvironment();
+            QCOMPARE(env.value("MLXR_QT_APP_NAME"), app.name);
+            const QDir dir(env.value("MLXR_CONFIG_DIR"));
+            QCOMPARE(readFile(dir.filePath("bindings.ini")), QByteArray(id == "one" ? "profiles/one/bindings.ini" : "bindings.ini"));
+            QCOMPARE(readFile(dir.filePath("macros.ini")), QByteArray("macros.ini"));
+        }
+        profile = "one";
     }
 
     void rejectsUnsupportedOrStaleLaunches() {
