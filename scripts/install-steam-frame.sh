@@ -244,6 +244,23 @@ cleanup() {
     rm -f -- "${temp_files[@]}"
 }
 
+# A 1440p stream can still look soft when OpenXR projects it into the
+# Frame's default 1728px eye textures. Keep explicit SteamVR choices intact.
+configure_eye_resolution() {
+    local vrcmd=/opt/steamvr/bin/linuxarm64/vrcmd appid key current
+    [[ -x $vrcmd ]] && pgrep -x vrserver >/dev/null || return 0
+    # Non-Steam game IDs exceed signed 64-bit. Extract the unsigned high word.
+    appid=$(python3 -c 'import sys; print(int(sys.argv[1]) >> 32)' "$1") || return 0
+    key="steam.app.$appid.resolutionOverride"
+    current=$(env -u LD_LIBRARY_PATH timeout 8 "$vrcmd" --settings-int "$key" 2>/dev/null) || return 0
+    [[ -z $current || $current == "$key=0" ]] || return 0
+    if env -u LD_LIBRARY_PATH timeout 8 "$vrcmd" --set-settings-int "$key" 3408 >/dev/null 2>&1; then
+        printf 'SteamVR render resolution for Moonlight set to 3408 per eye for the next session.\n'
+    else
+        printf 'Could not set Moonlight render resolution. Check SteamVR per-application video settings.\n' >&2
+    fi
+}
+
 main() {
     local action=install
     if [[ $# == 1 && $1 == --uninstall ]]; then action=uninstall
@@ -342,10 +359,12 @@ DESKTOP
     if [[ $steam_available == true ]]; then
         # The AppImage and a working menu entry are now installed. Let Steam register
         # its own library record. An unavailable client leaves the direct launcher usable.
-        local game_id
+        local game_id verified_id=
         if ! game_id=$(steam_game_id "$image" "$import_entry" "$pending"); then
             printf 'For Steam Input, add the AppImage to your Steam Library if missing, then rerun the installer.\n' >&2
             game_id=$old_id
+        else
+            verified_id=$game_id
         fi
         if [[ $game_id =~ ^[0-9]{1,20}$ ]]; then
             # Give Launch a program its own executable instead of advertising
@@ -378,6 +397,7 @@ DESKTOP
         if cmp -s -- "$steam_entry" "$entry" || { chmod 0644 "$steam_entry" && mv -fT -- "$steam_entry" "$entry"; }; then
             if [[ -n $game_id ]]; then
                 printf 'Moonlight will launch through Steam with its own controller layout.\n'
+                if [[ -n $verified_id ]]; then configure_eye_resolution "$verified_id"; fi
             fi
         else
             printf 'Open Moonlight for Steam Frame from your Steam Library to use its controller layout.\n' >&2

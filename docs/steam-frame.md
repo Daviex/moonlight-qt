@@ -2,6 +2,12 @@
 
 The Linux ARM64 package uses this fork's Moonlight-Qt launcher for pairing, profiles and the game library. Opening a game starts Moonlight XR for Frame, which displays the ordinary PC stream on a screen in the headset. Use the same Sunshine or Apollo host you normally stream from.
 
+## Text clarity on the headset
+
+The stream resolution and SteamVR's render resolution are independent. With SteamVR running, the installer requests 3408×3408 per eye for the verified Moonlight shortcut if there is no custom resolution. To adjust it manually, open **SteamVR Settings → Video → Per-application video settings → Moonlight for Steam Frame → Render resolution**. Reconnect the stream to recreate the eye textures. A higher resolution costs GPU time and power.
+
+The player can use the projection layer even at zero curvature with 3D switched off when a depth model is selected. For a flat 2D comparison, select **3D video → Depth model → Off** as well as zero curvature, then reconnect. This disables the in-session depth toggle until you select a model again.
+
 ## Experimental PyroWave on Frame
 
 In a build from this branch, select **Video codec → PyroWave (XR, experimental)** with Automatic decoding, SDR and 4:2:0. Start at 1920×1080 on a fast network. The player tests two known pictures on the local Vulkan GPU before requesting PyroWave from a compatible host. If the host lacks the capability or the GPU fails the test, it tries H.264 at a reduced bitrate when the host and resolution allow it. If negotiation fails after launch, select Automatic or HEVC. Automatic never requests PyroWave. Desktop calibration and packet pacing controls do not apply to this player.

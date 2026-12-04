@@ -73,7 +73,20 @@ if [ -e "$TEST_ROOT/save-later" ]; then exit 0; fi
 cp -- "$TEST_ROOT/imported.vdf" "$TEST_LIBRARY"
 """)
     imports = root / "imports"
+    settings = root / "eye-resolution"
+    key = f"steam.app.{appid}.resolutionOverride"
+    executable(tools / "pgrep", 'test "$2" = vrserver\n')
+    executable(tools / "vrcmd", """
+case "$1" in
+    --settings-int)
+        if [ -f "$TEST_ROOT/eye-resolution" ]; then cat "$TEST_ROOT/eye-resolution"; fi ;;
+    --set-settings-int) echo "$2=$3" > "$TEST_ROOT/eye-resolution" ;;
+    *) exit 1 ;;
+esac
+""")
     run(script)
+    assert settings.read_text().strip() == f"{key}=3408"
+    settings.write_text(f"{key}=2304\n")
     assert imports.read_text().splitlines() == [str(descriptor)], "Expected one private Steam import"
     assert active.read_bytes() == after_import and inactive.read_bytes() == old_account
     launch(descriptor, "second")
@@ -88,10 +101,13 @@ cp -- "$TEST_ROOT/imported.vdf" "$TEST_LIBRARY"
     launcher.unlink()
     run(script)
     assert launcher.is_file() and "steam://" not in menu.read_text()
+    assert settings.read_text().strip() == f"{key}=2304", "Custom render resolution was overwritten"
     assert imports.read_text().splitlines() == [str(descriptor)], "Reinstall created a duplicate shortcut"
     launch(menu, target_uri)
     active.write_bytes(b"partial binary KeyValues")
+    settings.unlink()
     run(script)
+    assert not settings.exists(), "Changed SteamVR settings for an unverified shortcut"
     launch(menu, target_uri)
     assert active.read_bytes() == b"partial binary KeyValues", "Installer rewrote Steam's database"
     active.write_bytes(after_import)
@@ -148,7 +164,7 @@ def exercise(root):
     tools.mkdir()
     # Keep the real Steam client and its registration helper out of this test, even on SteamOS.
     for program in ("bash", "cat", "chmod", "cmp", "cp", "flock", "gio", "install", "ln", "mkdir",
-                    "mktemp", "python3", "rm", "rmdir", "sed", "sha256sum"):
+                    "mktemp", "python3", "rm", "rmdir", "sed", "sha256sum", "env", "timeout"):
         (tools / program).symlink_to(shutil.which(program))
     env = dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(home / ".config"),
                PATH=str(tools), TEST_ARCH="aarch64", TEST_PROBE=str(probe),
@@ -176,7 +192,7 @@ case "$dest" in
 esac
 exec /usr/bin/mv "$@"
 """)
-    source = INSTALLER.read_text()
+    source = INSTALLER.read_text().replace("/opt/steamvr/bin/linuxarm64/vrcmd", '"$TEST_ROOT/bin/vrcmd"')
 
     def release(version):
         body = f'#!/bin/sh\necho {version} > "$TEST_PROBE"\n'.encode()
