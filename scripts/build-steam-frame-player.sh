@@ -12,7 +12,7 @@ work=$(cd "$1" && pwd -P)
 output=$(realpath -m "$2")
 src=$work/src
 prefix=$work/prefix
-patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile,xr-diagnostics}.patch)
+patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile,xr-diagnostics,uplink-player}.patch)
 revision=009ae4726eb02c46e579348759db831d0539d678
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"
@@ -114,9 +114,23 @@ if [[ ! -f $litert/dist/build-id || $(cat "$litert/dist/build-id") != "$build_id
 fi
 
 bash "$root/scripts/build-steam-frame-pyrowave.sh" "$work/pyrowave" "$(dirname "$output")/moonlight-pyrowave-probe"
+# Private common-c source tree for the XR extension. Keep the desktop and
+# PyroWave probe builds on the exact, unmodified submodule.
+base="$root/moonlight-common-c/moonlight-common-c"
+common="$work/common-$(git -C "$base" rev-parse HEAD)-$(sha256sum "$root/packaging/steam-frame/uplink-common.patch" | cut -d' ' -f1)"
+if [[ ! -d $common ]]; then
+    stage=$(mktemp -d "$work/common.XXXXXXXX")
+    git -C "$base" archive HEAD | tar -x -C "$stage"
+    (cd "$stage" && patch --batch --fuzz=0 -p1 < "$root/packaging/steam-frame/uplink-common.patch")
+    mv -T "$stage" "$common"
+fi
+for sub in enet nanors; do
+    if [[ ! -L $common/$sub ]]; then rmdir "$common/$sub"; fi
+    ln -sfn "$base/$sub" "$common/$sub"
+done
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 cmake -S "$src" -B "$work/obj" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cmake_cross[@]}" \
-    -DMLXR_COMMON_C="$root/moonlight-common-c/moonlight-common-c" \
+    -DMLXR_COMMON_C="$common" \
     -DMLXR_PYROWAVE_INCLUDE="$root/packaging/steam-frame" \
     -DMLXR_PYROWAVE_LIBRARY="$work/pyrowave/libmlxr_pyrowave.a" \
     -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_LITERT_DIR="$litert/dist"

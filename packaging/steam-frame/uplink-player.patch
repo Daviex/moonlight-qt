@@ -1,0 +1,105 @@
+--- a/stream/commonc_servercmd.inc
++++ b/stream/commonc_servercmd.inc
+@@ -23,2 +23,16 @@
+                                 false) ? 1 : 0;
+ }
++
++unsigned int mlxrNegotiatedUplink(void) {
++    return encryptedControlStream && IS_SUNSHINE() && (EncryptionFeaturesEnabled & SS_ENC_CONTROL_V2)
++        ? xrNegotiated : 0;
++}
++
++int mlxrSendUplink(unsigned int type, const uint8_t* bytes, unsigned int size) {
++    if (!(mlxrNegotiatedUplink() & type) || !client || !peer || !bytes) return 0;
++    if (type == 1 && size == 8)
++        return sendMessageAndForget(0x5510, size, bytes, CTRL_CHANNEL_GENERIC, 0, false);
++    if (type == 2 && size > 2 && size <= 402)
++        return sendMessageAndForget(0x5511, size, bytes, CTRL_CHANNEL_GENERIC, 0, false);
++    return 0;
++}
+--- a/xr/core/CMakeLists.txt
++++ b/xr/core/CMakeLists.txt
+@@ -7,4 +7,6 @@
+   xr_bind.c xr_bindrun.c xr_scroll.c xr_padmouse.c xr_presence.c xr_hud.c xr_battery.c xr_perflog.c
+   xr_heat.c xr_hostkeys.c xr_cards.c xr_lightgun.c xr_padgyro.c xr_abr.c xr_kofi.c xr_opentrack.c xr_dwell.c xr_access.c xr_assistclick.c xr_radial.c xr_eyecal.c)
++target_sources(mlxr_xrcore PRIVATE "${MLXR_PYROWAVE_INCLUDE}/xr-uplink-state.c")
++target_include_directories(mlxr_xrcore PUBLIC "${MLXR_PYROWAVE_INCLUDE}")
+ target_include_directories(mlxr_xrcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ target_link_libraries(mlxr_xrcore PUBLIC OpenXR::headers PRIVATE m)
+--- a/stream/CMakeLists.txt
++++ b/stream/CMakeLists.txt
+@@ -35,3 +35,4 @@
+   ${CMAKE_CURRENT_SOURCE_DIR}/commonc_servercmd.inc)
+
++target_sources(mlxr_stream PRIVATE "${MLXR_PYROWAVE_INCLUDE}/xr-uplink.c")
+ add_subdirectory(${PROJECT_SOURCE_DIR}/tests/stream ${CMAKE_CURRENT_BINARY_DIR}/tests)
+--- a/stream/session.c
++++ b/stream/session.c
+@@ -2,4 +2,5 @@
+ // app/streaming/session.cpp. GPLv3.
+ #include "session.h"
++#include "xr-uplink.h"
+
+ #include <dirent.h>
+@@ -633,4 +634,11 @@
+         atomic_store(&g_failed, 1);
+     }
++    else {
++        xrUplinkStart();
++        qtDiagnostic("uplink", atomic_load(&xrUplinkFeatures));
++        MLOG_I("XR uplink: gaze region %s, microphone %s",
++               atomic_load(&xrUplinkFeatures) & XR_ROI ? "enabled" : "off",
++               atomic_load(&xrUplinkFeatures) & XR_MIC ? "enabled" : "off");
++    }
+     return r;
+ }
+@@ -649,4 +656,5 @@
+
+ void stream_stop(void) {
++    xrUplinkStop();
+     xrPadBridgeStop(); // the host hears the pad unplugged before the connection goes
+     LiStopConnection();
+--- a/app/main.c
++++ b/app/main.c
+@@ -236,5 +236,9 @@
+ // Sound follows the session: quiet while the dashboard or a system menu is up (not focused) and while the
+ // headset is off. Native (lane wave3-session): the headset-off half comes from XR_EXT_user_presence.
++#include "xr-uplink.h"
+ static void applyMute(void) {
++    int allowed = g_focused && !atomic_load(&g_doffed);
++    atomic_store(&xrUplinkAllowed, allowed);
++    if (!allowed) atomic_store(&xrLatestUv, 0);
+     mlxr_opus_out_set_muted(!g_focused || atomic_load(&g_doffed));
+ }
+--- a/xr/xr_input.c
++++ b/xr/xr_input.c
+@@ -12,4 +12,5 @@
+ #include "xr_pad_bridge.h"
+ #include "xr_renderer.h"
++#include "xr-uplink.h"
+ #include "xr_keyboard.h"
+ #include "xr_native.h"
+@@ -2545,4 +2546,23 @@
+     rayRowBegin(ctx, f);
+     readGazeValid(ctx);
++    // Project the tracked eyes, never the fallback head ray or a controller.
++    if (atomic_load(&xrUplinkFeatures) & XR_ROI) {
++        uint64_t sample = 0;
++        if (atomic_load(&xrUplinkAllowed) && ctx->gazeValid == 1 && gazeActionActive(ctx)
++                && f->xform.ok && ctx->sessionState == XR_SESSION_STATE_FOCUSED
++                && !ctx->stereoLive && !xrEyeCalUp(ctx)) {
++            XrPosef eye = ctx->gazeRaw;
++            if (ctx->eyeCal.model != EYECAL_MODEL_NONE)
++                eye.orientation = xrEyeCalCorrect(ctx, f->xform.head.orientation, eye.orientation);
++            float u, v;
++            if (intoFrame(&f->xform, &eye)
++                    && screenProject(eye, f->screenPose, ctx->screenWidth, f->height, f->radius, f->curved, &u, &v)
++                    && u >= 0 && u <= 1 && v >= 0 && v <= 1) {
++                xrZoomPointer(ctx, &u, &v);
++                sample = xrPackUv(u, v, (uint64_t)nowNs() / 1000000);
++            }
++        }
++        atomic_store(&xrLatestUv, sample);
++    }
+     // Native (lane a11y-tab): the first gaze of the session, and the log line that says whether
+     // one came; then the Eyes pointer: the gaze while it is tracked, the head's ray once it has

@@ -16,6 +16,8 @@ rows = re.findall(r'^\s*(toggle|choice|number)\("([^"]+)", qsTr\("[^"]+"\),\s*([
 assert len(rows) >= 40, "Unexpected editor format"
 # Qt-only launch arguments are deliberately absent from the player's INI.
 launcher = {
+    "launcher/gaze_roi": ("false", None),
+    "launcher/mic_opus": ("false", None),
     "launcher/preset": ('"balanced"', ["fast", "balanced", "quality"]),
     "launcher/pacing": ('"preset"', ["preset", "latency", "balanced", "smoothness"]),
     "launcher/match_fps": ("false", None),

@@ -246,6 +246,9 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     for (const char* name : {"LD_LIBRARY_PATH", "MESA_GL_VERSION_OVERRIDE", "MESA_GLSL_VERSION_OVERRIDE",
                              "QT_SCALE_FACTOR", "QSG_RENDER_LOOP", "QML_DISK_CACHE_PATH", "SDL_VIDEODRIVER",
                              "SDL_VIDEO_WAYLAND_WMCLASS", "SDL_VIDEO_X11_WMCLASS", "MLXR_APP_UUID"}) env.remove(name);
+    // Never inherit capture consent from the desktop or a previous profile.
+    env.insert("MLXR_ALLOW_ROI", settings.value("steamFrameXR/launcher/gaze_roi", false).toBool() ? "1" : "0");
+    env.insert("MLXR_ALLOW_MIC", settings.value("steamFrameXR/launcher/mic_opus", false).toBool() ? "1" : "0");
     env.insert("MLXR_CONFIG_DIR", dir.absolutePath());
     env.insert("MLXR_QT_APP_NAME", app.name.simplified().remove(QChar::Null));
     process.setProgram(player.absoluteFilePath());

@@ -94,7 +94,7 @@ void SteamFrameSettings::readDiagnostic(QVariantMap& summary, const QByteArray& 
     bool ok = false;
     const int value = fields.at(2).toInt(&ok);
     if (!ok || value < 0) return;
-    if ((key == "fdm" && value <= 2) || (key == "gaze" && value == 1) ||
+    if ((key == "uplink" && value <= 3) || (key == "fdm" && value <= 2) || (key == "gaze" && value == 1) ||
         (key == "path" && value <= 4) || (key == "fps" && value >= 1 && value <= 144) ||
         (key == "bitrate" && value >= 500 && value <= 500000) ||
         ((key == "width" || key == "height" || key == "eye_width" || key == "eye_height") &&

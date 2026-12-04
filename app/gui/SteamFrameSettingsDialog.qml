@@ -73,6 +73,10 @@ NavigableDialog {
             result += "\n" + qsTr("OpenXR recommendation per eye · %1×%2").arg(stats.eye_width).arg(stats.eye_height)
         result += "\n" + qsTr("Valve foveation layer · %1").arg(fdm[stats.fdm] || qsTr("Unknown"))
         result += "\n" + (stats.gaze ? qsTr("Eye tracking signal received") : qsTr("No eye tracking signal recorded"))
+        if (stats.uplink !== undefined) {
+            var negotiated = [qsTr("Off"), qsTr("Gaze region"), qsTr("Microphone"), qsTr("Gaze region and microphone")]
+            result += "\n" + qsTr("Negotiated with PC · %1").arg(negotiated[stats.uplink])
+        }
         return result
     }
     function choice(key, label, fallback, values, labels, available) {
@@ -128,6 +132,14 @@ NavigableDialog {
                 toggle("display/stats", qsTr("Show performance statistics"), false),
                 choice("display/stats_style", qsTr("Statistics layout"), "full", ["full", "hud", "lite"],
                        [qsTr("Full"), qsTr("Compact"), qsTr("Minimal")], function() { return read("display/stats", false) })
+            ]
+        },
+        {
+            title: qsTr("Vibepollo · experimental"),
+            help: qsTr("Applies to compatible paired PCs in this profile. While focused and wearing the headset, share the area you look at in 2D video or send microphone audio to the PC. Both require an encrypted connection and host support. Changes apply next stream."),
+            rows: [
+                toggle("launcher/gaze_roi", qsTr("Share gaze region for video encoding"), false),
+                toggle("launcher/mic_opus", qsTr("Send microphone to PC"), false)
             ]
         },
         {

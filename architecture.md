@@ -133,6 +133,16 @@ launch. When explicitly enabled a nonzero link bitrate wins after route
 selection. The optional FPS match and pacing modes run in the native player.
 Per-game controller settings overlay the staged INI only for this launch.
 The original profile values are restored when merging player changes back.
+The native player emits numeric session diagnostics on its existing Qt pipe.
+After a first picture Qt saves the latest summary in the launching profile,
+including negotiated uplink features, never microphone data or gaze positions.
+The XR-only common-c build negotiates optional paired-host extensions over
+encrypted RTSP and control v2. The Qt profile explicitly opts into each.
+An atomic mailbox carries the most recent tracked 2D screen UV from OpenXR.
+The uplink worker samples it at most 30 times per second and discards samples
+at 100 ms. The host expires its region after 250 ms. PulseAudio capture and
+Opus encoding also run on this worker. Losing focus or presence gates both
+features. The worker joins before LiStopConnection destroys the transport.
 The numeric launch ID also identifies the per-PC screen layout. Qt passes
 the game title separately for bindings and stages profile or shared copies of
 `bindings.ini` and `macros.ini` in the private session directory.

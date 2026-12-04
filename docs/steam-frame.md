@@ -62,6 +62,15 @@ If Steam reports a FUSE mount error, enter `APPIMAGE_EXTRACT_AND_RUN=1 %command%
 
 Use the PC check in the game list to inspect advertised capabilities before connecting. Per-game input settings include rumble strength and distribution, grips, gyro source and activation. Values left at the profile default continue to follow the profile.
 
+**Connection and diagnostics** shows the most recent completed stream's video mode, bitrate, path, per-eye recommendation, Valve layer status, tracking availability and negotiated host features. It also exposes network selection and optional [failover](steam-frame-multilink.md). The per-eye recommendation does not measure optical sharpness.
+
+**Vibepollo · experimental** has two independent switches, off by default. They apply to compatible paired PCs in the current profile from the next connection. Use the [matching Windows host branch](https://github.com/Daviex/Vibepollo/tree/codex/steam-frame-xr). Both extensions require encrypted RTSP and encrypted control v2. Session diagnostics show negotiation, which does not confirm microphone playback or visual quality.
+
+* **Share gaze region for video encoding** sends the normalized point on a 2D video surface to the PC. It requires tracked eyes and native NVENC H.264 or HEVC on this host. Compare the same scene and bitrate with the option off and on. Local Valve foveation is independent. Stereo, looking outside the screen or losing tracking removes the region.
+* **Send microphone to PC** captures the default headset input while the XR session has focus and the headset is worn. On the Windows host enable the XR microphone in Audio settings and provide VB-CABLE. Select **CABLE Output (VB-Audio Virtual Cable)** as the game's recording device. The host writes only to **CABLE Input (VB-Audio Virtual Cable)**. To stop sharing immediately, open the system dashboard or disconnect. Turn the option off before the next stream to keep it disabled.
+
+Run the interop test in tests/steam-frame/test-xr-interop.py with the Vibepollo checkout as its argument on Linux with Opus and PulseAudio development packages.
+
 By default, removing the headset releases held input and mutes sound while keeping the connection open. Put the headset back on to continue. This uses battery and network bandwidth. Under **Steam Frame XR settings → Session**, set **Headset removed** to a positive number of seconds to disconnect instead. Existing explicit timeouts are respected. After a disconnect use **Resume** in the launcher if the host still has the game open. System sleep or a lost network connection can still interrupt the stream.
 
 The launcher passes the selected profile's pairing identity, pinned server certificate, game ID, and effective resolution, frame rate, bitrate, codec and audio setting to the player. A per-game override takes precedence over the profile default. Screen position and size are saved separately for each profile.

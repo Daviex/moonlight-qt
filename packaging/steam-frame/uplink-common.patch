@@ -1,0 +1,56 @@
+--- a/src/Limelight-internal.h
++++ b/src/Limelight-internal.h
+@@ -58,4 +58,5 @@
+ extern uint32_t EncryptionFeaturesRequested;
+ extern uint32_t EncryptionFeaturesEnabled;
++extern unsigned int xrOffered, xrNegotiated;
+
+ // ENet channel ID values
+--- a/src/RtspConnection.c
++++ b/src/RtspConnection.c
+@@ -25,4 +25,14 @@
+ // PyroWave bitstream identity from the DESCRIBE response ("" when absent)
+ static char hostPyroWaveBitstreamId[32];
++unsigned int xrOffered, xrNegotiated;
++
++static bool xrOfferedByHost(const char* sdp, const char* field, const char* option) {
++    const char* setting = getenv(option);
++    if (!setting || strcmp(setting, "1")) return false;
++    const char* line = strstr(sdp, field);
++    if (!line || (line != sdp && line[-1] != '\n')) return false;
++    char end = line[strlen(field)];
++    return end == '\r' || end == '\n' || end == 0;
++}
+
+ static SOCKET sock = INVALID_SOCKET;
+@@ -1191,4 +1201,9 @@
+         }
+
++        xrOffered = xrNegotiated = 0;
++        if (IS_SUNSHINE() && encryptedRtspEnabled) {
++            if (xrOfferedByHost(response.payload, "a=x-ss-video[0].gazeRoi:1", "MLXR_ALLOW_ROI")) xrOffered |= 1;
++            if (xrOfferedByHost(response.payload, "a=x-ss-audio[0].micOpus:1", "MLXR_ALLOW_MIC")) xrOffered |= 2;
++        }
+         CaptureTimingEnabled = captureTimingSupportedBySdp(response.payload);
+         Limelog("Host capture timing: %s\n", CaptureTimingEnabled ? "negotiated v1" :
+--- a/src/SdpGenerator.c
++++ b/src/SdpGenerator.c
+@@ -285,6 +285,18 @@
+         // New-style control stream encryption is low overhead, so we enable it any time it is supported
+         if (EncryptionFeaturesSupported & SS_ENC_CONTROL_V2) {
+             EncryptionFeaturesEnabled |= SS_ENC_CONTROL_V2;
++        }
++
++        xrNegotiated = 0;
++        if (EncryptionFeaturesEnabled & SS_ENC_CONTROL_V2) {
++            if ((xrOffered & 1) && (NegotiatedVideoFormat & (VIDEO_FORMAT_MASK_H264 | VIDEO_FORMAT_MASK_H265))) {
++                err |= addAttributeString(&optionHead, "x-ss-video[0].gazeRoi", "1");
++                xrNegotiated |= 1;
++            }
++            if (xrOffered & 2) {
++                err |= addAttributeString(&optionHead, "x-ss-audio[0].micOpus", "1");
++                xrNegotiated |= 2;
++            }
+         }
+
+         // If video encryption is supported by the host and desired by the client, use it

@@ -318,6 +318,9 @@ private slots:
         QVERIFY(fixed.arguments().contains("balanced"));
         QVERIFY(!fixed.arguments().contains("--fps"));
         QVERIFY(!fixed.arguments().contains("--qt-link-rates"));
+        QCOMPARE(fixed.processEnvironment().value("MLXR_ALLOW_MIC"), QString("0"));
+        QCOMPARE(fixed.processEnvironment().value("MLXR_ALLOW_ROI"), QString("0"));
+        QVERIFY(editor.setValue("launcher/gaze_roi", true));
 
         QVERIFY(editor.setValue("launcher/preset", "fast"));
         QVERIFY(editor.setValue("launcher/match_fps", true));
@@ -325,6 +328,10 @@ private slots:
         QVERIFY(editor.setValue("stream/bitrate_wifi", 35000));
         QProcess fast;
         QVERIFY2(SteamFrameHandoff::prepare(fast, profile, pc, app, *prefs, error), qPrintable(error));
+        QCOMPARE(fast.processEnvironment().value("MLXR_ALLOW_MIC"), QString("0"));
+        QCOMPARE(fast.processEnvironment().value("MLXR_ALLOW_ROI"), QString("1"));
+        QVERIFY(editor.setValue("launcher/mic_opus", true));
+        QVERIFY(editor.resetValue("launcher/gaze_roi"));
         const auto args = fast.arguments();
         QVERIFY(args.contains("--fps") && args.contains("match"));
         QVERIFY(args.contains("--qt-link-rates"));
@@ -338,6 +345,8 @@ private slots:
         QVERIFY(editor.resetValue("launcher/match_fps"));
         QProcess quality;
         QVERIFY2(SteamFrameHandoff::prepare(quality, profile, pc, app, *prefs, error), qPrintable(error));
+        QCOMPARE(quality.processEnvironment().value("MLXR_ALLOW_MIC"), QString("1"));
+        QCOMPARE(quality.processEnvironment().value("MLXR_ALLOW_ROI"), QString("0"));
         QVERIFY(quality.arguments().contains("50000") && quality.arguments().contains("smoothness"));
         QVERIFY(!quality.arguments().contains("--fps"));
         QVERIFY(editor.setValue("launcher/pacing", "latency"));
@@ -362,7 +371,7 @@ private slots:
         const auto valid = summary;
         QCOMPARE(valid.size(), 9);
         QCOMPARE(valid.value("path").toInt(), 2);
-        for (auto field : {"gaze_x 17", "gaze 123", "fdm off", "fps -1", "path 5", "host 123",
+        for (auto field : {"uplink 4", "gaze_x 17", "gaze 123", "fdm off", "fps -1", "path 5", "host 123",
                            "width 123456789", "height 0", "bitrate 900000", "fps 60 extra"}) {
             editor.readDiagnostic(summary, QByteArray("MLXR_DIAG ") + field);
         }
