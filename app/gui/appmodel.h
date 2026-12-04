@@ -51,6 +51,7 @@ public:
 
     Q_INVOKABLE Session* createSessionForApp(int appIndex);
     Q_INVOKABLE GameStreamingSettings* createGameSettings(int appId);
+    Q_INVOKABLE QString steamFrameHostCheck() const;
     Q_INVOKABLE bool removeGameSettings(int appId);
     Q_INVOKABLE int indexOfApp(int appId) const;
 

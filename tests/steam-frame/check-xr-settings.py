@@ -14,7 +14,22 @@ native = {row[0]: row[1:] for row in (line.split() for line in table.splitlines(
 rows = re.findall(r'^\s*(toggle|choice|number)\("([^"]+)", qsTr\("[^"]+"\),\s*([^,\)]+)([^\n]*(?:\n\s*\[[^\n]+)?)',
                   dialog.read_text(encoding="utf8"), re.M)
 assert len(rows) >= 40, "Unexpected editor format"
+# Qt-only launch arguments are deliberately absent from the player's INI.
+launcher = {
+    "launcher/preset": ('"balanced"', ["fast", "balanced", "quality"]),
+    "launcher/pacing": ('"preset"', ["preset", "latency", "balanced", "smoothness"]),
+    "launcher/match_fps": ("false", None),
+    "launcher/link_rates": ("false", None),
+}
 for kind, path, default, rest in rows:
+    if path.startswith("launcher/"):
+        initial, values = launcher.pop(path)
+        assert default == initial, (path, default, initial)
+        if values is not None:
+            assert kind == "choice" and json.loads(re.search(r'\[[^\]]+\]', rest)[0]) == values, path
+        else:
+            assert kind == "toggle", path
+        continue
     minimum, maximum, initial, *names = native[path]
     assert json.loads(default) == json.loads(initial), (path, default, initial)
     if kind == "choice":
@@ -26,4 +41,5 @@ for kind, path, default, rest in rows:
     elif kind == "number":
         low, high = map(int, rest.split(",")[1:3])
         assert int(minimum) <= low < high <= int(maximum), (path, low, high, minimum, maximum)
-print(f"Verified {len(rows)} Qt settings against native player descriptors")
+assert not launcher, launcher
+print(f"Verified {len(rows)} Qt settings against player descriptors and launcher options")

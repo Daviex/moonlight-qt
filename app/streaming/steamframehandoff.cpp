@@ -108,15 +108,18 @@ bool copyControllerSettings(const QDir& session, const QString& profileId)
     return true;
 }
 
-void savePlayerSettings(const QDir& dir, const QString& profileId, const QByteArray& previous)
+void savePlayerSettings(const QDir& dir, const QString& profileId, const QByteArray& previous,
+                        const QVariantMap& controls)
 {
     // The player keeps its screen size, position, and room preferences in config.ini.
     // Copy back only that file. Pairing keys belong to this launch and are removed together.
     if (ProfileManager::activeProfileId() != profileId) return;
     QFile file(dir.filePath("config.ini"));
     if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > 1024 * 1024) return;
-    const auto updated = file.readAll();
-    if (file.error() != QFileDevice::NoError || updated == previous) return;
+    const auto player = file.readAll();
+    if (file.error() != QFileDevice::NoError || player == SteamFrameSettings::withControls(previous, controls)) return;
+    const auto updated = SteamFrameSettings::withControls(player, controls, &previous);
+    if (updated == previous) return;
     QSettings settings;
     ProfileManager::beginProfileSettings(settings, profileId);
     if (settings.value(xrSettingsKey).toByteArray() == previous) settings.setValue(xrSettingsKey, updated);
@@ -200,15 +203,29 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     QSettings settings;
     ProfileManager::beginProfileSettings(settings, profileId);
     const auto previous = settings.value(xrSettingsKey).toByteArray();
-    if (!previous.isEmpty() && !writePrivateFile(dir, "config.ini", previous)) return false;
+    const auto controls = SteamFrameSettings::gameControls(prefs);
+    const auto sessionIni = SteamFrameSettings::withControls(previous, controls);
+    if (!sessionIni.isEmpty() && !writePrivateFile(dir, "config.ini", sessionIni)) return false;
     if (!copyControllerSettings(dir, profileId)) {
         error = tr("Cannot read the Steam Frame controller bindings or keyboard macros.");
         return false;
     }
 
+    // Start with the resolved per-game rate. A manually configured network
+    // rate, if enabled, takes precedence once the player has picked a link.
+    const QString preset = settings.value("steamFrameXR/launcher/preset").toString();
+    const int percent = preset == "fast" ? 75 : preset == "quality" ? 125 : 100;
+    const int bitrate = int(qBound(qint64(500), qint64(prefs.bitrateKbps) * percent / 100, qint64(500000)));
+    QString pacing = settings.value("steamFrameXR/launcher/pacing").toString();
+    if (pacing != "latency" && pacing != "balanced" && pacing != "smoothness") {
+        pacing = preset == "fast" ? "latency" : preset == "quality" ? "smoothness" : "balanced";
+    }
     const QString mode = QStringLiteral("%1x%2x%3").arg(prefs.width).arg(prefs.height).arg(qMin(prefs.fps, 144));
     QStringList args{"--host", uuid, "--app", QString::number(app.id), "--mode", mode,
-                     "--bitrate", QString::number(qMin(prefs.bitrateKbps, 500000)), "--audio"};
+                     "--bitrate", QString::number(bitrate), "--pacing", pacing};
+    if (settings.value("steamFrameXR/launcher/match_fps", false).toBool()) args << "--fps" << "match";
+    if (settings.value("steamFrameXR/launcher/link_rates", false).toBool()) args << "--qt-link-rates";
+    args << "--audio";
     switch (prefs.audioConfig) {
     case StreamingPreferences::AC_51_SURROUND: args << "51"; break;
     case StreamingPreferences::AC_71_SURROUND: args << "71"; break;
@@ -243,8 +260,8 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     });
 #endif
     QObject::connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), &process,
-                     [state, profileId, previous](int, QProcess::ExitStatus status) {
-        if (status == QProcess::NormalExit) savePlayerSettings(QDir(state->path()), profileId, previous);
+                     [state, profileId, previous, controls](int, QProcess::ExitStatus status) {
+        if (status == QProcess::NormalExit) savePlayerSettings(QDir(state->path()), profileId, previous, controls);
         state->remove();
     });
     QObject::connect(&process, &QProcess::errorOccurred, &process, [state](QProcess::ProcessError failure) {

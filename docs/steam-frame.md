@@ -58,6 +58,10 @@ Download the AppImage and its `.sha256` file from the Steam Frame release, or un
 
 If Steam reports a FUSE mount error, enter `APPIMAGE_EXTRACT_AND_RUN=1 %command%` in the shortcut's **Launch Options**. The runtime extracts the AppImage for that launch. The `.tar.gz` distribution also remains available for manual installations. Extract it and add `Moonlight-Steam-Frame/launch.sh` to Steam. [AppImage runtime options](https://docs.appimage.org/user-guide/troubleshooting/fuse.html#extract-and-run-type-2-appimages)
 
+**Streaming quality** offers Fast (75% of the resolved bitrate), Balanced (100%) and Quality (125%). The preset also selects pacing unless explicitly overridden. Enable headset FPS matching only when the PC can supply that rate. Enable per-connection rates to override the preset on Wi-Fi, the wireless adapter, USB or Ethernet. A zero rate inherits the preset.
+
+Use the PC check in the game list to inspect advertised capabilities before connecting. Per-game input settings include rumble strength and distribution, grips, gyro source and activation. Values left at the profile default continue to follow the profile.
+
 By default, removing the headset releases held input and mutes sound while keeping the connection open. Put the headset back on to continue. This uses battery and network bandwidth. Under **Steam Frame XR settings → Session**, set **Headset removed** to a positive number of seconds to disconnect instead. Existing explicit timeouts are respected. After a disconnect use **Resume** in the launcher if the host still has the game open. System sleep or a lost network connection can still interrupt the stream.
 
 The launcher passes the selected profile's pairing identity, pinned server certificate, game ID, and effective resolution, frame rate, bitrate, codec and audio setting to the player. A per-game override takes precedence over the profile default. Screen position and size are saved separately for each profile.

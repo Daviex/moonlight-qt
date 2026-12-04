@@ -12,7 +12,7 @@ work=$(cd "$1" && pwd -P)
 output=$(realpath -m "$2")
 src=$work/src
 prefix=$work/prefix
-patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume}.patch)
+patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile}.patch)
 revision=009ae4726eb02c46e579348759db831d0539d678
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"
@@ -130,7 +130,7 @@ if [[ $(uname -m) == aarch64 ]]; then
     grep -Fq 'MLXR_ERROR: --network takes' "$work/argument-smoke.log"
     # depth_order runs all three models. The separate engine benchmark requires
     # a sustained 8 maps/s and is specific to headset performance.
-    (cd "$work/obj" && ctest -R '^(xrcore_controller|m4_(launcher|prefs)|depth_(spec|order|norm|motion|scale))$' \
+    (cd "$work/obj" && ctest -R '^(ui_settings|xrcore_presence|xrcore_controller|m4_(launcher|prefs)|depth_(spec|order|norm|motion|scale))$' \
         --no-tests=error --output-on-failure)
 fi
 mkdir -p "$(dirname "$output")"

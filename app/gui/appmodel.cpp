@@ -133,6 +133,40 @@ int AppModel::indexOfApp(int appId) const
     return -1;
 }
 
+QString AppModel::steamFrameHostCheck() const
+{
+    if (!m_Computer) return tr("Select a paired PC first.");
+    // Use the current poll snapshot. An optional capability must never block
+    // launch or trigger a synchronous network request from the UI thread.
+    QReadLocker lock(&m_Computer->lock);
+    if (m_Computer->state != NvComputer::CS_ONLINE || m_Computer->pairState != NvComputer::PS_PAIRED)
+        return tr("Wait for the paired PC to come online.");
+    QStringList lines;
+    lines << ((m_Computer->serverCodecModeSupport & SCM_HEVC) ?
+                  tr("The PC advertises HEVC.") : tr("The PC does not advertise HEVC. Use Automatic or H.264."));
+    using Display = NvComputer::VirtualDisplayState;
+    switch (m_Computer->virtualDisplayState) {
+    case Display::Ready: lines << tr("Virtual display driver ready."); break;
+    case Display::NotReady: lines << tr("The virtual display driver is not ready."); break;
+    case Display::Unsupported: lines << tr("Virtual displays are unsupported."); break;
+    case Display::Unknown: lines << tr("Virtual display status not reported."); break;
+    }
+    const auto permissions = m_Computer->clientPermissions;
+    if (permissions < 0) lines << tr("The PC does not report individual client permissions.");
+    else {
+        // Apollo and Vibepollo PERM bits for this paired client.
+        QStringList missing;
+        if (!(permissions & 0x04000000)) missing << tr("launch apps");
+        if (!(permissions & 0x02000000)) missing << tr("view streams");
+        if (!(permissions & 0x00000100)) missing << tr("gamepad");
+        if (!(permissions & 0x00000800)) missing << tr("mouse");
+        if (!(permissions & 0x00001000)) missing << tr("keyboard");
+        lines << (missing.isEmpty() ? tr("Launching, viewing and gamepad, mouse and keyboard input are allowed.") :
+                  tr("In the host's Clients page, review the disabled permissions for this headset (%1).").arg(missing.join(", ")));
+    }
+    return lines.join("\n\n");
+}
+
 GameStreamingSettings* AppModel::createGameSettings(int appId)
 {
     if (!m_Computer || indexOfApp(appId) < 0) return nullptr;

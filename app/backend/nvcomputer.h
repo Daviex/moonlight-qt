@@ -97,6 +97,11 @@ public:
     QVector<NvDisplayMode> displayModes;
     int maxLumaPixelsHEVC;
     int serverCodecModeSupport;
+    // Optional Apollo /serverinfo fields. They refer to the current pairing
+    // and must never be persisted or inferred from missing XML elements.
+    qint64 clientPermissions = -1;
+    enum class VirtualDisplayState { Unknown, Unsupported, NotReady, Ready };
+    VirtualDisplayState virtualDisplayState = VirtualDisplayState::Unknown;
     // Optional paired-host /serverinfo extension; zero means unknown.
     uint32_t pyrowaveHostLinkMbps = 0;
     bool pyrowaveCalibrationSupported = false;

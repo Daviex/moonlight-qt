@@ -6,6 +6,7 @@ QtObject {
     function benqGr10State() { return 0 }
     property bool supportsSteamPerformanceOverlayWarning: false
     property bool hasActiveProfile: true
+    property bool steamFrameSession: false
     property string activeProfileId: "default"
     property string activeProfileName: "Default"
     property string defaultProfileId: "default"

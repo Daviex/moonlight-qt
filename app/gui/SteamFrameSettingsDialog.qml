@@ -56,10 +56,11 @@ NavigableDialog {
     function toggle(key, label, fallback, available) {
         return { key: key, label: label, fallback: fallback, available: available }
     }
-    function number(key, label, fallback, minimum, maximum, step, available, minimumLabel) {
+    function number(key, label, fallback, minimum, maximum, step, available, minimumLabel, divisor) {
         return { key: key, label: label, fallback: fallback, minimum: minimum, maximum: maximum,
-                 step: step, available: available, minimumLabel: minimumLabel }
+                 step: step, available: available, minimumLabel: minimumLabel, divisor: divisor }
     }
+    function linkRatesEnabled() { return read("launcher/link_rates", false) }
     function choice(key, label, fallback, values, labels, available) {
         return { key: key, label: label, fallback: fallback, values: values, labels: labels, available: available }
     }
@@ -192,6 +193,22 @@ NavigableDialog {
                 number("3d/convergence", qsTr("Convergence (%)"), -1, -1, 100, 1, null, qsTr("Default")),
                 toggle("debug/eye_swap", qsTr("Swap left and right eyes"), false)
             ]
+        },
+        {
+            title: qsTr("Streaming quality"),
+            help: qsTr("Fast uses 75% of the game bitrate and the lowest latency. Balanced keeps the game bitrate. Quality uses 125% and favors smooth video. A connection bitrate overrides the preset on the next stream."),
+            rows: [
+                choice("launcher/preset", qsTr("Preset"), "balanced", ["fast", "balanced", "quality"],
+                       [qsTr("Fast"), qsTr("Balanced"), qsTr("Quality")]),
+                toggle("launcher/match_fps", qsTr("Match FPS to headset refresh rate"), false),
+                choice("launcher/pacing", qsTr("Frame pacing"), "preset", ["preset", "latency", "balanced", "smoothness"],
+                       [qsTr("Use preset"), qsTr("Lowest latency"), qsTr("Balanced"), qsTr("Smoothest video")]),
+                toggle("launcher/link_rates", qsTr("Set bitrate by connection"), false),
+                number("stream/bitrate_wifi", qsTr("Wi-Fi (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
+                number("stream/bitrate_adapter", qsTr("6 GHz adapter (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
+                number("stream/bitrate_usb", qsTr("USB cable (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
+                number("stream/bitrate_wired", qsTr("Ethernet (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000)
+            ]
         }
     ]
     function localDepthEnabled() {
@@ -314,6 +331,7 @@ NavigableDialog {
                                     value: row.saved
                                     textFromValue: function(value, locale) {
                                         if (row.spec.minimumLabel && value === from) return row.spec.minimumLabel
+                                        if (row.spec.divisor) return (value / row.spec.divisor).toLocaleString(locale, "f", value % row.spec.divisor ? 3 : 0)
                                         return value.toLocaleString(locale, "f", 0)
                                     }
                                     onValueModified: dialog.write(row.spec.key, value)

@@ -1,6 +1,7 @@
 import QtQuick 2.9
 import QtQuick.Controls 2.2
 import QtQuick.Layouts 1.2
+import SystemProperties 1.0
 
 Page {
     id: gameSettingsPage
@@ -44,6 +45,18 @@ Page {
             preferences: editor.preferences
             gameMode: true
             manageLifecycle: false
+            frameControlOptions: SystemProperties.steamFrameSession === true ? [
+                { field: "xrRumble", label: qsTr("Frame rumble strength"), step: 5,
+                  choices: Array.from({ length: 21 }, function(_, i) { return i * 5 + "%" }) },
+                { field: "xrRumbleMix", label: qsTr("Frame rumble distribution"),
+                  choices: [qsTr("Both hands"), qsTr("Low left, high right")] },
+                { field: "xrGrip", label: qsTr("Frame grip buttons"),
+                  choices: [qsTr("Bumpers"), qsTr("Off"), qsTr("Stick clicks")] },
+                { field: "xrGyro", label: qsTr("Frame gyroscope"),
+                  choices: [qsTr("Off"), qsTr("Controller"), qsTr("Headset")] },
+                { field: "xrGyroRatchet", label: qsTr("Send Frame gyroscope data"),
+                  choices: [qsTr("Always"), qsTr("Touch right stick")] }
+            ] : []
         }
     }
 

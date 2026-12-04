@@ -128,6 +128,11 @@ with `MLXR_STREAMING` and returns control to Qt on exit.
 Removing the headset mutes the player and releases held input. Both native
 disconnect timers default to zero in the bundle. An explicit profile timeout
 still ends the stream and Qt raises its Gamescope window on player exit.
+The launcher scales the effective game bitrate by the selected preset before
+launch. When explicitly enabled a nonzero link bitrate wins after route
+selection. The optional FPS match and pacing modes run in the native player.
+Per-game controller settings overlay the staged INI only for this launch.
+The original profile values are restored when merging player changes back.
 The numeric launch ID also identifies the per-PC screen layout. Qt passes
 the game title separately for bindings and stages profile or shared copies of
 `bindings.ini` and `macros.ini` in the private session directory.

@@ -1,4 +1,5 @@
 #include "steamframesettings.h"
+#include "streamingpreferences.h"
 #include "backend/profilemanager.h"
 
 #include <QRegularExpression>
@@ -31,7 +32,55 @@ struct Entry {
             }
         }
     }
+    QByteArray replace(const QString& path, const QByteArray& row)
+    {
+        if (!row.isEmpty() && !matches.isEmpty()) {
+            lines[matches.takeLast()] = row;
+        }
+        else if (!row.isEmpty()) {
+            if (insertAt < 0) {
+                if (!lines.last().isEmpty()) lines.append(QByteArray());
+                insertAt = lines.size() - 1;
+                lines.insert(insertAt++, "[" + path.section('/', 0, 0).toLatin1() + "]");
+            }
+            lines.insert(insertAt, row);
+        }
+        while (!matches.isEmpty()) lines.removeAt(matches.takeLast());
+        return lines.join('\n');
+    }
 };
+}
+
+QVariantMap SteamFrameSettings::gameControls(const StreamingPreferences& prefs)
+{
+    QVariantMap controls;
+    auto choice = [&](const QString& key, int value, const QStringList& tokens) {
+        if (value >= 0 && value < tokens.size()) controls.insert(key, tokens.at(value));
+    };
+    if (prefs.xrRumble >= 0 && prefs.xrRumble <= 100)
+        controls.insert("vr/rumble_intensity", prefs.xrRumble);
+    choice("vr/rumble_mix", prefs.xrRumbleMix, {"both", "split"});
+    choice("vr/pad_grip", prefs.xrGrip, {"bumpers", "none", "stick_clicks"});
+    choice("vr/pad_gyro", prefs.xrGyro, {"off", "controller", "head"});
+    choice("vr/pad_gyro_ratchet", prefs.xrGyroRatchet, {"always", "stick_touch"});
+    return controls;
+}
+
+QByteArray SteamFrameSettings::withControls(QByteArray ini, const QVariantMap& controls,
+                                           const QByteArray* restoreFrom)
+{
+    // A session can rewrite the whole file. Restore only the fields shadowed
+    // by this game, preserving unrelated profile and screen layout updates.
+    for (auto it = controls.cbegin(); it != controls.cend(); ++it) {
+        QByteArray row;
+        if (restoreFrom) {
+            const Entry original(*restoreFrom, it.key());
+            if (!original.matches.isEmpty()) row = original.lines.at(original.matches.last());
+        }
+        else row = it.key().section('/', 1).toLatin1() + " = " + it.value().toByteArray();
+        ini = Entry(ini, it.key()).replace(it.key(), row);
+    }
+    return ini;
 }
 
 QVariant SteamFrameSettings::getValue(const QString& key, const QVariant& fallback) const
@@ -39,6 +88,13 @@ QVariant SteamFrameSettings::getValue(const QString& key, const QVariant& fallba
     if (!ProfileManager::hasActiveProfile()) return fallback;
     QSettings settings;
     ProfileManager::beginProfileSettings(settings);
+    // Launcher choices become command-line arguments. Keep them outside the
+    // player-owned INI, which may be rewritten when a session ends.
+    if (key.startsWith("launcher/")) {
+        const auto stored = settings.value("steamFrameXR/" + key, fallback);
+        if (fallback.userType() == QMetaType::Bool) return stored.toBool();
+        return stored.toString();
+    }
     Entry entry(settings.value(configKey).toByteArray(), key);
     if (entry.matches.isEmpty()) return fallback;
     const auto& line = entry.lines.at(entry.matches.last());
@@ -74,23 +130,18 @@ bool SteamFrameSettings::edit(const QString& key, const QByteArray& value)
     if (!ProfileManager::hasActiveProfile() || !path.match(key).hasMatch()) return false;
     QSettings settings;
     ProfileManager::beginProfileSettings(settings);
+    if (key.startsWith("launcher/")) {
+        const auto path = "steamFrameXR/" + key;
+        if (value.isEmpty()) settings.remove(path);
+        else settings.setValue(path, QString::fromLatin1(value));
+        settings.sync();
+        if (settings.status() != QSettings::NoError) return false;
+        emit settingsChanged();
+        return true;
+    }
     const auto original = settings.value(configKey).toByteArray();
-    Entry entry(original, key);
-    if (value.isEmpty() && entry.matches.isEmpty()) return true;
-    const auto row = key.section('/', 1).toLatin1() + " = " + value;
-    if (!value.isEmpty() && !entry.matches.isEmpty()) {
-        entry.lines[entry.matches.takeLast()] = row;
-    }
-    else if (!value.isEmpty()) {
-        if (entry.insertAt < 0) {
-            if (!entry.lines.last().isEmpty()) entry.lines.append(QByteArray());
-            entry.insertAt = entry.lines.size() - 1;
-            entry.lines.insert(entry.insertAt++, "[" + key.section('/', 0, 0).toLatin1() + "]");
-        }
-        entry.lines.insert(entry.insertAt, row);
-    }
-    while (!entry.matches.isEmpty()) entry.lines.removeAt(entry.matches.takeLast());
-    const auto updated = entry.lines.join('\n');
+    const auto row = value.isEmpty() ? QByteArray() : key.section('/', 1).toLatin1() + " = " + value;
+    const auto updated = Entry(original, key).replace(key, row);
     if (original == updated) return true;
     settings.setValue(configKey, updated);
     settings.sync();

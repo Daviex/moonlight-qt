@@ -391,6 +391,20 @@ FocusScope {
                     })
                 }
                 KeyNavigation.up: hideButton
+                Keys.onDownPressed: {
+                    if (frameCheckButton.visible) frameCheckButton.forceActiveFocus()
+                    else if (sleepButton.visible) sleepButton.forceActiveFocus()
+                }
+            }
+            ConsoleListRow {
+                id: frameCheckButton; objectName: "steamFrameHostCheck"; width: parent.width
+                visible: SystemProperties.steamFrameSession === true
+                text: qsTr("Check PC for Steam Frame"); textOnly: true; textAlignment: Text.AlignLeft
+                onClicked: {
+                    frameCheckDialog.text = appPage.appModel.steamFrameHostCheck()
+                    frameCheckDialog.open()
+                }
+                KeyNavigation.up: streamSettingsButton
                 Keys.onDownPressed: { if (sleepButton.visible) sleepButton.forceActiveFocus() }
             }
             ConsoleListRow {
@@ -398,7 +412,7 @@ FocusScope {
                 visible: appPage.appModel.hostSleepAvailable; enabled: !appPage.sleepPending
                 text: qsTr("Sleep PC"); textOnly: true; textAlignment: Text.AlignLeft
                 onClicked: sleepDialog.open()
-                KeyNavigation.up: streamSettingsButton
+                KeyNavigation.up: frameCheckButton.visible ? frameCheckButton : streamSettingsButton
                 Keys.onDownPressed: { }
             }
             Rectangle { width: parent.width; height: 1; color: Style.outline }
@@ -440,6 +454,11 @@ FocusScope {
         }
         ConsoleButton { id: emptySleepButton; KeyNavigation.up: choosePcButton; Keys.onDownPressed: { }
             objectName: "emptyHostSleepAction"; visible: appPage.appModel.hostSleepAvailable; text: qsTr("Sleep PC"); enabled: !appPage.sleepPending; onClicked: sleepDialog.open() }
+    }
+    NavigableMessageDialog {
+        id: frameCheckDialog
+        standardButtons: Dialog.Ok
+        onClosed: if (appPage.activated && appPage.detailsExpanded) frameCheckButton.forceActiveFocus()
     }
     NavigableMessageDialog {
         id: quitAppDialog

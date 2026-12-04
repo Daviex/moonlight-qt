@@ -3,6 +3,7 @@ import QtQuick.Controls 2.2
 import QtQuick.Controls.Material 2.2
 
 import StreamingPreferences 1.0
+import SystemProperties 1.0
 import AppModel 1.0
 import ComputerManager 1.0
 import SdlGamepadKeyNavigation 1.0
@@ -344,7 +345,7 @@ CenteredGridView {
                 initiator: appContextMenuLoader.parent
                 onClosed: Qt.callLater(function() {
                     if (appGrid.activated && stackView.currentItem === appGrid && !stackView.busy &&
-                            !removeSettingsDialog.visible && !quitAppDialog.visible)
+                            !removeSettingsDialog.visible && !quitAppDialog.visible && !frameCheckDialog.visible)
                         appGrid.forceActiveFocus(Qt.TabFocusReason)
                 })
                 NavigableMenuItem {
@@ -393,6 +394,14 @@ CenteredGridView {
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
                 }
+                NavigableMenuItem {
+                    text: qsTr("Check PC for Steam Frame")
+                    visible: SystemProperties.steamFrameSession === true
+                    onTriggered: {
+                        frameCheckDialog.text = appGrid.appModel.steamFrameHostCheck()
+                        frameCheckDialog.open()
+                    }
+                }
             }
         }
     }
@@ -410,6 +419,14 @@ CenteredGridView {
         }
     }
 
+    NavigableMessageDialog {
+        id: frameCheckDialog
+        standardButtons: Dialog.Ok
+        onClosed: Qt.callLater(function() {
+            if (appGrid.activated && stackView.currentItem === appGrid)
+                appGrid.forceActiveFocus(Qt.TabFocusReason)
+        })
+    }
     NavigableMessageDialog {
         id: removeSettingsDialog
         property int appId

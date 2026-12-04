@@ -145,6 +145,11 @@ const GameField gameFields[] = {
     {SER_SWAPFACEBUTTONS, "swapFaceButtons", QT_TRANSLATE_NOOP("GameStreamingSettings", "Gamepad button layout")},
     {SER_MULTICONT, "multiController", QT_TRANSLATE_NOOP("GameStreamingSettings", "Multiple controllers")},
     {SER_GAMEPADMOUSE, "gamepadMouse", QT_TRANSLATE_NOOP("GameStreamingSettings", "Gamepad mouse control")},
+    {"xrrumble", "xrRumble", QT_TRANSLATE_NOOP("GameStreamingSettings", "Frame rumble strength")},
+    {"xrrumblemix", "xrRumbleMix", QT_TRANSLATE_NOOP("GameStreamingSettings", "Frame rumble distribution")},
+    {"xrgrip", "xrGrip", QT_TRANSLATE_NOOP("GameStreamingSettings", "Frame grip buttons")},
+    {"xrgyro", "xrGyro", QT_TRANSLATE_NOOP("GameStreamingSettings", "Frame gyroscope")},
+    {"xrgyrotrigger", "xrGyroRatchet", QT_TRANSLATE_NOOP("GameStreamingSettings", "Frame gyroscope activation")},
     {SER_BACKGROUNDGAMEPAD, "backgroundGamepad", QT_TRANSLATE_NOOP("GameStreamingSettings", "Background gamepad input")},
     {SER_STEAMCONTROLLERDRIVER, "steamControllerDriver", QT_TRANSLATE_NOOP("GameStreamingSettings", "Steam Controller driver")},
     {SER_STEAMCONTROLLERMOTION, "steamControllerMotion", QT_TRANSLATE_NOOP("GameStreamingSettings", "Steam Controller motion")},
@@ -220,6 +225,11 @@ QVariantMap StreamingPreferences::validatedGameValues(const QVariantMap& values)
                 ok = ok && number >= 0 && property.enumerator().valueToKey(number) != nullptr;
                 if (QString::fromLatin1(field.key) == SER_VIDEOCFG && number == VCC_FORCE_HEVC_HDR_DEPRECATED) ok = false;
             }
+            else if (QLatin1String(field.key) == "xrrumble") ok = ok && number >= 0 && number <= 100 && number % 5 == 0;
+            else if (QLatin1String(field.key) == "xrrumblemix" || QLatin1String(field.key) == "xrgyrotrigger")
+                ok = ok && number >= 0 && number <= 1;
+            else if (QLatin1String(field.key) == "xrgrip" || QLatin1String(field.key) == "xrgyro")
+                ok = ok && number >= 0 && number <= 2;
             else if (QString::fromLatin1(field.key) == "vrrbufferpermille") ok = ok && number >= 250 && number <= 4000;
             else if (QString::fromLatin1(field.key) == "vrrtargethundredths") ok = ok && number >= 9000 && number <= 9999;
             else if (QString::fromLatin1(field.key) == "vrrhistoryseconds") ok = ok && number >= 10 && number <= 300;

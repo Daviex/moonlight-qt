@@ -33,6 +33,7 @@ Flickable {
     objectName: qsTr("Settings")
     property var preferences: StreamingPreferences
     property bool gameMode: false
+    property var frameControlOptions: []
     property bool manageLifecycle: true
     Loader {
         id: xrSettings
@@ -2733,6 +2734,32 @@ Flickable {
             Column {
                 anchors.fill: parent
                 spacing: 5
+
+                Repeater {
+                    model: settingsPage.frameControlOptions
+                    delegate: Column {
+                        id: frameSetting
+                        width: parent.width
+                        readonly property var option: modelData
+                        Label {
+                            width: parent.width
+                            text: frameSetting.option.label
+                            font.pointSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                        AutoResizingComboBox {
+                            objectName: frameSetting.option.field
+                            readonly property int step: frameSetting.option.step || 1
+                            readonly property int saved: settingsPage.preferences[frameSetting.option.field]
+                            model: [qsTr("Use profile")].concat(frameSetting.option.choices)
+                            currentIndex: saved < 0 ? 0 : 1 + saved / step
+                            onActivated: function(index) {
+                                settingsPage.preferences[frameSetting.option.field] = index ? (index - 1) * step : -1
+                            }
+                            Component.onCompleted: recalculateWidth()
+                        }
+                    }
+                }
 
                 CheckBox {
                     id: swapFaceButtonsCheck

@@ -156,6 +156,37 @@ private slots:
                  QByteArray("[room]\nwidth=3\n"));
     }
 
+    void gameControllerOverridesStayLocal() {
+        profile = "xr-game";
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        const QByteArray initial("[vr]\nrumble_intensity = 90\npad_gyro = off\n");
+        settings.setValue(SteamFrameSettings::configKey, initial);
+        auto game = prefs->createTransientCopy();
+        game->applyGameOverrides({{"xrrumble", 0}, {"xrrumblemix", 1}, {"xrgrip", 2},
+                                  {"xrgyro", 1}, {"xrgyrotrigger", 1}});
+        QProcess child;
+        QString error;
+        QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *game, error), qPrintable(error));
+        const QDir state(child.processEnvironment().value("MLXR_CONFIG_DIR"));
+        const auto ini = readFile(state.filePath("config.ini"));
+        QVERIFY(ini.contains("rumble_intensity = 0\n"));
+        QVERIFY(ini.contains("rumble_mix = split\n"));
+        QVERIFY(ini.contains("pad_grip = stick_clicks\n"));
+        QVERIFY(ini.contains("pad_gyro = controller\n"));
+        QVERIFY(ini.contains("pad_gyro_ratchet = stick_touch\n"));
+        QCOMPARE(settings.value(SteamFrameSettings::configKey).toByteArray(), initial);
+        child.start();
+        QVERIFY(child.waitForFinished());
+        const auto saved = settings.value(SteamFrameSettings::configKey).toByteArray();
+        QVERIFY(saved.contains("[room]\nwidth=3\n"));
+        QVERIFY(saved.contains("pad_gyro = off\n"));
+        QVERIFY(saved.contains("rumble_intensity = 90\n"));
+        QVERIFY(!saved.contains("pad_grip"));
+        QVERIFY(!saved.contains("rumble_mix"));
+        QVERIFY(!saved.contains("pad_gyro_ratchet"));
+    }
+
     void controllerOverridesFollowProfile() {
         QDir root(store.filePath("moonlight-xr"));
         QVERIFY(root.mkpath("profiles/one"));
@@ -269,6 +300,55 @@ private slots:
         QProcess child;
         QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
         QVERIFY(!child.processEnvironment().contains(setting));
+    }
+
+    void xrVideoProfile() {
+        profile = "video";
+        SteamFrameSettings editor;
+        prefs->width = 2560;
+        prefs->height = 1440;
+        prefs->fps = 60;
+        prefs->bitrateKbps = 40000;
+        prefs->videoCodecConfig = StreamingPreferences::VCC_FORCE_HEVC;
+        QString error;
+        QProcess fixed;
+        QVERIFY2(SteamFrameHandoff::prepare(fixed, profile, pc, app, *prefs, error), qPrintable(error));
+        QVERIFY(fixed.arguments().contains("2560x1440x60"));
+        QVERIFY(fixed.arguments().contains("40000"));
+        QVERIFY(fixed.arguments().contains("balanced"));
+        QVERIFY(!fixed.arguments().contains("--fps"));
+        QVERIFY(!fixed.arguments().contains("--qt-link-rates"));
+
+        QVERIFY(editor.setValue("launcher/preset", "fast"));
+        QVERIFY(editor.setValue("launcher/match_fps", true));
+        QVERIFY(editor.setValue("launcher/link_rates", true));
+        QVERIFY(editor.setValue("stream/bitrate_wifi", 35000));
+        QProcess fast;
+        QVERIFY2(SteamFrameHandoff::prepare(fast, profile, pc, app, *prefs, error), qPrintable(error));
+        const auto args = fast.arguments();
+        QVERIFY(args.contains("--fps") && args.contains("match"));
+        QVERIFY(args.contains("--qt-link-rates"));
+        QVERIFY(args.contains("30000") && args.contains("latency"));
+        QVERIFY(args.contains("--qt-hevc"));
+        const auto ini = readFile(QDir(fast.processEnvironment().value("MLXR_CONFIG_DIR")).filePath("config.ini"));
+        QVERIFY(ini.contains("bitrate_wifi = 35000"));
+        QVERIFY(!ini.contains("[launcher]"));
+
+        QVERIFY(editor.setValue("launcher/preset", "quality"));
+        QVERIFY(editor.resetValue("launcher/match_fps"));
+        QProcess quality;
+        QVERIFY2(SteamFrameHandoff::prepare(quality, profile, pc, app, *prefs, error), qPrintable(error));
+        QVERIFY(quality.arguments().contains("50000") && quality.arguments().contains("smoothness"));
+        QVERIFY(!quality.arguments().contains("--fps"));
+        QVERIFY(editor.setValue("launcher/pacing", "latency"));
+        prefs->bitrateKbps = 450000;
+        QProcess capped;
+        QVERIFY2(SteamFrameHandoff::prepare(capped, profile, pc, app, *prefs, error), qPrintable(error));
+        QVERIFY(capped.arguments().contains("500000") && capped.arguments().contains("latency"));
+        QCOMPARE(editor.getValue("launcher/preset", "balanced").toString(), QString("quality"));
+        profile = "another";
+        QCOMPARE(editor.getValue("launcher/preset", "balanced").toString(), QString("balanced"));
+        QVERIFY(!editor.getValue("launcher/link_rates", false).toBool());
     }
 
     void cleanupTestCase() {

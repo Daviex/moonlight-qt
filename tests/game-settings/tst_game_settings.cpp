@@ -115,6 +115,31 @@ private slots:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
 
+    void frameControlsAreSparseAndScoped() {
+        GameStreamingSettings editor(activeProfile, "host-a", 1);
+        auto* draft = editor.preferences();
+        QCOMPARE(draft->xrRumble, -1);
+        draft->setProperty("xrRumble", 0);
+        draft->setProperty("xrGrip", 2);
+        draft->setProperty("xrGyro", 1);
+        QVERIFY(editor.save());
+        QCOMPARE(stored().size(), 3);
+        QCOMPARE(stored().value("xrrumble").toInt(), 0);
+        QVERIFY(stored(2).isEmpty());
+        QVERIFY(stored(1, "host-b").isEmpty());
+        QVERIFY(stored(1, "host-a", "other").isEmpty());
+        auto resolved = GameStreamingSettings::resolve(*base(), activeProfile, "host-a", 1);
+        QCOMPARE(resolved->xrGrip, 2);
+        QCOMPARE(resolved->xrGyro, 1);
+        QCOMPARE(base()->xrGrip, -1);
+        draft->setProperty("xrRumble", -1);
+        editor.reset("xrgrip");
+        QVERIFY(editor.save());
+        QCOMPARE(stored(), QVariantMap({{"xrgyro", 1}}));
+        QVERIFY(StreamingPreferences::validatedGameValues({{"xrrumble", 105}, {"xrgrip", 3},
+                {"xrgyro", -1}, {"xrgyrotrigger", 2}, {"xrrumblemix", 7}}).isEmpty());
+    }
+
     void consoleUiPreferencesStayInActiveProfile() {
         base()->uiReducedMotion = true;
         base()->uiControllerFullscreen = false;
@@ -585,6 +610,28 @@ private slots:
         QCOMPARE(effective->bitrateKbps, 3000000);
         QCOMPARE(stored().value("fps"), QVariant(120));
         QVERIFY(!stored().contains("bitrate"));
+    }
+
+    void qmlFrameControlChoices() {
+        openEditor();
+        evaluate("SystemProperties.steamFrameSession = true", page());
+        QTRY_COMPARE(evaluate("settingsLoader.item.frameControlOptions.length", page()).toInt(), 5);
+        auto combo = evaluate(R"JS((function find(item) {
+            if (item.objectName === "xrRumble") return item
+            for (var i = 0; i < item.children.length; ++i) {
+                var found = find(item.children[i])
+                if (found) return found
+            }
+        })(settingsLoader.item))JS", page()).value<QObject*>();
+        QVERIFY(combo);
+        QCOMPARE(combo->property("count").toInt(), 22);
+        QCOMPARE(combo->property("currentIndex").toInt(), 0);
+        QVERIFY(QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 1)));
+        QCOMPARE(evaluate("editor.preferences.xrRumble", page()).toInt(), 0);
+        QVERIFY(QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 13)));
+        QCOMPARE(evaluate("editor.preferences.xrRumble", page()).toInt(), 60);
+        QVERIFY(QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 0)));
+        QCOMPARE(evaluate("editor.customSettings.length", page()).toInt(), 0);
     }
 
     void qmlOpenAndCloseDoesNotCustomize() {

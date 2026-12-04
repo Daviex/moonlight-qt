@@ -106,6 +106,7 @@ printf 'common_c_commit=%s\npyrowave_build_sha256=%s\npyrowave_player_sha256=%s\
     "$(sha256sum packaging/steam-frame/pyrowave-player.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 
 printf 'headset_resume_patch_sha256=%s\n' "$(sha256sum packaging/steam-frame/headset-resume.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
+printf 'video_profile_patch_sha256=%s\n' "$(sha256sum packaging/steam-frame/video-profile.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 tarball=Moonlight-$CI_VERSION-linux-arm64.tar.gz
 tar -czf "$scratch/$tarball" -C "$scratch" Moonlight-Steam-Frame
 

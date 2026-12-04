@@ -117,3 +117,15 @@
 +)
  while read -r h; do
      rel="${h#$SRC/}"
+--- a/tests/ui/test_settings.c
++++ b/tests/ui/test_settings.c
+@@ -1394,5 +1394,8 @@
+     t.pad_mode = 1;
+     CHECK(settings_option_cell(&s, &t, COG_OPTION_GAMEPAD) == 1);
+-    CHECK(t.stereo_on == 1);   // the 3D on by default, as upstream
++    CHECK(t.stereo_on == 0);   // the Qt bundle starts in 2D
++    s.stereo = 1;
++    session_from_settings(&s, &t);
++    CHECK(t.stereo_on == 1);
+     s.depth_source = 2;
+     session_from_settings(&s, &t);

@@ -3,6 +3,8 @@
 #include <QObject>
 #include <QVariant>
 
+class StreamingPreferences;
+
 class SteamFrameSettings : public QObject
 {
     Q_OBJECT
@@ -10,6 +12,9 @@ class SteamFrameSettings : public QObject
 
 public:
     static constexpr const char* configKey = "steamFrameXR/configIni";
+    static QVariantMap gameControls(const StreamingPreferences& prefs);
+    static QByteArray withControls(QByteArray ini, const QVariantMap& controls,
+                                   const QByteArray* restoreFrom = nullptr);
     bool depthAvailable() const {
 #ifdef HAVE_STEAM_FRAME_DEPTH
         return true;

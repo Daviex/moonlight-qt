@@ -1,0 +1,29 @@
+--- a/app/main.c
++++ b/app/main.c
+@@ -186,5 +186,6 @@
+     double seconds;
+     // Native (lane artemis-settings): the flat launcher's Artemis-style settings
+     int virtualDisplay, scaleFactor, refreshX1000, noSops, localAudio, fullRange, clipboardSync, fpsMatch;
++    int qtLinkRates;
+     int clipboardKeyStdin; // native (lane clipseal)
+ } g_args;
+@@ -1495,7 +1496,10 @@
+     // A Qt handoff supplies the already-resolved game/profile bitrate and codec.
+     // Keep using the saved settings for the headset room, screen pose and input.
+     const Settings* streamOverrides = g_args.qtHandoff ? NULL : &g_settings;
+-    g_job.cfg.bitrate = xrStreamBitrate(streamOverrides, mlxr_net_kind_for_address(n->address[pc]), g_args.bitrate, w, h, fps,
++    // Qt can opt into the selected path's bitrate without allowing the
++    // standalone INI codec to override the launcher. Resolve again on reconnect.
++    const Settings* linkRates = g_args.qtLinkRates ? &g_settings : streamOverrides;
++    g_job.cfg.bitrate = xrStreamBitrate(linkRates, mlxr_net_kind_for_address(n->address[pc]), g_args.bitrate, w, h, fps,
+                                         bitrateWhy, sizeof(bitrateWhy));
+     if (g_args.qtPyroWave && !pyroWave) {
+         const int cap = settings_default_bitrate_kbps(w, h, fps);
+@@ -2163,6 +2167,7 @@
+ #ifdef MLXR_HAVE_PYROWAVE
+         else if (!strcmp(argv[i], "--qt-pyrowave")) g_args.qtPyroWave = 1;
+ #endif
++        else if (!strcmp(argv[i], "--qt-link-rates")) g_args.qtLinkRates = 1;
+         else if (!strcmp(argv[i], "--qt-handoff-v1")) g_args.qtHandoff = g_args.exitToCaller = 1;
+         else if (!strcmp(argv[i], "--packet-size") && i + 1 < argc) g_args.packetSize = atoi(argv[++i]);
+         // Native (lane artemis-settings): the flat launcher's Artemis-style settings

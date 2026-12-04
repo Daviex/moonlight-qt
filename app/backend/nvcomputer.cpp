@@ -234,6 +234,18 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
 
     this->pairState = NvHTTP::getXmlString(serverInfo, "PairStatus") == "1" ?
                 PS_PAIRED : PS_NOT_PAIRED;
+    if (pairState == PS_PAIRED) {
+        bool ok = false;
+        const auto permissions = NvHTTP::getXmlString(serverInfo, "Permission").toUInt(&ok);
+        if (ok) clientPermissions = permissions;
+        const auto capable = NvHTTP::getXmlString(serverInfo, "VirtualDisplayCapable").trimmed().toLower();
+        if (capable == "false" || capable == "0") virtualDisplayState = VirtualDisplayState::Unsupported;
+        else if (capable == "true" || capable == "1") {
+            const auto ready = NvHTTP::getXmlString(serverInfo, "VirtualDisplayDriverReady").trimmed().toLower();
+            if (ready == "true" || ready == "1") virtualDisplayState = VirtualDisplayState::Ready;
+            else if (ready == "false" || ready == "0") virtualDisplayState = VirtualDisplayState::NotReady;
+        }
+    }
     this->currentGameId = NvHTTP::getCurrentGame(serverInfo);
     this->appVersion = NvHTTP::getXmlString(serverInfo, "appversion");
     this->gfeVersion = NvHTTP::getXmlString(serverInfo, "GfeVersion");
@@ -591,6 +603,8 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(externalPort);
     ASSIGN_IF_CHANGED(pairState);
     ASSIGN_IF_CHANGED(serverCodecModeSupport);
+    ASSIGN_IF_CHANGED(clientPermissions);
+    ASSIGN_IF_CHANGED(virtualDisplayState);
     ASSIGN_IF_CHANGED(pyrowaveHostLinkMbps);
     ASSIGN_IF_CHANGED(pyrowaveCalibrationSupported);
     ASSIGN_IF_CHANGED(pyrowaveCompressionVersion);

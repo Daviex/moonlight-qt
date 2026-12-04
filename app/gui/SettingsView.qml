@@ -18,6 +18,7 @@ FocusScope {
     objectName: qsTr("Settings")
     property var preferences: StreamingPreferences
     property bool gameMode: false
+    property var frameControlOptions: []
     property bool manageLifecycle: true
     Loader {
         id: xrSettings
@@ -2400,6 +2401,26 @@ FocusScope {
             Column {
                 anchors.fill: parent
                 spacing: 0
+
+                Repeater {
+                    model: settingsShell.frameControlOptions
+                    delegate: ConsoleSettingRow {
+                        id: frameSetting
+                        readonly property var option: modelData
+                        width: parent.width
+                        labelItem: ConsoleText { text: frameSetting.option.label }
+                        editor: AutoResizingComboBox {
+                            objectName: frameSetting.option.field
+                            readonly property int step: frameSetting.option.step || 1
+                            readonly property int saved: settingsShell.preferences[frameSetting.option.field]
+                            model: [qsTr("Use profile")].concat(frameSetting.option.choices)
+                            currentIndex: saved < 0 ? 0 : 1 + saved / step
+                            onActivated: function(index) {
+                                settingsShell.preferences[frameSetting.option.field] = index ? (index - 1) * step : -1
+                            }
+                        }
+                    }
+                }
 
                 ConsoleCheckBox {
                     id: swapFaceButtonsCheck

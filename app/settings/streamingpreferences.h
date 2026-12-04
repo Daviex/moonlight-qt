@@ -226,6 +226,11 @@ public:
     Q_PROPERTY(bool configurationWarnings MEMBER configurationWarnings NOTIFY configurationWarningsChanged)
     Q_PROPERTY(bool richPresence MEMBER richPresence NOTIFY richPresenceChanged)
     Q_PROPERTY(bool gamepadMouse MEMBER gamepadMouse NOTIFY gamepadMouseChanged)
+    Q_PROPERTY(int xrRumble MEMBER xrRumble NOTIFY xrControlsChanged)
+    Q_PROPERTY(int xrRumbleMix MEMBER xrRumbleMix NOTIFY xrControlsChanged)
+    Q_PROPERTY(int xrGrip MEMBER xrGrip NOTIFY xrControlsChanged)
+    Q_PROPERTY(int xrGyro MEMBER xrGyro NOTIFY xrControlsChanged)
+    Q_PROPERTY(int xrGyroRatchet MEMBER xrGyroRatchet NOTIFY xrControlsChanged)
     Q_PROPERTY(bool detectNetworkBlocking MEMBER detectNetworkBlocking NOTIFY detectNetworkBlockingChanged)
     Q_PROPERTY(bool showPerformanceOverlay MEMBER showPerformanceOverlay NOTIFY showPerformanceOverlayChanged)
     Q_PROPERTY(bool showFrametimeGraph MEMBER showFrametimeGraph NOTIFY showFrametimeGraphChanged)
@@ -307,6 +312,12 @@ public:
     bool configurationWarnings = false;
     bool richPresence = false;
     bool gamepadMouse = false;
+    // Game-only overrides. -1 inherits the active profile's native XR configuration.
+    int xrRumble = -1;
+    int xrRumbleMix = -1;
+    int xrGrip = -1;
+    int xrGyro = -1;
+    int xrGyroRatchet = -1;
     bool detectNetworkBlocking = false;
     bool showPerformanceOverlay = false;
     bool showFrametimeGraph = false;
@@ -388,6 +399,7 @@ signals:
     void configurationWarningsChanged();
     void richPresenceChanged();
     void gamepadMouseChanged();
+    void xrControlsChanged();
     void detectNetworkBlockingChanged();
     void showPerformanceOverlayChanged();
     void showFrametimeGraphChanged();
