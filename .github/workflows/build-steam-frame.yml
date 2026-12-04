@@ -1,8 +1,8 @@
 name: Build Steam Frame ARM64
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/steam-frame-xr]
+  # push:
+  #   branches: [feature/steam-frame-xr]
 
 permissions:
   contents: read
