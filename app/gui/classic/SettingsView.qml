@@ -744,7 +744,7 @@ Flickable {
                         }
                         if (SystemProperties.hasPyroWave) {
                             codecListModel.append({
-                                "text": qsTr("PyroWave (wired LAN, experimental)"),
+                                "text": SystemProperties.steamFrameSession ? qsTr("PyroWave (XR, experimental)") : qsTr("PyroWave (wired LAN, experimental)"),
                                 "val": StreamingPreferences.VCC_FORCE_PYROWAVE
                             })
                         }
@@ -809,7 +809,9 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 8000
                     ToolTip.visible: hovered && slider.pyroWave
-                    ToolTip.text: qsTr("PyroWave is a GPU wavelet codec. It needs a wired connection with hundreds of Mbps to spare and a host with PyroWave support; other hosts fall back to H.264. On Linux, GPU readback and upload may limit frame rate.")
+                    ToolTip.text: SystemProperties.steamFrameSession
+                        ? qsTr("Experimental Vulkan decoder for SDR 4:2:0. Requires a compatible host and a fast network. Maximum 500 Mbps. Use Automatic if negotiation fails.")
+                        : qsTr("PyroWave is a GPU wavelet codec. It needs a wired connection with hundreds of Mbps to spare and a host with PyroWave support; other hosts fall back to H.264. On Linux, GPU readback and upload may limit frame rate.")
                 }
 
                 CheckBox {
@@ -868,14 +870,15 @@ Flickable {
 
                         // PyroWave needs several hundred Mbps, up to multi-gigabit LANs
                         function defaultBitrate() {
-                            return preferences.getEffectiveDefaultBitrate()
+                            var recommended = preferences.getEffectiveDefaultBitrate()
+                            return SystemProperties.steamFrameSession ? Math.min(recommended, 500000) : recommended
                         }
 
                         value: preferences.bitrateKbps
 
                         stepSize: pyroWave ? 5000 : 500
                         from : pyroWave ? 5000 : 500
-                        to: pyroWave ? 3000000 : 500000
+                        to: pyroWave && !SystemProperties.steamFrameSession ? 3000000 : 500000
 
                         snapMode: "SnapOnRelease"
                         width: Math.min(bitrateDesc.implicitWidth, parent.width - (resetBitrateButton.visible ? resetBitrateButton.width + parent.spacing : 0))
@@ -910,7 +913,7 @@ Flickable {
 
                 PyroWavePacketSpeedSettings {
                     width: parent.width
-                    visible: !gameMode && SystemProperties.hasPyroWave && slider.pyroWave
+                    visible: !gameMode && !SystemProperties.steamFrameSession && SystemProperties.hasPyroWave && slider.pyroWave
                     paceMbps: preferences.pyroWavePaceMbps
                     onPaceEdited: function(value) { preferences.pyroWavePaceMbps = value }
                 }
@@ -962,7 +965,7 @@ Flickable {
                 CalibrationButton {
                     objectName: "pyrowaveCalibrationOpen"
                     text: qsTr("Calibrate PyroWave…")
-                    visible: !gameMode && SystemProperties.hasPyroWave && slider.pyroWave
+                    visible: !gameMode && !SystemProperties.steamFrameSession && SystemProperties.hasPyroWave && slider.pyroWave
                     enabled: !PyroWaveCalibrator.running
                     onClicked: calibrationDialog.open()
                 }

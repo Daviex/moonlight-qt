@@ -20,4 +20,8 @@ fi
 
 export MOONLIGHT_STEAM_FRAME_XR=1
 cd "$app"
+if [ "${1:-}" = --pyrowave-probe ]; then
+    shift
+    exec ./moonlight-pyrowave-probe "$@"
+fi
 exec ./moonlight "$@"

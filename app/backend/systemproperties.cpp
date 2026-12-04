@@ -171,7 +171,12 @@ SystemProperties::SystemProperties()
     steamFrameSession = SteamFrameHandoff::isEnabled();
     if (steamFrameSession) {
         supportsHdr = false;
+#ifdef HAVE_STEAM_FRAME_PYROWAVE
+        // The external player probes the headset GPU before contacting the host.
+        hasPyroWave = true;
+#else
         hasPyroWave = false;
+#endif
     }
 #endif
 }

@@ -53,7 +53,7 @@ fi
     cd "$objects"
     "${qmake[@]}" "$root/moonlight-qt.pro" CONFIG+=release CONFIG+=steam-frame-xr \
         CONFIG+=disable-ffmpeg CONFIG+=disable-kwin-scanout-guard DEFINES+=HAVE_STEAM_FRAME_DEPTH \
-        "MOONLIGHT_PACKAGE_SOURCE=$commit"
+        DEFINES+=HAVE_STEAM_FRAME_PYROWAVE "MOONLIGHT_PACKAGE_SOURCE=$commit"
     make -j"${BUILD_JOBS:-$(nproc)}" release
 )
 
@@ -90,6 +90,10 @@ printf 'player_commit=%s\nplayer_patch_sha256=%s\n' \
     "$(sha256sum packaging/steam-frame/player-handoff.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 printf 'depth_patch_sha256=%s\nlitert_version=2.21.0\n' \
     "$(sha256sum packaging/steam-frame/depth.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
+printf 'common_c_commit=%s\npyrowave_build_sha256=%s\npyrowave_player_sha256=%s\n' \
+    "$(git -C moonlight-common-c/moonlight-common-c rev-parse HEAD)" \
+    "$(sha256sum packaging/steam-frame/pyrowave-build.patch | cut -d' ' -f1)" \
+    "$(sha256sum packaging/steam-frame/pyrowave-player.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 
 tarball=Moonlight-$CI_VERSION-linux-arm64.tar.gz
 tar -czf "$scratch/$tarball" -C "$scratch" Moonlight-Steam-Frame

@@ -1126,7 +1126,7 @@ FocusScope {
                         }
                         if (SystemProperties.hasPyroWave) {
                             codecListModel.append({
-                                "text": qsTr("PyroWave (wired LAN, experimental)"),
+                                "text": SystemProperties.steamFrameSession ? qsTr("PyroWave (XR, experimental)") : qsTr("PyroWave (wired LAN, experimental)"),
                                 "val": StreamingPreferences.VCC_FORCE_PYROWAVE
                             })
                         }
@@ -1189,7 +1189,9 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 8000
                     ToolTip.visible: !settingsShell.desktopPreferences && hovered && slider.pyroWave
-                    ToolTip.text: qsTr("PyroWave is a GPU wavelet codec. It needs a wired connection with hundreds of Mbps to spare and a host with PyroWave support; other hosts fall back to H.264. On Linux, GPU readback and upload may limit frame rate.")
+                    ToolTip.text: SystemProperties.steamFrameSession
+                        ? qsTr("Experimental Vulkan decoder for SDR 4:2:0. Requires a compatible host and a fast network. Maximum 500 Mbps. Use Automatic if negotiation fails.")
+                        : qsTr("PyroWave is a GPU wavelet codec. It needs a wired connection with hundreds of Mbps to spare and a host with PyroWave support; other hosts fall back to H.264. On Linux, GPU readback and upload may limit frame rate.")
                 }
                 }
 
@@ -1227,12 +1229,14 @@ FocusScope {
                     description: qsTr("Lower the bitrate on slower connections. Raise it to increase image quality. Changes apply to the next stream.")
                     editor: VideoBitrateSlider {
                         id: slider
+                        to: pyroWave && !SystemProperties.steamFrameSession ? 3000000 : 500000
                         codec: preferences.videoCodecConfig
                         objectName: "videoBitrateSlider"
 
                         // PyroWave needs several hundred Mbps, up to multi-gigabit LANs
                         function defaultBitrate() {
-                            return preferences.getEffectiveDefaultBitrate()
+                            var recommended = preferences.getEffectiveDefaultBitrate()
+                            return SystemProperties.steamFrameSession ? Math.min(recommended, 500000) : recommended
                         }
 
                         value: preferences.bitrateKbps
@@ -1263,7 +1267,7 @@ FocusScope {
 
                 PyroWavePacketSpeedSettings {
                     width: parent.width
-                    visible: !gameMode && SystemProperties.hasPyroWave && slider.pyroWave
+                    visible: !gameMode && !SystemProperties.steamFrameSession && SystemProperties.hasPyroWave && slider.pyroWave
                     paceMbps: preferences.pyroWavePaceMbps
                     onPaceEdited: function(value) { preferences.pyroWavePaceMbps = value }
                 }
@@ -1317,7 +1321,7 @@ FocusScope {
                     id: calibrationAction
                     objectName: "pyrowaveCalibrationOpen"
                     text: qsTr("Calibrate PyroWave…")
-                    visible: !gameMode && SystemProperties.hasPyroWave &&
+                    visible: !gameMode && !SystemProperties.steamFrameSession && SystemProperties.hasPyroWave &&
                              preferences.videoCodecConfig === StreamingPreferences.VCC_FORCE_PYROWAVE
                     enabled: !PyroWaveCalibrator.running
                     onClicked: calibrationDialog.open()

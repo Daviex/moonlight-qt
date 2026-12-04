@@ -135,6 +135,12 @@ The ARM64 bundle links LiteRT and XNNPACK into the player. Stereo starts
 disabled. With local depth enabled the player infers a depth map from the
 decoded picture independently of the host frame rate. Side-by-side and
 top-bottom use a pair already supplied by the host and bypass inference.
+The explicit XR PyroWave option uses Qt's pinned common-c for negotiation.
+The Vulkan decoder owns a separate device and private volk symbols. It reads
+back complete SDR 4:2:0 frames into the latest-frame mailbox for XR upload.
+Lost records discard that picture. Compression and partial reconstruction
+are disabled. The local pixel test precedes launch, so a fallback to H.264
+can lower bitrate before starting the connection.
 [Steam Frame package and device checks](docs/steam-frame.md)
 
 Moonlight is the client. The host captures and encodes video, sends compressed

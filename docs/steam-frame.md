@@ -2,6 +2,12 @@
 
 The Linux ARM64 package uses this fork's Moonlight-Qt launcher for pairing, profiles and the game library. Opening a game starts Moonlight XR for Frame, which displays the ordinary PC stream on a screen in the headset. Use the same Sunshine or Apollo host you normally stream from.
 
+## Experimental PyroWave on Frame
+
+In a build from this branch, select **Video codec → PyroWave (XR, experimental)** with Automatic decoding, SDR and 4:2:0. Start at 1920×1080 on a fast network. The player tests two known pictures on the local Vulkan GPU before requesting PyroWave from a compatible host. If the host lacks the capability or the GPU fails the test, it tries H.264 at a reduced bitrate when the host and resolution allow it. If negotiation fails after launch, select Automatic or HEVC. Automatic never requests PyroWave. Desktop calibration and packet pacing controls do not apply to this player.
+
+To check the GPU alone, run `./Moonlight.AppImage --pyrowave-probe`. A pass checks decoded pixels and readback. Real streaming also depends on the host, network, video upload and OpenXR runtime.
+
 ## Install and play
 
 1. Leave Steam running on the Frame, signed in to the account that will use Moonlight. Open **+ → Launch a program → Desktop**, then Konsole, or connect to the headset over SSH. Run the installer as your regular user to register Moonlight in **Library → Non-Steam**.

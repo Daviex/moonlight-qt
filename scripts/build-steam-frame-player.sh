@@ -12,7 +12,7 @@ work=$(cd "$1" && pwd -P)
 output=$(realpath -m "$2")
 src=$work/src
 prefix=$work/prefix
-patches=("$root/packaging/steam-frame/player-handoff.patch" "$root/packaging/steam-frame/depth.patch")
+patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player}.patch)
 revision=009ae4726eb02c46e579348759db831d0539d678
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"
@@ -21,7 +21,7 @@ if [[ ! -d $src/.git ]]; then
     git clone --quiet --depth 1 --branch v1.3.4 https://github.com/simplysanatori/moonlight-xr-steam-frame.git "$src"
 fi
 [[ $(git -C "$src" rev-parse HEAD) == "$revision" ]]
-git -C "$src" submodule update --init --recursive --depth 1 third_party/OpenXR-SDK third_party/moonlight-common-c
+git -C "$src" submodule update --init --recursive --depth 1 third_party/OpenXR-SDK
 # Compare complete Git trees, including the index. A successful reverse patch check
 # alone would also accept unrelated source edits in a reused build directory.
 if ! git -C "$src" diff --cached --quiet "$revision"; then
@@ -113,12 +113,17 @@ if [[ ! -f $litert/dist/build-id || $(cat "$litert/dist/build-id") != "$build_id
     )
 fi
 
+bash "$root/scripts/build-steam-frame-pyrowave.sh" "$work/pyrowave" "$(dirname "$output")/moonlight-pyrowave-probe"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 cmake -S "$src" -B "$work/obj" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cmake_cross[@]}" \
+    -DMLXR_COMMON_C="$root/moonlight-common-c/moonlight-common-c" \
+    -DMLXR_PYROWAVE_INCLUDE="$root/packaging/steam-frame" \
+    -DMLXR_PYROWAVE_LIBRARY="$work/pyrowave/libmlxr_pyrowave.a" \
     -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_LITERT_DIR="$litert/dist"
 cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_prefs test_depth
 # Upstream skips its entire depth path if the archive is absent. Verify the actual player before stripping.
 "$triplet-nm" "$work/obj/moonlight-xr" | grep -E ' T TfLiteXNNPackDelegateCreate$' >/dev/null
+"$triplet-nm" "$work/obj/moonlight-xr" | grep -E ' [Tt] mlxr_pyrowave_decode$' >/dev/null
 if [[ $(uname -m) == aarch64 ]]; then
     # The unmodified upstream player rejects --qt-handoff-v1 before it reaches --network.
     if "$work/obj/moonlight-xr" --qt-handoff-v1 --network bogus > "$work/argument-smoke.log" 2>&1; then exit 1; fi

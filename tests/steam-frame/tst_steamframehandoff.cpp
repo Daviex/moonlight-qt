@@ -186,13 +186,35 @@ private slots:
         QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
         qputenv("MOONLIGHT_STEAM_FRAME_XR", "1");
         QVERIFY(!SteamFrameHandoff::prepare(child, "different-profile", pc, app, *prefs, error));
-        prefs->videoCodecConfig = StreamingPreferences::VCC_FORCE_PYROWAVE;
+        prefs->videoCodecConfig = StreamingPreferences::VCC_FORCE_AV1;
         QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
         QVERIFY(!error.isEmpty());
         prefs->videoCodecConfig = StreamingPreferences::VCC_AUTO;
         prefs->enableHdr = true;
         QVERIFY(!SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error));
         QVERIFY(child.program().isEmpty());
+    }
+
+    void pyroWaveIsExplicitAndSdrOnly() {
+        QString error;
+        prefs->videoCodecConfig = StreamingPreferences::VCC_FORCE_PYROWAVE;
+        prefs->width = 1920;
+        prefs->height = 1080;
+        prefs->bitrateKbps = 750000;
+        QProcess child;
+        QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+        QVERIFY(child.arguments().contains("--qt-pyrowave"));
+        QVERIFY(!child.arguments().contains("--h264"));
+        QVERIFY(child.arguments().contains("500000"));
+        QProcess rejected;
+        prefs->enableYUV444 = true;
+        QVERIFY(!SteamFrameHandoff::prepare(rejected, profile, pc, app, *prefs, error));
+        prefs->enableYUV444 = false;
+        prefs->height++;
+        QVERIFY(!SteamFrameHandoff::prepare(rejected, profile, pc, app, *prefs, error));
+        prefs->height--;
+        prefs->videoDecoderSelection = StreamingPreferences::VDS_FORCE_SOFTWARE;
+        QVERIFY(!SteamFrameHandoff::prepare(rejected, profile, pc, app, *prefs, error));
     }
 
     void nativeModeBoundsAndForcedHevc() {

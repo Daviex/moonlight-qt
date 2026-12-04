@@ -154,11 +154,17 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
         error = tr("The Steam Frame player is missing or not executable. Reinstall the ARM64 bundle.");
         return false;
     }
+    const bool pyroWave = prefs.videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE;
     if (prefs.enableHdr || prefs.enableYUV444 ||
             (prefs.videoCodecConfig != StreamingPreferences::VCC_AUTO &&
              prefs.videoCodecConfig != StreamingPreferences::VCC_FORCE_H264 &&
-             prefs.videoCodecConfig != StreamingPreferences::VCC_FORCE_HEVC)) {
-        error = tr("For Steam Frame, select Automatic, H.264, or HEVC and turn off HDR and YUV 4:4:4 in the game or profile settings.");
+             prefs.videoCodecConfig != StreamingPreferences::VCC_FORCE_HEVC && !pyroWave)) {
+        error = tr("For Steam Frame, turn off HDR and YUV 4:4:4 and select Automatic, H.264, HEVC or PyroWave.");
+        return false;
+    }
+    if (pyroWave && (((prefs.width | prefs.height) & 1) ||
+                     prefs.videoDecoderSelection == StreamingPreferences::VDS_FORCE_SOFTWARE)) {
+        error = tr("PyroWave on Steam Frame requires even dimensions and GPU decoding. Select Automatic decoding.");
         return false;
     }
     if (prefs.width < 64 || prefs.width > 16384 || prefs.height < 64 || prefs.height > 16384) {
@@ -210,6 +216,7 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     }
     if (prefs.videoCodecConfig == StreamingPreferences::VCC_FORCE_H264) args << "--h264";
     if (prefs.videoCodecConfig == StreamingPreferences::VCC_FORCE_HEVC) args << "--qt-hevc";
+    if (pyroWave) args << "--qt-pyrowave";
     if (prefs.videoDecoderSelection == StreamingPreferences::VDS_FORCE_SOFTWARE) args << "--sw-decode";
     if (prefs.packetSize > 0) args << "--packet-size" << QString::number(prefs.packetSize);
     if (!prefs.gameOptimizations) args << "--no-sops";
