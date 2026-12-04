@@ -65,6 +65,13 @@ for item in assets lib plugins qml qt.conf VERSION bug-report.sh docs; do
     mv "$upstream/app/$item" "$bundle/app/"
 done
 bash scripts/build-steam-frame-player.sh "$build_dir/player-build" "$bundle/app/moonlight-xr"
+# Ship only the converter. SteamVR controller meshes stay on the headset.
+install -m 644 "$build_dir/player-build/src/tools/frame-models/frame-controller-models.py" "$bundle/app/"
+install -m 755 packaging/steam-frame/prepare-frame-models.sh "$bundle/app/"
+if compgen -G "$bundle/app/assets/models/frame_controller_*" >/dev/null; then
+    echo "Unexpected device-specific controller models in the bundle" >&2
+    exit 1
+fi
 for model in zipdepth_256_int8dr zipdepth_512x288_fp16 midas_v21_small_256_fp16; do
     test -s "$bundle/app/assets/depth/$model.tflite"
 done
@@ -90,6 +97,9 @@ printf 'player_commit=%s\nplayer_patch_sha256=%s\n' \
     "$(sha256sum packaging/steam-frame/player-handoff.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 printf 'depth_patch_sha256=%s\nlitert_version=2.21.0\n' \
     "$(sha256sum packaging/steam-frame/depth.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
+printf 'controller_patch_sha256=%s\ncontroller_converter_sha256=%s\n' \
+    "$(sha256sum packaging/steam-frame/controller-models.patch | cut -d' ' -f1)" \
+    "$(sha256sum "$bundle/app/frame-controller-models.py" | cut -d' ' -f1)" >> "$bundle/SOURCES"
 printf 'common_c_commit=%s\npyrowave_build_sha256=%s\npyrowave_player_sha256=%s\n' \
     "$(git -C moonlight-common-c/moonlight-common-c rev-parse HEAD)" \
     "$(sha256sum packaging/steam-frame/pyrowave-build.patch | cut -d' ' -f1)" \

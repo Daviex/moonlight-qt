@@ -12,7 +12,7 @@ work=$(cd "$1" && pwd -P)
 output=$(realpath -m "$2")
 src=$work/src
 prefix=$work/prefix
-patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player}.patch)
+patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models}.patch)
 revision=009ae4726eb02c46e579348759db831d0539d678
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"
@@ -120,7 +120,7 @@ cmake -S "$src" -B "$work/obj" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cmake_cros
     -DMLXR_PYROWAVE_INCLUDE="$root/packaging/steam-frame" \
     -DMLXR_PYROWAVE_LIBRARY="$work/pyrowave/libmlxr_pyrowave.a" \
     -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_LITERT_DIR="$litert/dist"
-cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_prefs test_depth
+cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_prefs test_depth test_controller
 # Upstream skips its entire depth path if the archive is absent. Verify the actual player before stripping.
 "$triplet-nm" "$work/obj/moonlight-xr" | grep -E ' T TfLiteXNNPackDelegateCreate$' >/dev/null
 "$triplet-nm" "$work/obj/moonlight-xr" | grep -E ' [Tt] mlxr_pyrowave_decode$' >/dev/null
@@ -130,7 +130,7 @@ if [[ $(uname -m) == aarch64 ]]; then
     grep -Fq 'MLXR_ERROR: --network takes' "$work/argument-smoke.log"
     # depth_order runs all three models. The separate engine benchmark requires
     # a sustained 8 maps/s and is specific to headset performance.
-    (cd "$work/obj" && ctest -R '^(m4_(launcher|prefs)|depth_(spec|order|norm|motion|scale))$' \
+    (cd "$work/obj" && ctest -R '^(xrcore_controller|m4_(launcher|prefs)|depth_(spec|order|norm|motion|scale))$' \
         --no-tests=error --output-on-failure)
 fi
 mkdir -p "$(dirname "$output")"

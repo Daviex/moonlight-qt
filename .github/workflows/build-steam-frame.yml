@@ -25,7 +25,9 @@ jobs:
         with:
           submodules: recursive
       - name: Test dashboard installation, updates and removal
-        run: python3 tests/steam-frame/test-installer.py
+        run: |
+          python3 tests/steam-frame/test-installer.py
+          python3 tests/steam-frame/test-frame-models.py
       - name: Test launcher gamepad environment and XR handoff
         run: |
           mkdir "$RUNNER_TEMP/frame-handoff-tests"

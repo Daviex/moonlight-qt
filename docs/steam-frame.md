@@ -2,6 +2,10 @@
 
 The Linux ARM64 package uses this fork's Moonlight-Qt launcher for pairing, profiles and the game library. Opening a game starts Moonlight XR for Frame, which displays the ordinary PC stream on a screen in the headset. Use the same Sunshine or Apollo host you normally stream from.
 
+## Show Frame controllers
+
+Select **Show controllers → Frame** in the headset. The AppImage converts the left and right models from the local SteamVR installation on first launch and caches them in the user's cache directory. The conversion uses Python 3 and GdkPixbuf. If SteamVR's controller assets are missing, streaming and input still work. Restart Moonlight after restoring the files. The headset's models are never included in the downloadable package.
+
 ## Text clarity on the headset
 
 The stream resolution and SteamVR's render resolution are independent. With SteamVR running, the installer requests 3408×3408 per eye for the verified Moonlight shortcut if there is no custom resolution. To adjust it manually, open **SteamVR Settings → Video → Per-application video settings → Moonlight for Steam Frame → Render resolution**. Reconnect the stream to recreate the eye textures. A higher resolution costs GPU time and power.

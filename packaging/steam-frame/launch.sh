@@ -24,4 +24,13 @@ if [ "${1:-}" = --pyrowave-probe ]; then
     shift
     exec ./moonlight-pyrowave-probe "$@"
 fi
+unset MLXR_FRAME_MODELS_DIR
+case ${1:-} in
+    --help|--version|-h|-v) ;;
+    *)
+        if models=$(sh "$app/prepare-frame-models.sh"); then
+            export MLXR_FRAME_MODELS_DIR="$models"
+        fi
+        ;;
+esac
 exec ./moonlight "$@"

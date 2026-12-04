@@ -128,6 +128,10 @@ with `MLXR_STREAMING` and returns control to Qt on exit.
 The numeric launch ID also identifies the per-PC screen layout. Qt passes
 the game title separately for bindings and stages profile or shared copies of
 `bindings.ini` and `macros.ini` in the private session directory.
+The AppImage launcher converts SteamVR's local controller meshes into a
+per-user cache and passes the directory in `MLXR_FRAME_MODELS_DIR`. The
+player looks there for a complete left and right pair when Frame is selected.
+This controls the visible controller meshes independently of input events.
 The Qt XR settings dialog edits individual fields in the active profile's
 `steamFrameXR/configIni`. It preserves native per-game sections. On a normal
 exit the player can replace that snapshot only if the original is unchanged.

@@ -1,0 +1,34 @@
+--- a/xr/core/xr_controller.c
++++ b/xr/core/xr_controller.c
+@@ -151,7 +151,13 @@
+     snprintf(dir, sizeof(dir), "%s/models", assetsDir);
+     switch (kind) {
+-    case CONTROLLER_MODEL_FRAME:
++    case CONTROLLER_MODEL_FRAME: {
++        // AppImages are read-only. Use the complete pair generated from this
++        // headset's SteamVR assets before trying the native installation.
++        const char* models = getenv("MLXR_FRAME_MODELS_DIR");
++        if (models && models[0] == '/')
++            addModelPair(out, &n, CONTROLLER_MODEL_FRAME, models, "frame_controller", 1);
+         addFrameChain(out, &n, assetsDir);
+         break;
++    }
+     case CONTROLLER_MODEL_GUN:
+         // A gun of the user's own (both halves) wins over the bundled one
+--- a/tests/xrcore/test_controller.c
++++ b/tests/xrcore/test_controller.c
+@@ -365,4 +365,14 @@
+     CHECK(controllerModelCandidates(CONTROLLER_MODEL_FRAME, assets, user, c) == 0);
+
++    // Simulate a read-only bundle with a separate local model cache.
++    CHECK(setenv("MLXR_FRAME_MODELS_DIR", user, 1) == 0);
++    touch(user, "frame_controller_left.model");
++    CHECK(controllerModelCandidates(CONTROLLER_MODEL_FRAME, assets, user, c) == 0);
++    touch(user, "frame_controller_right.model");
++    CHECK(controllerModelCandidates(CONTROLLER_MODEL_FRAME, assets, user, c) == 1);
++    CHECK(strncmp(c[0].path[0], user, strlen(user)) == 0);
++    CHECK(endsWith(c[0].path[1], "/frame_controller_right.model"));
++    unsetenv("MLXR_FRAME_MODELS_DIR");
++
+     // The Frame's textured pair is first; one half there is still the pair (the loader refuses it)
+     touch(models, "frame_controller_left.model");
