@@ -13,6 +13,17 @@
      st.stats_style = 7;
 --- a/tests/ui/test_panels.c
 +++ b/tests/ui/test_panels.c
+@@ -106,8 +106,8 @@
+     for (int i = 0; i + 1 < access_ntexts; i++) {
+         char two[330], three[500];
+-        snprintf(two, sizeof two, "%s %s", access_texts[i], access_texts[i + 1]);
++        snprintf(two, sizeof two, "%.159s %.159s", access_texts[i], access_texts[i + 1]);
+         if (strcmp(two, text) == 0) return 1;
+         if (i + 2 < access_ntexts) {
+-            snprintf(three, sizeof three, "%s %s", two, access_texts[i + 2]);
++            snprintf(three, sizeof three, "%s %.159s", two, access_texts[i + 2]);
+             if (strcmp(three, text) == 0) return 1;
+         }
 @@ -366,5 +366,5 @@ static void test_cog_rows_present(void) {
          free(g.base);
      }
