@@ -1,0 +1,257 @@
+--- a/tests/m4/test_hud.c
++++ b/tests/m4/test_hud.c
+@@ -368,4 +368,10 @@ static void testStyle(void) {
+         CHECK(st.stats == (cell > 0) && st.stats_style == (cell > 0 ? cell - 1 : STATS_STYLE_FULL));
+     }
++    st.stats_style = STATS_STYLE_DEVICE;
++    xrApplySettings(c, &st);
++    CHECK(c->statsStyle == STATS_STYLE_DEVICE && !c->overlayVisible);
++    CHECK(xrStoreSetting(c, &st, SETTING_STATS, 1 + STATS_STYLE_DEVICE));
++    CHECK(xrStoreSetting(c, &st, SETTING_STATS, 0));
++    CHECK(!st.stats && st.stats_style == STATS_STYLE_DEVICE);
+     // a style out of range is the full lines
+     st.stats_style = 7;
+--- a/tests/ui/test_panels.c
++++ b/tests/ui/test_panels.c
+@@ -366,5 +366,5 @@ static void test_cog_rows_present(void) {
+         free(g.base);
+     }
+-    CHECK(cogRowCells(COG_TAB_PICTURE, COG_PICTURE_ROW_STATS) == 4);
++    CHECK(cogRowCells(COG_TAB_PICTURE, COG_PICTURE_ROW_STATS) == 5);
+     CHECK(cogRowCells(COG_TAB_PICTURE, COG_PICTURE_ROW_FOVEATED) == 2);
+     CHECK(strcmp(ui_str(UIS_ROW_FOVEATED), "Foveated rendering") == 0);
+@@ -657,5 +657,5 @@ static void test_stats_row(void) {
+     Guarded g;
+     for (int on = 0; on < 2; on++) {
+-        for (int style = 0; style < 3; style++) {
++        for (int style = 0; style < COG_STATS_CELLS - 1; style++) {
+             s.stats = on;
+             s.stats_style = style;
+--- a/tests/ui/test_settings.c
++++ b/tests/ui/test_settings.c
+@@ -1460,4 +1460,14 @@ static void test_stats_style(void) {
+     session_from_settings(&s, &t);
+     CHECK(settings_option_cell(&s, &t, COG_OPTION_STATS) == 1 + s.stats_style && s.stats_style == 1);
++    settings_from_text(&s, "[display]\nstats = device\n", &info);
++    CHECK(!info.bad && s.stats && s.stats_style == 3);
++    CHECK(settings_option_cell(&s, &t, COG_OPTION_STATS) == 4);
++    s.stats = 0;
++    text = settings_to_text(&s);
++    CHECK(text != NULL && strstr(text, "\nstats_style = device\n") != NULL);
++    settings_defaults(&back);
++    settings_from_text(&back, text, NULL);
++    CHECK(!back.stats && back.stats_style == 3);
++    free(text);
+ }
+
+--- a/tests/xrcore/test_hud.c
++++ b/tests/xrcore/test_hud.c
+@@ -373,5 +373,23 @@ static void testUnknowns(void) {
+ }
+
++static void testDevice(void) {
++    char text[100];
++    HeatReading heat = { .valid = 1, .haveCpu = 1, .haveGpu = 1, .cpuC = 61.8f, .gpuC = 50.2f };
++    mlxr_hud_device(87, 0, &heat, text, sizeof(text));
++    CHECK(!strcmp(text, "Battery 87% | CPU 62 \xC2\xB0" "C | GPU 50 \xC2\xB0" "C"));
++    heat.haveGpu = 0;
++    mlxr_hud_device(0, 1, &heat, text, sizeof(text));
++    CHECK(!strcmp(text, "Battery 0% charging | CPU 62 \xC2\xB0" "C | GPU --"));
++    mlxr_hud_device(-1, 0, NULL, text, sizeof(text));
++    CHECK(!strcmp(text, "Battery -- | CPU -- | GPU --"));
++    heat.valid = 0;
++    mlxr_hud_device(100, 0, &heat, text, sizeof(text));
++    CHECK(!strcmp(text, "Battery 100% | CPU -- | GPU --"));
++    mlxr_hud_device(45, 0, &heat, text, 4);
++    CHECK(!strcmp(text, "Bat"));
++}
++
+ int main(void) {
++    testDevice();
+     testWindow();
+     testWords();
+--- a/tests/xrcore/test_layout.c
++++ b/tests/xrcore/test_layout.c
+@@ -621,5 +621,5 @@ static void testTheRowsFit(void) {
+         { COG_TAB_PICTURE, 5, COG_OPTION_SUPERSAMPLE, 3 },
+         { COG_TAB_PICTURE, 6, COG_OPTION_FOVEATED, 2 },
+-        { COG_TAB_PICTURE, 7, COG_OPTION_STATS, 4 },
++        { COG_TAB_PICTURE, 7, COG_OPTION_STATS, 5 },
+         { COG_TAB_PICTURE, 8, COG_OPTION_NOTICES, 3 },
+         { COG_TAB_CONTROLS, 0, COG_OPTION_GAMEPAD, 2 },
+--- a/ui/panel_cog.c
++++ b/ui/panel_cog.c
+@@ -211,5 +211,5 @@ static void chrome(Dc* dc, int tab) {
+ static const UiStr OPT_OFF_ON[] = { UIS_OFF, UIS_ON };
+ static const UiStr OPT_OFF_NORMAL_QUALITY[] = { UIS_OFF, UIS_NORMAL, UIS_QUALITY };
+-static const UiStr OPT_STATS[] = { UIS_OFF, UIS_STATS_FULL, UIS_STATS_COMPACT, UIS_STATS_MINIMAL };
++static const UiStr OPT_STATS[] = { UIS_OFF, UIS_STATS_FULL, UIS_STATS_COMPACT, UIS_STATS_MINIMAL, UIS_STATS_DEVICE };
+ static const UiStr OPT_HEAD_LOCK[] = { UIS_OFF, UIS_ON, UIS_FOLLOW };
+ static const UiStr OPT_MODE[] = { UIS_POINTER, UIS_GAMEPAD };
+--- a/ui/settings.c
++++ b/ui/settings.c
+@@ -113,5 +113,5 @@ static const char* const COGTAB_NAMES[] = { "screen", "display", "3d", "picture"
+ _Static_assert(sizeof(COGTAB_NAMES) / sizeof(COGTAB_NAMES[0]) == COG_FILE_TABS, "the file's tab names (xr_layout.h cogTabToFile)");
+ static const char* const KEYMAP_NAMES[] = { "qwerty", "azerty", "qwertz" };
+-static const char* const STATS_STYLE_NAMES[] = { "full", "hud", "lite" };
++static const char* const STATS_STYLE_NAMES[] = { "full", "hud", "lite", "device" };
+ // [ui] language: auto, then ui_strings.h's languages in their order (English first)
+ #define LANG_NAME(ident, code, name, script) code,
+@@ -260,6 +260,6 @@ static const SettingDesc TABLE[] = {
+     DB("display", "picture_filter", picture_filter, 1, "native: sharper small text on the curved or 3D picture (MLXR_PICTURE_FILTER)"),
+     DB("display", "chroma_from_luma", chroma_from_luma, 1, "native: sharper coloured text, colour fitted to the luma (MLXR_CHROMA_FROM_LUMA)"),
+-    DB("display", "stats", stats, 0, "Picture tab: show performance stats (true, false, or hud / lite to switch them on in the Compact / Minimal style)"),
+-    DE("display", "stats_style", stats_style, STATS_STYLE_NAMES, 0, "native: what the stats show: full (every line the session writes), hud (latency, network, decode and rate in a few lines) or lite (speed, latency, decode, loss and fps on one line); with stats on, a perf-<stamp>.csv next to vrtiming.log gets a row every 5 s"),
++    DB("display", "stats", stats, 0, "Picture tab: show performance stats (true, false, or hud / lite / device to switch them on in the selected style)"),
++    DE("display", "stats_style", stats_style, STATS_STYLE_NAMES, 0, "native: what the stats show: full (every line the session writes), hud (latency, network, decode and rate in a few lines) lite (one-line stats) or device (headset battery and temperatures). Only performance styles write perf-<stamp>.csv every 5 s"),
+     DB("display", "glow", glow, 0, "Room tab: glow (checkbox_vr_ambilight; native default off, the owner's choice, upstream on)"),
+     DI("display", "glow_level", glow_level, 0, 100, GLOW_LEVEL_DEFAULT, "Room tab: glow level, percent in 5 percent steps (seekbar_vr_ambilight_level)"),
+@@ -736,8 +736,8 @@ static int apply_value(Settings* s, const SettingDesc* d, const char* v, Setting
+     }
+     int x = 0;
+-    if (d->type == SET_BOOL && strcmp(d->key, "stats") == 0 && (streq_ci(v, "hud") || streq_ci(v, "lite") || streq_ci(v, "full"))) {
++    if (d->type == SET_BOOL && strcmp(d->key, "stats") == 0 && (streq_ci(v, "hud") || streq_ci(v, "lite") || streq_ci(v, "full") || streq_ci(v, "device"))) {
+         // native: `stats = hud` is stats on, in the HUD style
+         s->stats = 1;
+-        s->stats_style = streq_ci(v, "hud") ? 1 : streq_ci(v, "lite") ? 2 : 0;
++        s->stats_style = streq_ci(v, "hud") ? 1 : streq_ci(v, "lite") ? 2 : streq_ci(v, "device") ? 3 : 0;
+         return 1;
+     }
+--- a/ui/settings.h
++++ b/ui/settings.h
+@@ -170,5 +170,5 @@ typedef struct Settings {
+     int chroma_from_luma;  // native (lane text-clarity): chroma sharpened from the luma in the warp
+     int stats;
+-    int stats_style;       // native: what the Stats overlay shows: 0 full lines, 1 HUD, 2 Lite one-liner (xr_hud.h STATS_STYLE_)
++    int stats_style;       // native: what the Stats overlay shows: 0 full lines, 1 HUD, 2 Lite one-liner, 3 Device (xr_hud.h STATS_STYLE_)
+     int glow;              // ambilight
+     int glow_level;        // percent, five percent steps
+--- a/ui/ui_strings.h
++++ b/ui/ui_strings.h
+@@ -65,4 +65,5 @@
+     X(STATS_COMPACT, "native_stats_compact", "Compact") \
+     X(STATS_MINIMAL, "native_stats_minimal", "Minimal") \
++    X(STATS_DEVICE, "native_stats_device", "Device") \
+     X(STEADY, "vr_panel_steady", "Steady") \
+     X(NOTICE_CELL_ALL, "vr_panel_notices_all", "All") \
+--- a/xr/core/xr_hud.c
++++ b/xr/core/xr_hud.c
+@@ -5,4 +5,18 @@
+ #include <string.h>
+
++void mlxr_hud_device(int percent, int charging, const HeatReading* heat, char* buf, size_t cap) {
++    char battery[24] = "--", cpu[16] = "--", gpu[16] = "--";
++    if (percent >= 0 && percent <= 100) {
++        snprintf(battery, sizeof(battery), "%d%%%s", percent, charging ? " charging" : "");
++    }
++    if (heat && heat->valid && heat->haveCpu) {
++        snprintf(cpu, sizeof(cpu), "%.0f \xC2\xB0" "C", (double)heat->cpuC);
++    }
++    if (heat && heat->valid && heat->haveGpu) {
++        snprintf(gpu, sizeof(gpu), "%.0f \xC2\xB0" "C", (double)heat->gpuC);
++    }
++    snprintf(buf, cap, "Battery %s | CPU %s | GPU %s", battery, cpu, gpu);
++}
++
+ static double sub(double a, double b) {
+     return a > b ? a - b : 0.0;
+--- a/xr/core/xr_hud.h
++++ b/xr/core/xr_hud.h
+@@ -11,4 +11,5 @@
+ #include <stddef.h>
+ #include <stdint.h>
++#include "xr_heat.h"
+
+ // What the Stats overlay shows (Settings.stats_style)
+@@ -17,4 +18,9 @@
+ #define STATS_STYLE_LITE 2   // speed / latency / decode / loss / fps on one line
+
++#define STATS_STYLE_DEVICE 3 // headset sensors only, independent of stream statistics
++
++// A negative battery percentage means the headset did not supply a reading.
++void mlxr_hud_device(int percent, int charging, const HeatReading* heat, char* buf, size_t cap);
++
+ // The stream's running totals, read at one moment. Every counter only goes
+ // up within a stream; the window is the difference of two readings.
+--- a/xr/core/xr_shared.h
++++ b/xr/core/xr_shared.h
+@@ -355,5 +355,5 @@
+ #define SETTING_SHARPEN 0
+ // The Picture tab's Stats row, its cell: 0 off (the style stays), 1 Full, 2
+-// Compact, 3 Minimal, stored as stats and stats_style
++// Compact, 3 Minimal, 4 Device, stored as stats and stats_style
+ #define SETTING_STATS   1
+ #define SETTING_SEPARATION 2
+@@ -823,6 +823,6 @@
+ #define COG_SHARPEN_CELLS 3
+ #define COG_SUPERSAMPLE_CELLS 3
+-// Off, then the stats window's styles: Full, Compact, Minimal (stats_style full, hud, lite)
+-#define COG_STATS_CELLS   4
++// Off, then the stats window's styles: Full, Compact, Minimal, Device (stats_style full, hud, lite, device)
++#define COG_STATS_CELLS   5
+ #define COG_MOUSE_MODE_CELLS 2
+ // Off, On and Follow
+--- a/xr/xr_prefs.c
++++ b/xr/xr_prefs.c
+@@ -323,5 +323,5 @@ void xrApplySettings(XrCtx* ctx, const Settings* s) {
+     applyLanguageOnce(s);
+     ctx->overlayVisible = s->stats;
+-    ctx->statsStyle = s->stats_style >= STATS_STYLE_FULL && s->stats_style <= STATS_STYLE_LITE ? s->stats_style : STATS_STYLE_FULL;
++    ctx->statsStyle = s->stats_style >= STATS_STYLE_FULL && s->stats_style <= STATS_STYLE_DEVICE ? s->stats_style : STATS_STYLE_FULL;
+     ctx->sharpenMode = s->sharpening;
+     ctx->supersampleMode = s->supersampling;
+--- a/xr/xr_renderer.h
++++ b/xr/xr_renderer.h
+@@ -399,5 +399,5 @@ typedef struct XrCtx {
+     int overlayVisible;
+     // Native (lane wave3-hud): what the overlay shows (STATS_STYLE_ from xr_hud.h: full lines, HUD,
+-    // Lite), and what the clock strip over the cog shows beside the time: the headset battery
++    // Lite, Device), and what the clock strip over the cog shows beside the time: the headset battery
+     // (present, percent, charging; a machine with none shows nothing) and the slow connection badge
+     int statsStyle;
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -1863,4 +1863,5 @@ typedef struct Host {
+     char statsText[1536]; // Native: was 512, which cut the last lines off once the app, perf and depth lines grew
+     int64_t statsNs;
++    int statsTextStyle;
+     char clockText[32];
+     // Native (lane wave3-hud): the headset battery (read every 30 s), the stream's figures a second at a time
+@@ -2112,5 +2113,6 @@ static void perfRow(Host* h, int64_t now, uint64_t videoFrames) {
+     MlxrHudCum cum;
+     memset(&cum, 0, sizeof(cum));
+-    if (!ctx->overlayVisible || !atomic_load(&g_streaming) || h->cfg->hooks.hud == NULL) {
++    if (!ctx->overlayVisible || ctx->statsStyle == STATS_STYLE_DEVICE ||
++            !atomic_load(&g_streaming) || h->cfg->hooks.hud == NULL) {
+         perfClose(h);
+         h->perfNs = 0;
+@@ -2307,5 +2309,5 @@ static void updateTexts(Host* h, int64_t now, uint64_t frames, uint64_t videoFra
+     }
+     perfRow(h, now, videoFrames);
+-    if (!ctx->overlayVisible || now - h->statsNs < 1000000000LL) {
++    if (!ctx->overlayVisible || (ctx->statsStyle == h->statsTextStyle && now - h->statsNs < 1000000000LL)) {
+         return;
+     }
+@@ -2313,4 +2315,13 @@ static void updateTexts(Host* h, int64_t now, uint64_t frames, uint64_t videoFra
+     double secs = h->statsNs > 0 ? (now - h->statsNs) / 1e9 : 1.0;
+     h->statsNs = now;
++    h->statsTextStyle = ctx->statsStyle;
++    // Reuse the clock and heat guard samples. No extra sysfs reads, timing queries or CSV.
++    if (ctx->statsStyle == STATS_STYLE_DEVICE) {
++        mlxr_hud_device(ctx->batteryPresent ? ctx->batteryPercent : -1, ctx->batteryCharging,
++                        &h->heatNow, h->statsText, sizeof(h->statsText));
++        lastFrames = frames;
++        lastVideo = videoFrames;
++        return;
++    }
+     metricsEnsure(h);
+     xrMetricsSample(ctx, &h->comp);
+--- a/xr/xr_ui.c
++++ b/xr/xr_ui.c
+@@ -1107,5 +1107,5 @@ int cogApplyOption(XrCtx* ctx, int option, int cell) {
+             ctx->statsStyle = STATS_STYLE_FULL + cell - 1;
+         }
+-        LOGEV("stats %s from the panel", cell == 0 ? "off" : cell == 1 ? "full" : cell == 2 ? "compact" : "minimal");
++        LOGEV("stats %s from the panel", cell == 0 ? "off" : cell == 1 ? "full" : cell == 2 ? "compact" : cell == 3 ? "minimal" : "device");
+         return SETTING_STATS;
+     }

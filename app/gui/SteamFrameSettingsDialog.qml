@@ -129,9 +129,9 @@ NavigableDialog {
                 number("vr/picture_contrast", qsTr("Contrast (%)"), 100, 50, 150, 5),
                 number("vr/picture_gamma", qsTr("Gamma (%)"), 100, 50, 200, 5),
                 number("vr/picture_saturation", qsTr("Saturation (%)"), 100, 0, 200, 5),
-                toggle("display/stats", qsTr("Show performance statistics"), false),
-                choice("display/stats_style", qsTr("Statistics layout"), "full", ["full", "hud", "lite"],
-                       [qsTr("Full"), qsTr("Compact"), qsTr("Minimal")], function() { return read("display/stats", false) })
+                toggle("display/stats", qsTr("Show overlay"), false),
+                choice("display/stats_style", qsTr("Overlay content"), "full", ["full", "hud", "lite", "device"],
+                       [qsTr("Full"), qsTr("Compact"), qsTr("Minimal"), qsTr("Frame battery and temperatures")], function() { return read("display/stats", false) })
             ]
         },
         {

@@ -133,6 +133,8 @@ launch. When explicitly enabled a nonzero link bitrate wins after route
 selection. The optional FPS match and pacing modes run in the native player.
 Per-game controller settings overlay the staged INI only for this launch.
 The original profile values are restored when merging player changes back.
+The Device overlay uses the existing headset battery and thermal samples.
+It shares the Stats visibility switch and skips performance CSV recording.
 The native player emits numeric session diagnostics on its existing Qt pipe.
 After a first picture Qt saves the latest summary in the launching profile,
 including negotiated uplink features, never microphone data or gaze positions.
