@@ -302,6 +302,21 @@ private slots:
         QVERIFY(!child.processEnvironment().contains(setting));
     }
 
+    void physicalGamepadCard() {
+        profile = "physical-pad";
+        SteamFrameSettings editor;
+        QCOMPARE(editor.getValue("vr/pad_card", "auto").toString(), QString("auto"));
+        QVERIFY(editor.setValue("vr/pad_card", "off"));
+        const auto ini = QSettings().value("profiles/physical-pad/steamFrameXR/configIni").toByteArray();
+        QVERIFY(ini.contains("[vr]\npad_card = off"));
+        profile = "another-pad";
+        QCOMPARE(editor.getValue("vr/pad_card", "auto").toString(), QString("auto"));
+        profile = "physical-pad";
+        QCOMPARE(editor.getValue("vr/pad_card", "auto").toString(), QString("off"));
+        QVERIFY(editor.resetValue("vr/pad_card"));
+        QCOMPARE(editor.getValue("vr/pad_card", "auto").toString(), QString("auto"));
+    }
+
     void xrVideoProfile() {
         profile = "video";
         SteamFrameSettings editor;

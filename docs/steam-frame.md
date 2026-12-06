@@ -58,6 +58,8 @@ Download the AppImage and its `.sha256` file from the Steam Frame release, or un
 
 If Steam reports a FUSE mount error, enter `APPIMAGE_EXTRACT_AND_RUN=1 %command%` in the shortcut's **Launch Options**. The runtime extracts the AppImage for that launch. The `.tar.gz` distribution also remains available for manual installations. Extract it and add `Moonlight-Steam-Frame/launch.sh` to Steam. [AppImage runtime options](https://docs.appimage.org/user-guide/troubleshooting/fuse.html#extract-and-run-type-2-appimages)
 
+To hide the diagram that lights up when pressing buttons on a physical Steam Controller, open **Steam Frame XR settings → Frame controllers → Physical gamepad button display** and select **Off**. Start a new stream to apply the profile setting. Automatic hides it after four seconds without input. This does not affect gamepad input or the tracked controller models.
+
 **Streaming quality** offers Fast (75% of the resolved bitrate), Balanced (100%) and Quality (125%). The preset also selects pacing unless explicitly overridden. Enable headset FPS matching only when the PC can supply that rate. Enable per-connection rates to override the preset on Wi-Fi, the wireless adapter, USB or Ethernet. A zero rate inherits the preset.
 
 Use the PC check in the game list to inspect advertised capabilities before connecting. Per-game input settings include rumble strength and distribution, grips, gyro source and activation. Values left at the profile default continue to follow the profile.

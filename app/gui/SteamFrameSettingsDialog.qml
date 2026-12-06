@@ -174,6 +174,8 @@ NavigableDialog {
             title: qsTr("Frame controllers"),
             help: qsTr("Each stream starts in pointer mode. Use the shortcut to switch to gamepad mode and back to the XR controls."),
             rows: [
+                choice("vr/pad_card", qsTr("Physical gamepad button display"), "auto", ["auto", "on", "off"],
+                       [qsTr("Automatic"), qsTr("While in use"), qsTr("Off")]),
                 choice("vr/gamepad_toggle", qsTr("Gamepad shortcut"), "menu_grip", ["menu_grip", "sticks", "triggers_grips"],
                        [qsTr("Left View + left grip"), qsTr("Both stick clicks"), qsTr("Both triggers + grips")]),
                 choice("vr/pad_grip", qsTr("Grip buttons"), "bumpers", ["bumpers", "none", "stick_clicks"],
