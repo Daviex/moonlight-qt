@@ -68,6 +68,8 @@ Use the PC check in the game list to inspect advertised capabilities before conn
 
 **Connection and diagnostics** shows the most recent completed stream's video mode, bitrate, path, per-eye recommendation, Valve layer status, tracking availability and negotiated host features. It also exposes network selection and optional [failover](steam-frame-multilink.md). The per-eye recommendation does not measure optical sharpness.
 
+Compare streams of similar duration. Mean network RTT measures a round trip. The decoder-to-display estimate includes decoding and uses OpenXR's predicted display time. It does not measure input-to-photon latency. Unrecoverable FEC reports and frames discarded while waiting for reference frame recovery can describe the same interruption. Read them separately.
+
 **Vibepollo · experimental** has two independent switches, off by default. They apply to compatible paired PCs in the current profile from the next connection. Use the [matching Windows host branch](https://github.com/Daviex/Vibepollo/tree/codex/steam-frame-xr). Both extensions require encrypted RTSP and encrypted control v2. Session diagnostics show negotiation, which does not confirm microphone playback or visual quality.
 
 * **Share gaze region for video encoding** sends the normalized point on a 2D video surface to the PC. It requires tracked eyes and native NVENC H.264 or HEVC on this host. Compare the same scene and bitrate with the option off and on. Local Valve foveation is independent. Stereo, looking outside the screen or losing tracking removes the region.

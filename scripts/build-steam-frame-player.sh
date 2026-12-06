@@ -12,7 +12,7 @@ work=$(cd "$1" && pwd -P)
 output=$(realpath -m "$2")
 src=$work/src
 prefix=$work/prefix
-patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile,xr-diagnostics,uplink-player,device-hud}.patch)
+patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile,xr-diagnostics,uplink-player,device-hud,link-stats}.patch)
 revision=009ae4726eb02c46e579348759db831d0539d678
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"

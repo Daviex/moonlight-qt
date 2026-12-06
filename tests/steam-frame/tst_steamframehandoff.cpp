@@ -380,14 +380,16 @@ private slots:
         profile = "diagnostics";
         QVariantMap summary;
         for (auto field : {"fdm 2", "eye_width 3408", "eye_height 3408", "gaze 1", "path 1",
-                           "width 2560", "height 1440", "fps 90", "bitrate 40000", "path 2"}) {
+                           "width 2560", "height 1440", "fps 90", "bitrate 40000", "path 2",
+                           "fec_events 0", "rfi_drops 8028", "rtt_mean 4", "display_ms 36"}) {
             editor.readDiagnostic(summary, QByteArray("MLXR_DIAG ") + field);
         }
         const auto valid = summary;
-        QCOMPARE(valid.size(), 9);
+        QCOMPARE(valid.size(), 13);
         QCOMPARE(valid.value("path").toInt(), 2);
         for (auto field : {"uplink 4", "gaze_x 17", "gaze 123", "fdm off", "fps -1", "path 5", "host 123",
-                           "width 123456789", "height 0", "bitrate 900000", "fps 60 extra"}) {
+                           "width 123456789", "height 0", "bitrate 900000", "fps 60 extra",
+                           "fec_events -1", "rfi_drops 2147483648", "rtt_mean 60001", "display_ms 0"}) {
             editor.readDiagnostic(summary, QByteArray("MLXR_DIAG ") + field);
         }
         QCOMPARE(summary, valid);

@@ -96,6 +96,8 @@ void SteamFrameSettings::readDiagnostic(QVariantMap& summary, const QByteArray& 
     if (!ok || value < 0) return;
     if ((key == "uplink" && value <= 3) || (key == "fdm" && value <= 2) || (key == "gaze" && value == 1) ||
         (key == "path" && value <= 4) || (key == "fps" && value >= 1 && value <= 144) ||
+        key == "fec_events" || key == "rfi_drops" ||
+        ((key == "rtt_mean" || key == "display_ms") && value >= 1 && value <= 60000) ||
         (key == "bitrate" && value >= 500 && value <= 500000) ||
         ((key == "width" || key == "height" || key == "eye_width" || key == "eye_height") &&
          value >= 1 && value <= 16384)) {

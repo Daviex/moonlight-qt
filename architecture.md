@@ -138,6 +138,10 @@ It shares the Stats visibility switch and skips performance CSV recording.
 The native player emits numeric session diagnostics on its existing Qt pipe.
 After a first picture Qt saves the latest summary in the launching profile,
 including negotiated uplink features, never microphone data or gaze positions.
+The summary includes sampled nonzero ENet RTT and a mean from decoder input
+to predicted OpenXR display time across new pictures. It counts unrecoverable
+FEC reports before log throttling and RFI wait discards separately across
+reconnects. Neither counter represents a packet loss percentage.
 The XR-only common-c build negotiates optional paired-host extensions over
 encrypted RTSP and control v2. The Qt profile explicitly opts into each.
 An atomic mailbox carries the most recent tracked 2D screen UV from OpenXR.

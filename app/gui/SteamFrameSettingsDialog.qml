@@ -77,6 +77,11 @@ NavigableDialog {
             var negotiated = [qsTr("Off"), qsTr("Gaze region"), qsTr("Microphone"), qsTr("Gaze region and microphone")]
             result += "\n" + qsTr("Negotiated with PC · %1").arg(negotiated[stats.uplink])
         }
+        if (stats.rtt_mean) result += "\n" + qsTr("Mean network RTT · %1 ms").arg(stats.rtt_mean)
+        if (stats.display_ms) result += "\n" + qsTr("Decoder input to predicted display · %1 ms (mean)").arg(stats.display_ms)
+        if (stats.fec_events !== undefined && stats.rfi_drops !== undefined)
+            result += "\n" + qsTr("Unrecoverable FEC reports · %1 · Frames discarded during RFI recovery · %2")
+                    .arg(stats.fec_events).arg(stats.rfi_drops)
         return result
     }
     function choice(key, label, fallback, values, labels, available) {
@@ -306,14 +311,6 @@ NavigableDialog {
             wrapMode: Text.Wrap
             opacity: dialog.errorMessage ? 1 : 0.8
         }
-        Label {
-            Layout.fillWidth: true
-            objectName: "xrLastStreamSummary"
-            visible: !!dialog.currentSection.diagnostics
-            text: visible ? dialog.lastStreamSummary() : ""
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-        }
         Flickable {
             id: viewport
             objectName: "xrSettingsViewport"
@@ -327,6 +324,14 @@ NavigableDialog {
             Column {
                 id: fields
                 width: viewport.width - 12
+                Label {
+                    width: fields.width
+                    objectName: "xrLastStreamSummary"
+                    visible: !!dialog.currentSection.diagnostics
+                    text: visible ? dialog.lastStreamSummary() : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
                 Repeater {
                     model: dialog.currentSection.rows
                     delegate: RowLayout {
