@@ -274,6 +274,28 @@ private slots:
         QCOMPARE(effective->bitrateKbps, 25000);
     }
 
+    void perGameFramePacingAndFpsMigration() {
+        base()->fpsPreset = StreamingPreferences::MaximumFpsPreset;
+        base()->savedBelowRefresh = true;
+        base()->smoothVrrFrameTiming = true;
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        settings.beginGroup(StreamingPreferences::gameSettingsGroup("host-a", 1));
+        settings.setValue("framepacing", false);
+        settings.setValue("fps", 120);
+        settings.sync();
+        auto snapshot = GameStreamingSettings::resolve(*base(), activeProfile, "host-a", 1);
+        QVERIFY(snapshot->savedBelowRefresh);
+        QVERIFY(!snapshot->smoothVrrFrameTiming);
+        QVERIFY(snapshot->videoSettingsForApp({}, 0).fpsOverridden);
+        QVERIFY(snapshot->createTransientCopy()->videoSettingsForApp({}, 0).fpsOverridden);
+        QVERIFY(!base()->videoSettingsForApp({}, 0).fpsOverridden);
+        settings.setValue("smoothvrrframetiming", true);
+        settings.sync();
+        snapshot = GameStreamingSettings::resolve(*base(), activeProfile, "host-a", 1);
+        QVERIFY(snapshot->smoothVrrFrameTiming);
+    }
+
     void quickAndFullEditorsShareProfileOverrides() {
         QSignalSpy changes(base(), &StreamingPreferences::appVideoOverridesChanged);
         GameStreamingSettings editor(activeProfile, "host-a", 1);
@@ -589,7 +611,7 @@ private slots:
 
     void qmlOpenAndCloseDoesNotCustomize() {
         base()->enableVsync = false;
-        base()->framePacing = true;
+        base()->smoothVrrFrameTiming = true;
         base()->bitrateKbps = 43210;
         const auto before = base()->gameValues();
         openEditor();
@@ -723,7 +745,7 @@ private slots:
         auto draft = qobject_cast<StreamingPreferences*>(evaluate("preferences", settings).value<QObject*>());
         QVERIFY(draft);
         QVERIFY(draft->setProperty("fps", 73));
-        auto vrr = settings->findChild<QQuickItem*>("vrrCheck");
+        auto vrr = settings->findChild<QQuickItem*>("belowRefreshPreset");
         auto fps = settings->findChild<QQuickItem*>("fpsComboBox");
         QVERIFY(vrr);
         QVERIFY(fps);
@@ -744,7 +766,7 @@ private slots:
         QCOMPARE(buffers->property("refreshCount").toInt(), 0);
 
         auto latency = settings->findChild<QQuickItem*>("vrrPreset");
-        auto judder = settings->findChild<QQuickItem*>("reduceJudderCheck");
+        auto judder = settings->findChild<QQuickItem*>("framePacingRow");
         QVERIFY(latency);
         QVERIFY(judder);
         latency->forceActiveFocus();

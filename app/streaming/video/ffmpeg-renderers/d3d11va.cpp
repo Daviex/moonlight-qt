@@ -736,10 +736,6 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
     HRESULT hr;
 
     m_DecoderParams = *params;
-    m_CompositionRequested = DxgiWaitable::compositionRequested(
-        params->enableVrr, params->frameRate, params->vrrDisplayRefreshHz,
-        qgetenv("MOONLIGHT_VRR_COMPOSITION").constData()) &&
-        D3D11CompositionPresenter::runtimeSupported();
 
     if (qgetenv("D3D11VA_ENABLED") == "0") {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -789,6 +785,17 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
                      hr);
         return false;
     }
+
+    BOOL supportsTearing = FALSE;
+    const bool preferTearing = !params->enableVsync && SUCCEEDED(m_Factory->CheckFeatureSupport(
+        DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supportsTearing, sizeof(supportsTearing))) && supportsTearing;
+    const QByteArray compositionOverride = qgetenv("MOONLIGHT_VRR_COMPOSITION");
+    m_CompositionRequested = (params->enableVrr && params->vrrDisplay && params->enableVsync ?
+        DxgiWaitable::vrrCompositionRequested(params->frameRate, params->vrrDisplayRefreshHz,
+                                              compositionOverride.constData()) :
+        DxgiWaitable::compositionRequested(params->enableVrr, params->ultraLowLatencyVrr,
+                                           preferTearing, compositionOverride.constData())) &&
+        D3D11CompositionPresenter::runtimeSupported();
 
     // First try the adapter corresponding to the display where our window resides.
     // This will let us avoid a copy if the display GPU has the required decoder.
@@ -1103,7 +1110,7 @@ void D3D11VARenderer::renderFrameWithCaptureTiming(AVFrame* frame, const Capture
     bool prepared = prepareFrameForPresent(frame);
     VrrPresentFeedback capture;
     HRESULT hr = prepared ?
-        presentPreparedFrame({0, legacyPresentFlags()}, observer ? &capture : nullptr) : E_FAIL;
+        presentPreparedFrame({m_DecoderParams.enableVsync ? 1U : 0U, legacyPresentFlags()}, observer ? &capture : nullptr) : E_FAIL;
 
     unlockPresentation();
 
@@ -2198,20 +2205,7 @@ bool D3D11VARenderer::checkDecoderSupport(IDXGIAdapter* adapter)
 
 int D3D11VARenderer::getRendererAttributes()
 {
-    int attributes = 0;
-
-    // This renderer supports HDR
-    attributes |= RENDERER_ATTRIBUTE_HDR_SUPPORT;
-
-    // This renderer requires frame pacing to synchronize with VBlank when we're in full-screen.
-    // In windowed mode, we will render as fast we can and DWM will grab whatever is latest at the
-    // time unless the user opts for pacing. We will use pacing in full-screen mode and normal DWM
-    // sequencing in full-screen desktop mode to behave similarly to the DXVA2 renderer.
-    if ((SDL_GetWindowFlags(m_DecoderParams.window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN) {
-        attributes |= RENDERER_ATTRIBUTE_FORCE_PACING;
-    }
-
-    return attributes;
+    return RENDERER_ATTRIBUTE_HDR_SUPPORT;
 }
 
 int D3D11VARenderer::getDecoderCapabilities()
@@ -2345,11 +2339,7 @@ void D3D11VARenderer::initializeVrrPresentationState(SDL_Window* window,
         refreshVrrDisplayTiming();
     }
 
-    // Preserve the legacy non-VSync path while also creating an
-    // allow-tearing flip swapchain for an explicitly requested VRR session.
-    // The latter is required even though the session's effective V-Sync is
-    // true: the VRR worker always uses immediate presentation and owns the
-    // complete mathematical pacing policy.
+    // Record the flip chain's tearing capability for qualification and presentation.
     if (!m_DecoderParams.enableVsync || m_DecoderParams.enableVrr) {
         BOOL allowTearing = FALSE;
         HRESULT hr = m_Factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
@@ -2521,9 +2511,6 @@ void D3D11VARenderer::refreshVrrDisplayState()
 VrrFallbackReason D3D11VARenderer::evaluateVrrEligibility(
     bool prioritizeOutputCompatibility)
 {
-    if (!m_DecoderParams.enableVsync) {
-        return VrrFallbackReason::IneffectiveVsync;
-    }
     if (!m_VrrBorderlessFlipModel ||
         (prioritizeOutputCompatibility && !m_VrrSameGpuOutput)) {
         return VrrFallbackReason::UnsupportedRenderer;
@@ -2540,10 +2527,10 @@ VrrFallbackReason D3D11VARenderer::evaluateVrrEligibility(
     if (!m_VrrPresentReadyAvailable) {
         return VrrFallbackReason::AdaptivePresentationUnavailable;
     }
-    if (!m_VrrTearingSupported) {
+    if (!m_VrrTearingSupported && !m_CompositionRequested) {
         return VrrFallbackReason::AdaptivePresentationUnavailable;
     }
-    if (!m_VrrSwapChainAllowsTearing) {
+    if (!m_VrrSwapChainAllowsTearing && !m_CompositionRequested) {
         return VrrFallbackReason::InitializationFailed;
     }
 
@@ -3035,6 +3022,14 @@ UINT D3D11VARenderer::legacyPresentFlags() const
     return 0;
 }
 
+bool D3D11VARenderer::probeNativePresentation(bool, bool borderless)
+{
+    BOOL supportsTearing = FALSE;
+    return borderless && m_Factory && m_RenderAdapterIndex >= 0 && m_RenderAdapterIndex == m_AdapterIndex &&
+        SUCCEEDED(m_Factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supportsTearing, sizeof(supportsTearing))) &&
+        supportsTearing;
+}
+
 IVrrFramePresenter* D3D11VARenderer::getVrrFramePresenter()
 {
     return this;
@@ -3047,7 +3042,7 @@ VrrFallbackReason D3D11VARenderer::checkSupport() const
     }
 
     return m_DecoderParams.enableVrr && m_SwapChain != nullptr &&
-        m_VrrSwapChainAllowsTearing ? VrrFallbackReason::NoFallback :
+        (m_CompositionPresenter.active() || m_VrrSwapChainAllowsTearing) ? VrrFallbackReason::NoFallback :
         VrrFallbackReason::InitializationFailed;
 }
 
@@ -3452,7 +3447,9 @@ VrrPresentFeedback D3D11VARenderer::presentAdaptive(
     // neither missing statistics nor a CPU spacing floor proves blank.
     // Never spin for blank or disable this guard after observation failures.
     const bool latchedPresentation = D3D11PresentPolicy::latch(
-        request.latchedPresentation, m_VrrSyncFlips, request.flipProtectionWindowUs,
+        request.latchedPresentation,
+        m_VrrSyncFlips || (m_DecoderParams.enableVsync && !m_DecoderParams.vrrDisplay),
+        request.flipProtectionWindowUs,
         [&]() -> D3D11PresentPolicy::FlipObservation {
             D3D11PresentPolicy::FlipObservation observation;
             feedback.flipProtectionChecked = true;

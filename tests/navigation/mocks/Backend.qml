@@ -2,7 +2,7 @@ pragma Singleton
 import QtQuick 2.9
 
 QtObject {
-    enum BenqGr10State { Gr10Absent, Gr10NeedsHelper, Gr10Ready }
+    enum BenqGr10State { Gr10Absent, Gr10Unavailable, Gr10Ready }
     function benqGr10State() { return 0 }
     property bool supportsSteamPerformanceOverlayWarning: false
     property bool hasActiveProfile: true

@@ -9,6 +9,10 @@
 #include <QSysInfo>
 #include <QThread>
 
+#ifdef Q_OS_LINUX
+#include "streaming/gr10recovery.h"
+#endif
+
 #include "streaming/session.h"
 #include "streaming/streamutils.h"
 #include "streaming/vrrratepolicy.h"
@@ -67,7 +71,7 @@ SystemProperties::BenqGr10State SystemProperties::benqGr10State()
         QFile product(device.filePath(QStringLiteral("idProduct")));
         if (vendor.open(QIODevice::ReadOnly) && vendor.readAll().trimmed() == "04a5" &&
                 product.open(QIODevice::ReadOnly) && product.readAll().trimmed() == "b103") {
-            return QFileInfo::exists(QString::fromLatin1(Gr10RecoverySocket)) ? Gr10Ready : Gr10NeedsHelper;
+            return Gr10Recovery::deviceAccess() == 1 ? Gr10Ready : Gr10Unavailable;
         }
     }
 #endif
@@ -77,10 +81,15 @@ SystemProperties::BenqGr10State SystemProperties::benqGr10State()
 bool SystemProperties::supportsSteamPerformanceOverlayWarning()
 {
 #if defined(Q_OS_LINUX) && defined(MOONLIGHT_FLATPAK_BUILD)
-    return QGuiApplication::platformName() == QStringLiteral("xcb") &&
-           qgetenv("SteamOS") == "1" &&
-           qgetenv("XDG_CURRENT_DESKTOP") == "gamescope" &&
-           qgetenv("XDG_SESSION_DESKTOP") == "gamescope";
+    if (QGuiApplication::platformName() != QStringLiteral("xcb") ||
+            qgetenv("SteamOS") != "1" ||
+            qgetenv("XDG_CURRENT_DESKTOP") != "gamescope" ||
+            qgetenv("XDG_SESSION_DESKTOP") != "gamescope") {
+        return false;
+    }
+
+    const QFileInfo config(qEnvironmentVariable("MANGOHUD_CONFIGFILE"));
+    return config.isFile() && config.isReadable() && config.size() > 0;
 #else
     return false;
 #endif
@@ -218,41 +227,6 @@ int SystemProperties::getRefreshRate(int displayIndex)
     return monitorRefreshRates.value(displayIndex);
 }
 
-int SystemProperties::getUltraLowLatencyVrrFpsLimit()
-{
-    if (ultraLowLatencyVrrFpsLimit >= 0) return ultraLowLatencyVrrFpsLimit;
-    if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) return 0;
-
-    int limit = 0;
-    SDL_Window* probe = StreamUtils::ultraLowLatencyVrrPlatformSupported() ?
-        StreamUtils::createTestWindow() : nullptr;
-    for (int index = 0; index < SDL_GetNumVideoDisplays(); ++index) {
-        SDL_DisplayMode desktopMode = {};
-        if (SDL_GetDesktopDisplayMode(index, &desktopMode) != 0) continue;
-        int refreshHz = desktopMode.refresh_rate;
-#ifdef Q_OS_DARWIN
-        const auto nativeTiming = queryMacDisplayTimingForDisplay(index);
-        if (nativeTiming.hasValidTiming()) refreshHz = nativeTiming.maximumFramesPerSecond;
-#endif
-        if (probe) {
-            SDL_SetWindowPosition(probe, SDL_WINDOWPOS_CENTERED_DISPLAY(index), SDL_WINDOWPOS_CENTERED_DISPLAY(index));
-        }
-#if defined(Q_OS_DARWIN) && defined(HAVE_FFMPEG)
-        // This is the picker ceiling. Session startup verifies the chosen
-        // renderer in native fullscreen on the actual display before launch.
-        const bool supported = qgetenv("VT_FORCE_METAL") != "0" &&
-            nativeTiming.supportsExternalVariableRefreshRate(VrrRatePolicy::ultraLowLatencyMaxFps(refreshHz, true));
-#else
-        const bool supported = probe && SDL_GetWindowDisplayIndex(probe) == index &&
-            StreamUtils::supportsUltraLowLatencyVrr(probe, refreshHz);
-#endif
-        limit = qMax(limit, VrrRatePolicy::ultraLowLatencyMaxFps(refreshHz, supported));
-    }
-    if (probe) SDL_DestroyWindow(probe);
-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
-    return ultraLowLatencyVrrFpsLimit = limit;
-}
-
 void SystemProperties::startAsyncLoad()
 {
     if (systemPropertyQueryThread) {
@@ -317,7 +291,6 @@ void SystemProperties::refreshDisplays()
     monitorNativeResolutions.clear();
     monitorSafeAreaResolutions.clear();
     monitorRefreshRates.clear();
-    ultraLowLatencyVrrFpsLimit = -1;
 
     SDL_DisplayMode bestMode;
     for (int displayIndex = 0; displayIndex < SDL_GetNumVideoDisplays(); displayIndex++) {

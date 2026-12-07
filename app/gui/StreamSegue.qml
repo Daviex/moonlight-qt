@@ -186,8 +186,13 @@ Item {
         SystemProperties.waitForAsyncLoad()
 
         // Kick off the stream
-        session.dockVrrChecked.connect(function() {
+        session.dockVrrChecked.connect(function(result) {
             if (!dockVrrPending || stackView.currentItem !== segue) return
+            if (result === "skipped usb-access-denied") {
+                launchWarningText = qsTr("Moonlight could not access the BenQ dock. Check the current user's USB device permissions.")
+            } else if (result.indexOf("failed ") === 0 || result.indexOf("skipped ") === 0) {
+                launchWarningText = qsTr("Moonlight could not restore dock VRR. Check the dock connection and Moonlight log for details.")
+            }
             dockVrrPending = false
             stageText = ""
             streamLoader.active = true
@@ -209,7 +214,6 @@ Item {
             gc()
 
             // Run the streaming session to completion
-            segue.launchWarningText = ""
             session.start()
         }
     }
@@ -244,7 +248,11 @@ Item {
                 console.warn(warnings[i])
             }
 
-            segue.launchWarningText = warnings.join("\n\n")
+            if (warnings.length > 0) {
+                const clientWarningText = warnings.join("\n\n")
+                segue.launchWarningText = segue.launchWarningText ?
+                    segue.launchWarningText + "\n\n" + clientWarningText : clientWarningText
+            }
             if (!StreamingPreferences.steamPerformanceOverlayWarning ||
                     !session.checkSteamPerformanceOverlay(window)) {
                 finishLaunchPreflight(false)
