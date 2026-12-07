@@ -141,4 +141,5 @@ void xrUplinkStop(void) {
     started = 0;
     atomic_store(&xrUplinkFeatures, 0);
     atomic_store(&xrLatestUv, 0);
+    xrResetRoiFeedback();
 }

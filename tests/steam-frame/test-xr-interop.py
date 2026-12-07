@@ -31,7 +31,7 @@ def build_fixture(tmp, host):
     # Apply the same patch to isolated copies of the pinned common-c files.
     src = tmp / "src"
     src.mkdir()
-    for name in ("RtspConnection.c", "SdpGenerator.c", "Limelight-internal.h"):
+    for name in ("RtspConnection.c", "SdpGenerator.c", "Limelight-internal.h", "ControlStream.c"):
         (src / name).write_text((COMMON / name).read_text())
     subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=tmp, check=True,
                    input=(PACKAGE / "uplink-common.patch").read_text(), text=True)
@@ -48,6 +48,8 @@ def build_fixture(tmp, host):
         "client-offer.inc": between(rtsp, "xrOffered = xrNegotiated = 0;", "CaptureTimingEnabled = captureTimingSupportedBySdp"),
         "client-answer.inc": between(sdp, "xrNegotiated = 0;", "// If video encryption is supported"),
         "client-bridge.inc": "\n".join(line[1:] for line in bridge.splitlines() if line.startswith("+")),
+        "client-feedback.inc": between((src / "ControlStream.c").read_text(),
+                                        "if (ctlHdr->type == 0x5512", "if (CaptureTimingEnabled && encryptedControlStream && ctlHdr->type == CAPTURE_CLOCK_REPLY)"),
         "host-parse.inc": between((host / "rtsp.cpp").read_text().split("bool cmd_announce(", 1)[1],
                                   "std::vector<std::string_view> lines;", "// Initialize any omitted parameters"),
     }
@@ -90,7 +92,7 @@ def main():
                         HERE / "xr-interop-host.cpp", tmp / "client.o", "-pthread", *flags, "-o", tmp / "interop"], check=True)
         subprocess.run([tmp / "interop"], check=True, timeout=10)
         check_transport(host)
-        print("XR interop passed: SDP, encrypted-channel guards, gaze ROI and mono Opus")
+        print("XR interop passed: SDP, encrypted-channel guards, gaze ROI, encoded feedback and mono Opus")
 
 
 if __name__ == "__main__":

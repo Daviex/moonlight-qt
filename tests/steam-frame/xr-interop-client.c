@@ -35,6 +35,60 @@ static int sendMessageAndForget(uint16_t type, unsigned size, const void* data, 
 }
 #include "client-bridge.inc"
 
+// Reproduce the host V2 to V1 conversion after authenticated decryption.
+static void feedbackDispatch(const uint8_t* packet, unsigned size) {
+    struct Header { uint16_t type; } *ctlHdr = malloc(size - 2);
+    ctlHdr->type = readRoi16(packet);
+    memcpy(ctlHdr + 1, packet + 4, size - 4);
+    int packetLength = (int)size - 2;
+    do {
+        #include "client-feedback.inc"
+        free(ctlHdr);
+    } while (0);
+}
+
+void checkFeedback(const uint8_t* packet, const uint8_t* cleared) {
+    atomic_store(&xrUplinkAllowed, 1);
+    atomic_store(&xrLatestUv, xrPackUv(.5f, .25f, feedbackMs()));
+    // Local-only tracking never grants permission for the network uplink.
+    XrRoiFeedback f = xrRoiFeedback();
+    assert(f.tracking && !f.enabled && !f.negotiated && !f.active && f.localX == 32768 && f.localY == 16384);
+    atomic_store(&xrUplinkFeatures, mlxrNegotiatedUplink());
+    assert(xrRoiFeedback().negotiated);
+    encryptedControlStream = 0;
+    feedbackDispatch(packet, 20);
+    encryptedControlStream = 1;
+    feedbackDispatch(packet, 19);
+    assert(!xrRoiFeedback().fresh);
+    feedbackDispatch(packet, 20);
+    f = xrRoiFeedback();
+    assert(f.active && f.fresh && f.activeFrames == 1 && f.totalFrames == 1 && f.x == 1234 && f.y == 54321);
+    feedbackDispatch(cleared, 20);
+    feedbackDispatch(packet, 20);  // late delivery must not resurrect the old gaze
+    f = xrRoiFeedback();
+    assert(!f.active && f.fresh && f.activeFrames == 1 && f.totalFrames == 2 && !f.x && !f.y);
+    xrResetRoiFeedback();
+    uint8_t wrapped[20];
+    memcpy(wrapped, packet, 20);
+    xrPut16(wrapped + 4, 65535);
+    xrPut16(wrapped + 6, 2);
+    feedbackDispatch(wrapped, 20);
+    assert(!xrRoiFeedback().fresh);
+    xrPut16(wrapped + 6, 1);
+    feedbackDispatch(wrapped, 20);
+    assert(xrRoiFeedback().active);
+    feedbackDispatch(packet, 20);
+    assert(feedback.sequence == 0);
+    feedback.receivedMs -= 350;
+    atomic_store(&xrLatestUv, xrPackUv(.5f, .5f, feedbackMs() - 100));
+    f = xrRoiFeedback();
+    assert(!f.fresh && !f.active && !f.tracking && !f.x && !f.y);
+    xrUplinkStop();
+    assert(!xrRoiFeedback().negotiated && !feedback.sample.totalFrames);
+    // The next fixture calls pollMic directly, bypassing xrUplinkStart.
+    atomic_store(&stop, 0);
+}
+
 const char* announce(const char* offer, unsigned allowed, int host, int encryptedRtspEnabled,
                      int encryptedControl, int v2, int format) {
     struct { const char* payload; } response = { offer };

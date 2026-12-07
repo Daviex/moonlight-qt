@@ -46,7 +46,7 @@
      }
 +    else {
 +        xrUplinkStart();
-+        qtDiagnostic("uplink", atomic_load(&xrUplinkFeatures));
++        qtDiagnostic("uplink", atomic_load(&xrUplinkFeatures) & (XR_ROI | XR_MIC));
 +        MLOG_I("XR uplink: gaze region %s, microphone %s",
 +               atomic_load(&xrUplinkFeatures) & XR_ROI ? "enabled" : "off",
 +               atomic_load(&xrUplinkFeatures) & XR_MIC ? "enabled" : "off");
@@ -83,7 +83,7 @@
      rayRowBegin(ctx, f);
      readGazeValid(ctx);
 +    // Project the tracked eyes, never the fallback head ray or a controller.
-+    if (atomic_load(&xrUplinkFeatures) & XR_ROI) {
++    if ((atomic_load(&xrUplinkFeatures) & XR_ROI) || atomic_load(&xrShowRoi)) {
 +        uint64_t sample = 0;
 +        if (atomic_load(&xrUplinkAllowed) && ctx->gazeValid == 1 && gazeActionActive(ctx)
 +                && f->xform.ok && ctx->sessionState == XR_SESSION_STATE_FOCUSED

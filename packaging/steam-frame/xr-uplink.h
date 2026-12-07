@@ -3,9 +3,19 @@
 #include <stdint.h>
 #include <stdatomic.h>
 
-enum { XR_ROI = 1, XR_MIC = 2 };
-extern atomic_int xrUplinkAllowed, xrUplinkFeatures;
+enum { XR_ROI = 1, XR_MIC = 2, XR_ROI_FEEDBACK = 4 };
+extern atomic_int xrUplinkAllowed, xrUplinkFeatures, xrShowRoi;
 extern atomic_uint_fast64_t xrLatestUv;
+// Local tracking and the most recent encoded region are independent.
+// All coordinates are unsigned normalized video UVs, never stored in a profile.
+typedef struct {
+    int negotiated, fresh, active, tracking, enabled;
+    uint16_t x, y, localX, localY;
+    uint32_t activeFrames, totalFrames;
+} XrRoiFeedback;
+XrRoiFeedback xrRoiFeedback(void);
+void xrReceiveRoiFeedback(const uint8_t* data, unsigned size);
+void xrResetRoiFeedback(void);
 void xrUplinkStart(void);
 void xrUplinkStop(void);
 unsigned int mlxrNegotiatedUplink(void);

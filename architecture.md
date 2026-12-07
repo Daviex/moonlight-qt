@@ -170,6 +170,14 @@ The uplink worker samples it at most 30 times per second and discards samples
 at 100 ms. The host expires its region after 250 ms. PulseAudio capture and
 Opus encoding also run on this worker. Losing focus or presence gates both
 features. The worker joins before LiStopConnection destroys the transport.
+Clients that already share gaze can negotiate `gazeRoiFeedback` on the same
+encrypted connection. The host reports the latest completed encoder map
+and cumulative active and total frame counts up to ten times a second.
+The control receiver rejects invalid or old samples. The renderer reads
+the latest snapshot without blocking, hides the host marker after 350 ms
+and drops the independent local point after 100 ms. Neither is written to
+the profile or logs. The reported region describes NVENC video quality.
+It does not identify the headset's Vulkan fragment density map.
 The numeric launch ID also identifies the per-PC screen layout. Qt passes
 the game title separately for bindings and stages profile or shared copies of
 `bindings.ini` and `macros.ini` in the private session directory.
