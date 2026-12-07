@@ -151,6 +151,9 @@ Check Vulkan device creation and density attachments independently of the
 OpenXR layer list, particularly when updating the runtime.
 Per-game controller settings overlay the staged INI only for this launch.
 The original profile values are restored when merging player changes back.
+The Picture panel reports the last rendered frame's supersampling status from
+the submitted picture and its reduction ratio. Projected pictures and 3D
+bypass the flat supersampling pass. Sharpening has a separate projection path.
 The Device overlay uses the existing headset battery and thermal samples.
 It shares the Stats visibility switch and skips performance CSV recording.
 The native player emits numeric session diagnostics on its existing Qt pipe.

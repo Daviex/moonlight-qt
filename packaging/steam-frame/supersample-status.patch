@@ -1,0 +1,115 @@
+--- a/xr/core/xr_shared.h
++++ b/xr/core/xr_shared.h
+@@ -798,6 +798,9 @@
+ // setting, not where its row is (xr_layout.h cogRowOption says which tab and
+ // row). Head aim's and the gamepad's are the bar's buttons for the session, so
+ // they are not stored.
++// Actual supersampling result of the last rendered frame, independent of the saved mode.
++enum { MLXR_SS_OFF, MLXR_SS_ACTIVE, MLXR_SS_PROJECTED, MLXR_SS_SIZE, MLXR_SS_UNAVAILABLE };
++
+ #define COG_OPTION_SHARPEN 0
+ #define COG_OPTION_SUPERSAMPLE 1
+ #define COG_OPTION_STATS   2
+--- a/xr/xr_renderer.h
++++ b/xr/xr_renderer.h
+@@ -423,6 +423,7 @@
+     // sharpen, SteamVR has no layer settings) and supersampling (stored only)
+     int sharpenMode;
+     int supersampleMode;
++    int supersampleStatus;
+     // Native (lane text-clarity): [display] picture_filter and chroma_from_luma
+     // as config.ini has them (MLXR_PICTURE_FILTER and MLXR_CHROMA_FROM_LUMA
+     // override them where they are used, xr_session.c, and are never saved)
+--- a/ui/panels.h
++++ b/ui/panels.h
+@@ -132,6 +132,7 @@
+     SessionToggles session;      // head aim / pad / ray / 3D for the session (session_from_settings)
+     int cog_tab;                 // COG_TAB_*
+     int room_env;                // ENV_ID_* of the room up (4, 5, 6), or -1 for no room
++    int supersample_status;     // MLXR_SS_*
+     int curve_ok;                // 1 if the curve row can act (a layer or mesh that curves)
+     int stereo_ok;               // 1 if the 3D rows are live (a depth source is on)
+     int env_selected;            // ENV_CELL_* ringed on the picker, or -1
+--- a/xr/xr_panels.c
++++ b/xr/xr_panels.c
+@@ -684,6 +684,7 @@
+     int style = roomEffective(ctx);
+     v->room_env = style >= ROOM_STYLE_FIRST && style <= ROOM_STYLE_LAST ? ENV_ID_HOME_THEATER + style - 1 : -1;
+     v->curve_ok = ctx->cylinderSupported;
++    v->supersample_status = ctx->supersampleStatus;
+     v->stereo_ok = ctx->stereoMode != DEPTH_MODE_OFF;
+     v->stereo_source = ctx->stereoSource;
+     v->bar_show_aim = headAimCanAct(ctx);
+@@ -755,7 +756,7 @@
+ typedef struct {
+     Settings s;
+     SessionToggles t;
+-    int tab, curveOk, stereoOk, showAim, roomEnv;
++    int tab, curveOk, stereoOk, showAim, roomEnv, supersampleStatus;
+     UiHover hover;
+     int gun;            // native (1.3.4)
+     unsigned ptHides;   // native (1.3.4)
+@@ -777,6 +778,7 @@
+     k.t = v.session;
+     k.tab = v.cog_tab;
+     k.curveOk = v.curve_ok;
++    k.supersampleStatus = v.supersample_status;
+     k.stereoOk = v.stereo_ok;
+     k.showAim = v.bar_show_aim;
+     k.roomEnv = v.room_env;
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -2894,6 +2894,7 @@
+         int curvedNow = xrPictureProjected(ctx) && !curve.failed;
+         // M5: or supersampled, through an image of its own and the
+         // supersample pass into a swapchain the size it shows at
++        ss.ratio = 0.0f;
+         int ssNow = fs.shouldRender && superWanted(ctx, &vd, &ss, curvedNow);
+         XrCurve* own = curvedNow ? &curve : ssNow ? &ss.pic : NULL;
+         int ownKey = curvedNow ? 1 : ssNow ? 2 + ((ss.wantW << 4) | ctx->supersampleMode) : 0;
+@@ -3164,6 +3165,17 @@
+         memset(&fout, 0, sizeof(fout));
+         if (fs.shouldRender) {
+             ctx->atlasAcquiredNow = atlasAcquired; // native (lane beam-order)
++            // The panel consumes the last rendered frame. Never infer activity from the saved mode.
++            int status = ctx->supersampleMode <= 0 ? MLXR_SS_OFF :
++                         fin.picture ? MLXR_SS_ACTIVE :
++                         curvedNow || ctx->stereoLive ? MLXR_SS_PROJECTED :
++                         ss.ratio > 0.0f && ss.ratio < SUPER_MIN_RATIO ? MLXR_SS_SIZE : MLXR_SS_UNAVAILABLE;
++            if (status != ctx->supersampleStatus) {
++                ctx->supersampleStatus = status;
++                LOGEV("supersampling: %s (mode %d)", status == MLXR_SS_ACTIVE ? "active" :
++                      status == MLXR_SS_OFF ? "off" : status == MLXR_SS_PROJECTED ? "flat 2D only" :
++                      status == MLXR_SS_SIZE ? "not minified enough" : "unavailable", ctx->supersampleMode);
++            }
+             xrBuildLayers(ctx, &fin, &fout);
+         }
+         xrSplashLayers(ctx, &fout, nowNs()); // Native (lane wave6-splash): the logo until the first frame, while it reconnects
+--- a/ui/panel_cog.c
++++ b/ui/panel_cog.c
+@@ -260,7 +260,24 @@
+ static void option_row(Dc* dc, int tab, int row) {
+     int option = cogRowOption(tab, row);
+     float y = row_y(dc, tab, row);
+-    label(dc, ui_str(OPTIONS[option].name), y, 1);
++    const char* name = ui_str(OPTIONS[option].name);
++    if (option == COG_OPTION_SUPERSAMPLE && dc->v->supersample_status != MLXR_SS_OFF) {
++        int it = strcmp(ui_lang_code(ui_str_lang_current()), "it") == 0;
++        const char* hint;
++        switch (dc->v->supersample_status) {
++            case MLXR_SS_ACTIVE: hint = it ? "Attivo" : "Active"; break;
++            case MLXR_SS_PROJECTED: hint = it ? "Solo 2D piatto" : "Flat 2D only"; break;
++            case MLXR_SS_SIZE: hint = it ? "Riduci lo schermo" : "Reduce screen size"; break;
++            default: hint = it ? "Non disponibile" : "Unavailable"; break;
++        }
++        label(dc, name, y - 8.0f, 1);
++        label_flush(dc, label_right(dc));
++        float size = ui_text_fit_size(dc->font, UI_WEIGHT_REGULAR, 15.0f * dc->k, 11.0f * dc->k,
++                                      hint, (label_right(dc) - LABEL_X * dc->nw) * dc->k) / dc->k;
++        dc_text(dc, UI_WEIGHT_REGULAR, size, LABEL_X * dc->nw, y + 15.0f, UI_ALIGN_LEFT, 0xCCFFFFFFu, hint);
++    } else {
++        label(dc, name, y, 1);
++    }
+     cells(dc, tab, row, OPTIONS[option].cells, cogRowCells(tab, row), y, 1, cell_half_of(dc, tab),
+           ui_cog_option_cell(dc->v, option));
+ }

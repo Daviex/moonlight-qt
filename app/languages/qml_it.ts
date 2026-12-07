@@ -1529,6 +1529,7 @@
 </context>
 <context>
     <name>SteamFrameSettingsDialog</name>
+    <message><source>Supersampling works only on a flat 2D screen when at least 1.3 video pixels fit into each display pixel across the screen. Reduce the screen size or move it farther away. The XR panel shows when it is active. Foveated rendering takes effect on the next stream.</source><translation>Il supersampling funziona solo su uno schermo 2D piatto quando in larghezza ogni pixel del display corrisponde ad almeno 1,3 pixel del video. Riduci lo schermo o allontanalo. Il pannello XR indica quando è attivo. La foveazione si applica dal prossimo streaming.</translation></message>
     <message><source>Saved for the next stream.</source><translation>Modifiche salvate per il prossimo streaming.</translation></message>
     <message><source>Streaming quality</source><translation>Qualità dello streaming</translation></message>
     <message><source>XR frame pacing</source><translation>Ritmo frame XR</translation></message>

@@ -164,7 +164,7 @@ NavigableDialog {
         },
         {
             title: qsTr("Picture"),
-            help: qsTr("Supersampling applies to flat 2D screens. Foveated rendering concentrates detail in the center of your view."),
+            help: qsTr("Supersampling works only on a flat 2D screen when at least 1.3 video pixels fit into each display pixel across the screen. Reduce the screen size or move it farther away. The XR panel shows when it is active. Foveated rendering takes effect on the next stream."),
             rows: [
                 choice("display/sharpening", qsTr("Sharpening"), "normal", ["off", "normal", "quality"], qualityLabels),
                 choice("display/supersampling", qsTr("Supersampling"), "normal", ["off", "normal", "quality"], qualityLabels),
