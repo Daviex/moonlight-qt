@@ -92,6 +92,8 @@ Compare streams of similar duration. Mean network RTT measures a round trip. The
 
 Run the interop test in tests/steam-frame/test-xr-interop.py with the Vibepollo checkout as its argument on Linux with Opus and PulseAudio development packages.
 
+When Steam automatically opens its dashboard during the switch to XR, Moonlight tries to dismiss it once while you are wearing the headset. Menus opened after the game gains focus stay open. If Steam does not report the automatic transition, choose **Resume** as usual. To keep the startup dashboard, set `MOONLIGHT_KEEP_STEAM_DASHBOARD=1` in the launch environment.
+
 By default, removing the headset releases held input and mutes sound while keeping the connection open. Put the headset back on to continue. This uses battery and network bandwidth. Under **Steam Frame XR settings → Session**, set **Headset removed** to a positive number of seconds to disconnect instead. Existing explicit timeouts are respected. After a disconnect use **Resume** in the launcher if the host still has the game open. System sleep or a lost network connection can still interrupt the stream.
 
 The launcher passes the selected profile's pairing identity, pinned server certificate, game ID, and effective resolution, frame rate, bitrate, codec and audio setting to the player. A per-game override takes precedence over the profile default. Screen position and size are saved separately for each profile.

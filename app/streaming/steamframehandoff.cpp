@@ -9,7 +9,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
+#include <QTimer>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -124,6 +127,60 @@ void savePlayerSettings(const QDir& dir, const QString& profileId, const QByteAr
     ProfileManager::beginProfileSettings(settings, profileId);
     if (settings.value(xrSettingsKey).toByteArray() == previous) settings.setValue(xrSettingsKey, updated);
 }
+}
+
+static QString dashboardLog()
+{
+    return QDir::home().filePath(".steam/steam/logs/vrwebhelper_systemui.txt");
+}
+
+bool SteamFrameHandoff::startupMenuMatches(const QByteArray& events, const QByteArray& appId)
+{
+    bool valid = false;
+    const auto id = appId.toUInt(&valid);
+    if (!valid || !id || QByteArray::number(id) != appId) return false;
+
+    // Only the latest request counts. Steam logs the original request followed
+    // by a second, normalized JSON object on the same line.
+    const QByteArray prefix("| [DashboardRequest] Normalize ");
+    const auto pos = events.lastIndexOf(prefix);
+    if (pos < 0) return false;
+    const auto start = pos + prefix.size();
+    const auto end = events.indexOf('\n', start);
+    if (end < 0) return false;
+    auto json = events.mid(start, end - start);
+    const auto separator = json.indexOf("} {");
+    if (separator >= 0) json.truncate(separator + 1);
+    const auto request = QJsonDocument::fromJson(json).object();
+    return request.value("dashboard_visibility_action").toInt() == 2 &&
+           request.value("reason").toString() == "SetDockLocation" &&
+           request.value("target").toObject().value("overlay_key").toString() ==
+               QStringLiteral("valve.steam.desktopgame.%1").arg(id);
+}
+
+void SteamFrameHandoff::dismissStartupMenu(QProcess& player)
+{
+    const auto offset = player.property("startupDashboardOffset");
+    player.setProperty("startupDashboardOffset", QVariant());
+    if (!offset.isValid() || player.state() != QProcess::Running) return;
+    QFile log(dashboardLog());
+    if (!log.open(QIODevice::ReadOnly) || !log.seek(offset.toLongLong())) return;
+    constexpr int limit = 128 * 1024;
+    const auto events = log.read(limit + 1);
+    if (events.size() > limit || !startupMenuMatches(events, qgetenv("SteamAppId"))) return;
+
+    auto* command = new QProcess(&player);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.remove("LD_PRELOAD");
+    env.remove("LD_LIBRARY_PATH");
+    command->setProcessEnvironment(env);
+    QObject::connect(command, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), command,
+                     [command](int code, QProcess::ExitStatus) {
+        qInfo() << "Steam Frame startup dashboard dismissal exited with code" << code;
+        command->deleteLater();
+    });
+    QTimer::singleShot(1500, command, &QProcess::kill);
+    command->start("/opt/steamvr/bin/linuxarm64/vrcmd", {"--hidedashboard"});
 }
 
 bool SteamFrameHandoff::isEnabled()
@@ -255,6 +312,9 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     process.setWorkingDirectory(bundle.absolutePath());
     process.setArguments(args);
     process.setProcessEnvironment(env);
+    const QFileInfo log(dashboardLog());
+    if (log.isFile() && log.isReadable() && qgetenv("MOONLIGHT_KEEP_STEAM_DASHBOARD") != "1")
+        process.setProperty("startupDashboardOffset", log.size());
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     const auto launcherPid = getpid();
     process.setChildProcessModifier([launcherPid] {

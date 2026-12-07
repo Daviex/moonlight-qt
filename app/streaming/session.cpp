@@ -2430,6 +2430,9 @@ void Session::readSteamFrameOutput()
             }
             emit connectionStarted();
         }
+        else if (line == "MLXR_DIAG startup_dashboard 1") {
+            if (!m_SteamFrameInterrupted) SteamFrameHandoff::dismissStartupMenu(*m_SteamFramePlayer);
+        }
         else if (line.startsWith("MLXR_DIAG ")) {
             SteamFrameSettings::readDiagnostic(m_SteamFrameDiagnostics, line);
         }

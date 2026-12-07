@@ -130,6 +130,12 @@ application and owns network streaming, decoding, audio, input and OpenXR
 presentation. The launcher's desktop SDL decoder checks, Pacer, and VRR
 telemetry do not measure that session. The player reports the first picture
 with `MLXR_STREAMING` and returns control to Qt on exit.
+At the first OpenXR VISIBLE transition, the player waits 800 ms for Steam
+to dock the launcher. If the headset is worn and the scene has never had
+focus, Qt can dismiss the startup dashboard once via SteamVR's vrcmd.
+The latest new dashboard request must be SetDockLocation for this Steam
+app ID. Missing evidence leaves the dashboard alone. This runs independently
+of the first picture and never counts as a successful stream.
 Player 1.4.0 offers hardware AV1 in Automatic when the headset reports
 support. A profile requesting gaze maps keeps Automatic on H.264 and HEVC
 because the host implements maps for those codecs. Explicit Qt HEVC excludes

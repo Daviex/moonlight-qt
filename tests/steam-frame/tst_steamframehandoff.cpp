@@ -36,6 +36,19 @@ class SteamFrameHandoffTest : public QObject
     }
 
 private slots:
+    void onlyDismissOurAutomaticStartupDashboard() {
+        const QByteArray automatic = R"(| [DashboardRequest] Normalize {"dashboard_visibility_action":2,"target":{"frame_id":1,"page_id":1,"overlay_key":"valve.steam.desktopgame.2463427444"},"reason":"SetDockLocation"} {"dashboard_visibility_action":2})" "\n";
+        const QByteArray appId("2463427444");
+        using SteamFrameHandoff::startupMenuMatches;
+        QVERIFY(startupMenuMatches(automatic + "| [Dashboard] ShowDashboardOverlay\n", appId));
+        QVERIFY(!startupMenuMatches(automatic, "246342744"));
+        QVERIFY(!startupMenuMatches(automatic, ""));
+        QVERIFY(!startupMenuMatches(automatic.trimmed(), appId));
+        QVERIFY(!startupMenuMatches(automatic + "| [DashboardRequest] Normalize {}\n", appId));
+        QVERIFY(!startupMenuMatches(automatic + QByteArray(automatic).replace("SetDockLocation", "SystemButton"), appId));
+        QVERIFY(!startupMenuMatches(QByteArray(automatic).replace("action\":2", "action\":3"), appId));
+    }
+
     void initTestCase() {
         QVERIFY(store.isValid());
         qputenv("XDG_CONFIG_HOME", store.path().toUtf8());

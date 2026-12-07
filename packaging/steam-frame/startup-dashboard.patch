@@ -1,0 +1,53 @@
+diff --git a/xr/xr_renderer.h b/xr/xr_renderer.h
+index c33790a..61ecf71 100644
+--- a/xr/xr_renderer.h
++++ b/xr/xr_renderer.h
+@@ -675,6 +675,8 @@ typedef struct XrCtx {
+     int exitRequested;
+     char exitReason[96];
+     int everFocused;
++    int startupWorn;
++    int64_t startupVisibleNs;
+     int64_t waitingSinceNs;
+     int64_t waitingLoggedNs;
+     int sessionBegins;
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index 4c06b51..075994c 100644
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -1675,6 +1675,12 @@ static void runtimeEnded(XrCtx* ctx, const char* what) {
+ 
+ static void handleSessionStateChange(XrCtx* ctx, XrSessionState newState, const XrAppHooks* hk) {
+     LOGEV("session state %d -> %d", ctx->sessionState, newState);
++    // Give Steam a moment to dock the flat window. Only the first visible
++    // transition is eligible, never a resume after focus loss or headset removal.
++    if (newState == XR_SESSION_STATE_VISIBLE && !ctx->everFocused && !ctx->startupVisibleNs)
++        ctx->startupVisibleNs = nowNs();
++    else if (newState != XR_SESSION_STATE_VISIBLE && ctx->startupVisibleNs > 0)
++        ctx->startupVisibleNs = -1;
+     ctx->sessionState = newState;
+     if (hk->focus) hk->focus(hk->user, newState == XR_SESSION_STATE_FOCUSED);
+     switch (newState) {
+@@ -1748,6 +1754,8 @@ static void pollEvents(XrCtx* ctx, const XrAppHooks* hk) {
+                 // Native (lane wave3-session): the headset off or on
+                 const XrEventDataUserPresenceChangedEXT* up = (const XrEventDataUserPresenceChangedEXT*)&event;
+                 LOGEV("user presence: headset %s", up->isUserPresent ? "on" : "off");
++                ctx->startupWorn = up->isUserPresent;
++                if (!up->isUserPresent && ctx->startupVisibleNs > 0) ctx->startupVisibleNs = -1;
+                 if (hk->presence) hk->presence(hk->user, up->isUserPresent ? 1 : 0);
+                 break;
+             }
+@@ -3077,6 +3085,13 @@ int xr_app_run(const XrAppConfig* cfg) {
+         }
+         int64_t now = nowNs();
+ 
++        if (ctx->startupVisibleNs > 0 && now - ctx->startupVisibleNs >= 800000000LL) {
++            if (now - ctx->startupVisibleNs < 1500000000LL && ctx->startupWorn &&
++                !ctx->everFocused && ctx->sessionState == XR_SESSION_STATE_VISIBLE)
++                qtDiagnostic("startup_dashboard", 1);
++            ctx->startupVisibleNs = -1;
++        }
++
+         // The last frame's GPU work is done: the atlas copy and the staging
+         // buffers are free to write. Native (lane gpu-144): how long that holds the loop, which is
+         // the GPU running over the frame (a wait here eats the time the CPU has to record).
