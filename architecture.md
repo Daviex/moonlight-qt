@@ -132,7 +132,9 @@ telemetry do not measure that session. The player reports the first picture
 with `MLXR_STREAMING` and returns control to Qt on exit.
 At the first OpenXR VISIBLE transition, the player waits 800 ms for Steam
 to dock the launcher. If the headset is worn and the scene has never had
-focus, Qt can dismiss the startup dashboard once via SteamVR's vrcmd.
+focus, Qt can dismiss the startup dashboard once via the bundled
+`mlxr-frame-tools` helper and Steam's local VROverlay.HideDashboard API.
+The helper checks visibility again after 250 ms without retrying.
 The latest new dashboard request must be SetDockLocation for this Steam
 app ID. Missing evidence leaves the dashboard alone. This runs independently
 of the first picture and never counts as a successful stream.

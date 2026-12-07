@@ -174,13 +174,34 @@ void SteamFrameHandoff::dismissStartupMenu(QProcess& player)
     env.remove("LD_PRELOAD");
     env.remove("LD_LIBRARY_PATH");
     command->setProcessEnvironment(env);
+    QObject::connect(command, &QProcess::errorOccurred, command, [command](QProcess::ProcessError error) {
+        qWarning() << "Steam Frame dashboard helper error:" << error;
+        if (error == QProcess::FailedToStart) command->deleteLater();
+    });
     QObject::connect(command, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), command,
-                     [command](int code, QProcess::ExitStatus) {
-        qInfo() << "Steam Frame startup dashboard dismissal exited with code" << code;
+                     [command](int code, QProcess::ExitStatus status) {
+        const auto result = command->readAllStandardOutput().trimmed();
+        if (status == QProcess::NormalExit && code == 0 &&
+            (result == "1" || result == "0" || result == "-1"))
+            qInfo() << "Steam Frame startup dashboard:" << (result == "1" ? "hidden" :
+                result == "0" ? "already closed or expired" : "still visible");
+        else
+            qWarning() << "Steam Frame dashboard helper failed:" << status << code;
         command->deleteLater();
     });
     QTimer::singleShot(1500, command, &QProcess::kill);
-    command->start("/opt/steamvr/bin/linuxarm64/vrcmd", {"--hidedashboard"});
+    // Use the same local Steam API as the native Frame launcher's screen helper.
+    // Never interpolate host data. Bound the async visibility check so a late
+    // response cannot dismiss a different menu, and only observe after hiding.
+    const QString script = QStringLiteral(R"JS((async () => {
+        const overlay = SteamClient.OpenVR.VROverlay;
+        const start = performance.now();
+        if (!await overlay.IsDashboardVisible() || performance.now() - start > 300) return 0;
+        await overlay.HideDashboard();
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return await overlay.IsDashboardVisible() ? -1 : 1;
+    })())JS");
+    command->start(QCoreApplication::applicationDirPath() + "/mlxr-frame-tools", {"cef", script});
 }
 
 bool SteamFrameHandoff::isEnabled()

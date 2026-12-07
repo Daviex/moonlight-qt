@@ -62,7 +62,7 @@ mkdir -p "$bundle/app"
 tar -xzf "$build_dir/$archive" -C "$scratch" MoonlightXRNative/app MoonlightXRNative/CREDITS.md MoonlightXRNative/LICENSE.txt
 upstream=$scratch/MoonlightXRNative
 [[ $(cat "$upstream/app/VERSION") == "$player_version" ]]
-for item in assets lib plugins qml qt.conf VERSION bug-report.sh docs; do
+for item in assets lib plugins qml qt.conf VERSION bug-report.sh docs mlxr-frame-tools; do
     mv "$upstream/app/$item" "$bundle/app/"
 done
 bash scripts/build-steam-frame-player.sh "$build_dir/player-build" "$bundle/app/moonlight-xr"
@@ -81,7 +81,8 @@ done
 install -m 755 "$objects/app/moonlight" "$bundle/app/moonlight"
 "$strip" --strip-unneeded "$bundle/app/moonlight"
 patchelf --set-rpath '$ORIGIN/lib' "$bundle/app/moonlight"
-for binary in moonlight moonlight-xr; do
+for binary in moonlight moonlight-xr mlxr-frame-tools; do
+    test -x "$bundle/app/$binary"
     LC_ALL=C readelf -h "$bundle/app/$binary" | grep -Eq 'Machine: +AArch64'
 done
 test "$(patchelf --print-rpath "$bundle/app/moonlight")" = '$ORIGIN/lib'
