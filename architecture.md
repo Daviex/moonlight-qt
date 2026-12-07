@@ -125,6 +125,9 @@ application and owns network streaming, decoding, audio, input and OpenXR
 presentation. The launcher's desktop SDL decoder checks, Pacer, and VRR
 telemetry do not measure that session. The player reports the first picture
 with `MLXR_STREAMING` and returns control to Qt on exit.
+An explicit common-c termination code of zero returns success to Qt. An
+unspecified failure starts at -1 so it cannot be mistaken for a clean exit.
+Non-retryable errors and exhausted reconnect attempts retain the error dialog.
 Removing the headset mutes the player and releases held input. Both native
 disconnect timers default to zero in the bundle. An explicit profile timeout
 still ends the stream and Qt raises its Gamescope window on player exit.
