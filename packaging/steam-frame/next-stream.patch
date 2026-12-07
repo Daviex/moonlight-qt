@@ -1,0 +1,158 @@
+diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
+index dfdef85..c3e5988 100644
+--- a/tests/m4/test_prefs.c
++++ b/tests/m4/test_prefs.c
+@@ -720,6 +720,15 @@ static void foveatedRow(void) {
+         xrSettingsFromCtx(c, &back);
+         CHECK(back.foveated == want);
+     }
++    // Only a change relative to the running stream needs a reconnection.
++    c->launcher = LAUNCHER_NONE;
++    noticeInit(&c->notices);
++    cogApplyOption(c, COG_OPTION_FOVEATED, 1);
++    CHECK(c->notices.count == 0);
++    cogApplyOption(c, COG_OPTION_FOVEATED, 0);
++    CHECK(c->notices.count == 1 && !noticePendingStreamChange(&c->notices.waiting[0]));
++    cogApplyOption(c, COG_OPTION_FOVEATED, 1);
++    CHECK(c->notices.count == 1 && noticePendingStreamChange(&c->notices.waiting[0]));
+     // Either cell pressed while it shows auto is a choice: stored as on or off
+     Settings fresh;
+     settings_defaults(&fresh);
+diff --git a/tests/xrcore/test_notice.c b/tests/xrcore/test_notice.c
+index 6163a27..0ebb0f8 100644
+--- a/tests/xrcore/test_notice.c
++++ b/tests/xrcore/test_notice.c
+@@ -288,6 +288,25 @@ static void testNoticeOfTheSameKindReplacesAtOnce(void) {
+     CHECK(TOAST_POINTER_MODE == TOAST_GAMEPAD_MODE + 1);
+ }
+
++static void testNextStreamNotice(void) {
++    NoticeBoard board;
++    noticeInit(&board);
++    Notice up = { 0 };
++    noticeSetLevel(&board, NOTICES_IMPORTANT);
++    noticePush(&board, TOAST_FOVEATED_ON, 1);
++    CHECK(noticeAdvance(&board, 0, 0, &up) && noticePendingStreamChange(&up));
++    CHECK(noticeShowing(&board, 3500 * MS));
++    CHECK(!noticeShowing(&board, 4000 * MS));
++    noticePush(&board, TOAST_FOVEATED_OFF, 0);
++    CHECK(noticeAdvance(&board, 3501 * MS, 0, &up) && !noticePendingStreamChange(&up));
++    CHECK(!noticeShowing(&board, 3501 * MS + NOTICE_SHOW_NS));
++    noticePush(&board, TOAST_RATE, 90);
++    CHECK(board.count == 0);
++    noticeSetLevel(&board, NOTICES_OFF);
++    noticePush(&board, TOAST_FOVEATED_OFF, 1);
++    CHECK(board.count == 0);
++}
++
+ static void testAnotherKindWaitsItsTurn(void) {
+     NoticeBoard board;
+     noticeInit(&board);
+@@ -443,6 +462,7 @@ int main(void) {
+     testNoticeShowsForItsTime();
+     testALongNoticeIsReadToItsEnd();
+     testNoticeOfTheSameKindReplacesAtOnce();
++    testNextStreamNotice();
+     testAnotherKindWaitsItsTurn();
+     testTheSplashHoldsThemBack();
+     testTheQueueDropsItsOldest();
+diff --git a/ui/ui_strings.h b/ui/ui_strings.h
+index 0b8000e..26be66a 100644
+--- a/ui/ui_strings.h
++++ b/ui/ui_strings.h
+@@ -178,7 +178,7 @@
+     X(TOAST_POINTER_MODE, "vr_toast_pointer_mode", "Pointer mode") \
+     X(TOAST_FOVEATED_OFF, "native_toast_foveated_off", "Foveated rendering off") \
+     X(TOAST_FOVEATED_ON, "native_toast_foveated_on", "Foveated rendering on") \
+-    X(TOAST_FOVEATED_MORE, "native_toast_foveated_more", "Applies from your next stream: Exit and start it again") \
++    X(TOAST_FOVEATED_MORE, "native_toast_foveated_more", "Disconnect and resume to apply this change") \
+     X(BATTERY, "vr_battery", "Battery %d%%") \
+     /* PC list and app list (upstream: pcview_*, applist_*) */ \
+     X(PC_ONLINE, "pcview_menu_header_online", "Online") \
+diff --git a/xr/core/xr_notice.c b/xr/core/xr_notice.c
+index 63fa938..bf04792 100644
+--- a/xr/core/xr_notice.c
++++ b/xr/core/xr_notice.c
+@@ -142,7 +142,13 @@ int noticeGroup(int kind) {
+     }
+ }
+
++int noticePendingStreamChange(const Notice* n) {
++    return noticeGroup(n->kind) == TOAST_FOVEATED_OFF && n->arg != 0;
++}
++
+ static int64_t showFor(const Notice* n) {
++    // Leave time to read the second line. A reversal can still replace it immediately.
++    if (noticePendingStreamChange(n)) return 4000000000LL;
+     return n->showNs > 0 ? n->showNs : NOTICE_SHOW_NS;
+ }
+
+diff --git a/xr/core/xr_notice.h b/xr/core/xr_notice.h
+index f68d85d..b448750 100644
+--- a/xr/core/xr_notice.h
++++ b/xr/core/xr_notice.h
+@@ -126,6 +126,9 @@ void noticeSetLevel(NoticeBoard* board, int level);
+ // back, two display rates, two messages
+ int noticeGroup(int kind);
+
++// A setting that still differs from what this stream started with.
++int noticePendingStreamChange(const Notice* n);
++
+ // Queued to be said, unless the board's level leaves it out. One about the
+ // same thing already waiting is replaced where it stands.
+ void noticePush(NoticeBoard* board, int kind, int arg);
+diff --git a/xr/xr_layers.c b/xr/xr_layers.c
+index f60f93a..43d34ce 100644
+--- a/xr/xr_layers.c
++++ b/xr/xr_layers.c
+@@ -1585,6 +1585,11 @@ void xrBuildLayers(XrCtx* ctx, const XrFrameIn* in, XrFrameOut* out) {
+     addToastLayer(ctx, layers, frameNs);
+
+     uint32_t wanted = layers->count; // native (issue #5): before any drop, for xrLayerStatsLine
++    // Keep the next-stream instruction in preference to the panel clock.
++    if (layers->count > (uint32_t)ctx->maxLayerCount && noticePendingStreamChange(&ctx->notices.current)
++            && noticeShowing(&ctx->notices, frameNs)) {
++        dropLayer(layers, &layers->cogClock);
++    }
+     // Over the limit: upstream's order of what goes first (the toast, the
+     // controller models, the hover ring, the cog button, the clock strip)
+     if (layers->count > (uint32_t)ctx->maxLayerCount) {
+diff --git a/xr/xr_panels.c b/xr/xr_panels.c
+index d8e691a..17b7840 100644
+--- a/xr/xr_panels.c
++++ b/xr/xr_panels.c
+@@ -1157,8 +1157,14 @@ static void toastText(XrCtx* ctx, int kind, int arg, char* text, size_t cap, con
+     // Native (1.3.4, owner's text): the change waits for the next stream
+     case TOAST_FOVEATED_OFF:
+     case TOAST_FOVEATED_ON:
+-        snprintf(text, cap, "%s", ui_str(kind == TOAST_FOVEATED_ON ? UIS_TOAST_FOVEATED_ON : UIS_TOAST_FOVEATED_OFF));
+-        if (arg) *more = ui_str(UIS_TOAST_FOVEATED_MORE);
++        if (strcmp(ui_lang_code(ui_str_lang_current()), "it") == 0) {
++            snprintf(text, cap, "%s", kind == TOAST_FOVEATED_ON ? "Foveazione attivata" : "Foveazione disattivata");
++            if (arg) *more = "Disconnetti e riprendi lo streaming per applicare la modifica";
++        }
++        else {
++            snprintf(text, cap, "%s", ui_str(kind == TOAST_FOVEATED_ON ? UIS_TOAST_FOVEATED_ON : UIS_TOAST_FOVEATED_OFF));
++            if (arg) *more = ui_str(UIS_TOAST_FOVEATED_MORE);
++        }
+         break;
+     default: text[0] = '\0'; break;
+     }
+diff --git a/xr/xr_ui.c b/xr/xr_ui.c
+index 51ba98b..9b67a87 100644
+--- a/xr/xr_ui.c
++++ b/xr/xr_ui.c
+@@ -1208,11 +1208,12 @@ int cogApplyOption(XrCtx* ctx, int option, int cell) {
+     if (option == COG_OPTION_FOVEATED) {
+         // Native (1.3.4): stored as a choice (on or off, never auto again), taken from the next stream:
+         // Valve's layer is set up with the OpenXR instance
++        int changed = cogOptionValue(ctx, option, 0) != (cell != 0);
+         ctx->foveated = cell != 0 ? FOVEATED_ON : FOVEATED_OFF;
+         LOGEV("foveated rendering %s from the panel, from the next stream", cell != 0 ? "on" : "off");
+         // Native (1.3.4, owner's request): said on the toast mid-stream, with how to get it when it differs
+         // from what this stream runs. Not over the headset's own list: the stream it starts takes it.
+-        if (ctx->launcher == LAUNCHER_NONE) {
++        if (changed && ctx->launcher == LAUNCHER_NONE) {
+             int on = cell != 0;
+             noticePush(&ctx->notices, on ? TOAST_FOVEATED_ON : TOAST_FOVEATED_OFF,
+                        ctx->foveatedStartKnown && on != ctx->foveatedStartOn);

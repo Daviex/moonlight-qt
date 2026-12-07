@@ -1529,6 +1529,7 @@
 </context>
 <context>
     <name>SteamFrameSettingsDialog</name>
+    <message><source>Saved for the next stream.</source><translation>Modifiche salvate per il prossimo streaming.</translation></message>
     <message><source>Streaming quality</source><translation>Qualità dello streaming</translation></message>
     <message><source>XR frame pacing</source><translation>Ritmo frame XR</translation></message>
     <message><source>Use preset</source><translation>Usa il profilo qualità</translation></message>

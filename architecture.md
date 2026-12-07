@@ -138,6 +138,11 @@ On Steam Frame both Qt settings views open the profile's XR pacing control
 instead of the desktop checkbox. Lowest latency takes the latest frame,
 Balanced uses low-latency pacing and Smoothest video uses smooth pacing.
 Use preset resolves through Fast, Balanced or Quality in that order.
+Qt confirms changed startup options in the settings footer. During a stream
+the picture panel compares the chosen foveation mode to the session's initial
+mode. Its notice asks for a reconnect only when the two differ. The Valve
+layer is selected before OpenXR instance creation. Its availability alone
+does not prove density-map injection or eye tracking on a given render pass.
 Per-game controller settings overlay the staged INI only for this launch.
 The original profile values are restored when merging player changes back.
 The Device overlay uses the existing headset battery and thermal samples.

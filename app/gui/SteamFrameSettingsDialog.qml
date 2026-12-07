@@ -15,9 +15,11 @@ NavigableDialog {
     property Item opener
     property int revision: 0
     property string errorMessage
+    Timer { id: savedNotice; interval: 4000 }
     FontMetrics { id: metrics; font: dialog.font }
 
     function openFor(button) {
+        savedNotice.stop()
         opener = button
         errorMessage = ""
         revision++
@@ -61,19 +63,34 @@ NavigableDialog {
         revision
         return SteamFrameSettings.getValue(key, fallback)
     }
-    function write(key, value) {
-        errorMessage = SteamFrameSettings.setValue(key, value) ? "" : qsTr("Could not save this setting.")
+    // Only launch arguments and player options sampled at startup need a
+    // reminder. In-session controls such as brightness and volume do not.
+    function appliesNextStream(key) {
+        return key.indexOf("launcher/") === 0 || key.indexOf("stream/bitrate_") === 0 ||
+               key === "display/foveated" || key === "stream/network_path" || key === "stream/virtual_surround"
+    }
+    function write(spec, value) {
+        savedNotice.stop()
+        var previous = read(spec.key, spec.fallback)
+        errorMessage = SteamFrameSettings.setValue(spec.key, value) ? "" : qsTr("Could not save this setting.")
         if (errorMessage) revision++
+        else if (appliesNextStream(spec.key) && previous !== read(spec.key, spec.fallback)) savedNotice.start()
     }
     function resetSection() {
+        savedNotice.stop()
+        var changed = false
         var rows = currentSection.rows
         for (var i = 0; i < rows.length; ++i) {
-            if (!SteamFrameSettings.resetValue(rows[i].key)) {
-                errorMessage = qsTr("Could not reset %1.").arg(rows[i].label)
+            var spec = rows[i]
+            var previous = read(spec.key, spec.fallback)
+            if (!SteamFrameSettings.resetValue(spec.key)) {
+                errorMessage = qsTr("Could not reset %1.").arg(spec.label)
                 return
             }
+            if (appliesNextStream(spec.key) && previous !== read(spec.key, spec.fallback)) changed = true
         }
         errorMessage = ""
+        if (changed) savedNotice.start()
     }
 
     function toggle(key, label, fallback, available) {
@@ -327,7 +344,10 @@ NavigableDialog {
             Accessible.name: qsTr("Settings section")
             model: dialog.sections
             textRole: "title"
-            onCurrentIndexChanged: if (viewport) viewport.contentY = 0
+            onCurrentIndexChanged: {
+                savedNotice.stop()
+                if (viewport) viewport.contentY = 0
+            }
         }
         Label {
             Layout.fillWidth: true
@@ -382,7 +402,7 @@ NavigableDialog {
                                     objectName: row.spec.key
                                     Accessible.name: row.spec.label
                                     checked: row.saved
-                                    onToggled: dialog.write(row.spec.key, checked)
+                                    onToggled: dialog.write(row.spec, checked)
                                 }
                             }
                             Component {
@@ -392,7 +412,7 @@ NavigableDialog {
                                     Accessible.name: row.spec.label
                                     model: row.spec.labels
                                     currentIndex: row.spec.values.indexOf(row.saved)
-                                    onActivated: dialog.write(row.spec.key, row.spec.values[currentIndex])
+                                    onActivated: dialog.write(row.spec, row.spec.values[currentIndex])
                                 }
                             }
                             Component {
@@ -410,9 +430,9 @@ NavigableDialog {
                                         if (row.spec.divisor) return (value / row.spec.divisor).toLocaleString(locale, "f", value % row.spec.divisor ? 3 : 0)
                                         return value.toLocaleString(locale, "f", 0)
                                     }
-                                    onValueModified: dialog.write(row.spec.key, value)
-                                    Keys.onLeftPressed: dialog.write(row.spec.key, Math.max(from, value - stepSize))
-                                    Keys.onRightPressed: dialog.write(row.spec.key, Math.min(to, value + stepSize))
+                                    onValueModified: dialog.write(row.spec, value)
+                                    Keys.onLeftPressed: dialog.write(row.spec, Math.max(from, value - stepSize))
+                                    Keys.onRightPressed: dialog.write(row.spec, Math.min(to, value + stepSize))
                                 }
                             }
                         }
@@ -427,7 +447,16 @@ NavigableDialog {
                 text: qsTr("Reset section")
                 onClicked: dialog.resetSection()
             }
-            Item { Layout.fillWidth: true }
+            Label {
+                objectName: "xrNextStreamNotice"
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: savedNotice.running ? qsTr("Saved for the next stream.") : ""
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+                Accessible.ignored: !savedNotice.running
+            }
             Button {
                 text: qsTr("Done")
                 onClicked: dialog.accept()
