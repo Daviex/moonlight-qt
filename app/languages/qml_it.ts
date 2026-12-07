@@ -694,6 +694,8 @@
 </context>
 <context>
     <name>SettingsView</name>
+    <message><source>XR frame pacing · %1</source><translation>Ritmo frame XR · %1</translation></message>
+    <message><source>Steam Frame XR settings</source><translation>Impostazioni Steam Frame XR</translation></message>
     <message>
         <location filename="../gui/SettingsView.qml" line="13"/>
         <source>Settings</source>
@@ -1524,5 +1526,19 @@
         <source>VRR frame timing</source>
         <translation>Temporizzazione fotogrammi VRR</translation>
     </message>
+</context>
+<context>
+    <name>SteamFrameSettingsDialog</name>
+    <message><source>Streaming quality</source><translation>Qualità dello streaming</translation></message>
+    <message><source>XR frame pacing</source><translation>Ritmo frame XR</translation></message>
+    <message><source>Use preset</source><translation>Usa il profilo qualità</translation></message>
+    <message><source>Lowest latency</source><translation>Latenza minima</translation></message>
+    <message><source>Balanced</source><translation>Bilanciato</translation></message>
+    <message><source>Smoothest video</source><translation>Massima fluidità</translation></message>
+    <message><source>XR frame pacing is independent of desktop V-Sync. Lowest latency shows the newest frame immediately. Balanced and Smoothest video enable pacing.</source><translation>Il ritmo frame XR è indipendente dal V-Sync del desktop. Latenza minima mostra subito il frame più recente. Bilanciato e Massima fluidità attivano il controllo del ritmo dei frame.</translation></message>
+    <message><source>Fast uses 75% of the game bitrate and the lowest latency. Balanced keeps the game bitrate. Quality uses 125% and favors smooth video. A connection bitrate overrides the preset on the next stream.</source><translation>Veloce usa il 75% del bitrate del gioco e la latenza minima. Bilanciato mantiene il bitrate del gioco. Qualità usa il 125% e privilegia la fluidità. Un bitrate specifico per la connessione prevale sul profilo qualità dal prossimo streaming.</translation></message>
+    <message><source>Preset</source><translation>Profilo qualità</translation></message>
+    <message><source>Fast</source><translation>Veloce</translation></message>
+    <message><source>Quality</source><translation>Qualità</translation></message>
 </context>
 </TS>

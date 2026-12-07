@@ -1839,6 +1839,7 @@ Flickable {
 
                     CheckBox {
                         id: framePacingCheck
+                        visible: !SystemProperties.steamFrameSession
                         hoverEnabled: true
                         text: qsTr("Frame pacing")
                         font.pointSize:  12
@@ -1851,6 +1852,14 @@ Flickable {
                         ToolTip.timeout: 5000
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Frame pacing reduces micro-stutter by delaying frames that come in too early")
+                    }
+
+                    Button {
+                        id: xrPacingButton
+                        objectName: "xrPacingButton"
+                        visible: !!xrSettings.item
+                        text: xrSettings.item ? qsTr("XR frame pacing · %1").arg(xrSettings.item.effectivePacingLabel) : ""
+                        onClicked: xrSettings.item.openPacingFor(xrPacingButton)
                     }
 
                     CheckBox {

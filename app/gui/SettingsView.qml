@@ -1506,6 +1506,7 @@ FocusScope {
                     ConsoleCheckBox {
                         width: parent.width
                         id: framePacingCheck
+                        visible: !SystemProperties.steamFrameSession
                         objectName: "framePacingRow"
                         hoverEnabled: true
                         text: qsTr("Frame pacing")
@@ -1519,6 +1520,15 @@ FocusScope {
                         ToolTip.timeout: 5000
                         ToolTip.visible: !settingsShell.desktopPreferences && hovered
                         ToolTip.text: !enabled && settingsShell.desktopPreferences ? qsTr("Enable V-Sync to change frame pacing.") : qsTr("Frame pacing reduces micro-stutter by delaying frames that come in too early")
+                    }
+
+                    ConsoleButton {
+                        id: xrPacingButton
+                        objectName: "xrPacingButton"
+                        visible: !!xrSettings.item
+                        text: xrSettings.item ? qsTr("XR frame pacing · %1").arg(xrSettings.item.effectivePacingLabel) : ""
+                        textAlignment: Text.AlignLeft
+                        onClicked: xrSettings.item.openPacingFor(xrPacingButton)
                     }
 
                     ConsoleCheckBox {

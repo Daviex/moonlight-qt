@@ -134,6 +134,10 @@ still ends the stream and Qt raises its Gamescope window on player exit.
 The launcher scales the effective game bitrate by the selected preset before
 launch. When explicitly enabled a nonzero link bitrate wins after route
 selection. The optional FPS match and pacing modes run in the native player.
+On Steam Frame both Qt settings views open the profile's XR pacing control
+instead of the desktop checkbox. Lowest latency takes the latest frame,
+Balanced uses low-latency pacing and Smoothest video uses smooth pacing.
+Use preset resolves through Fast, Balanced or Quality in that order.
 Per-game controller settings overlay the staged INI only for this launch.
 The original profile values are restored when merging player changes back.
 The Device overlay uses the existing headset battery and thermal samples.

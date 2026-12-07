@@ -23,6 +23,29 @@ NavigableDialog {
         revision++
         open()
     }
+    function openPacingFor(button) {
+        for (var i = 0; i < sections.length; ++i) {
+            if (sections[i].streamingQuality) {
+                sectionPicker.currentIndex = i
+                viewport.contentY = 0
+                break
+            }
+        }
+        openFor(button)
+    }
+
+    // Mirror SteamFrameHandoff's preset fallback without writing an override.
+    readonly property string effectivePacingLabel: {
+        var mode = read("launcher/pacing", "preset")
+        var index = pacingValues.indexOf(mode)
+        if (index <= 0) {
+            var preset = read("launcher/preset", "balanced")
+            index = pacingValues.indexOf(preset === "fast" ? "latency" : preset === "quality" ? "smoothness" : "balanced")
+        }
+        return pacingLabels[index]
+    }
+    readonly property var pacingValues: ["preset", "latency", "balanced", "smoothness"]
+    readonly property var pacingLabels: [qsTr("Use preset"), qsTr("Lowest latency"), qsTr("Balanced"), qsTr("Smoothest video")]
     onOpened: sectionPicker.forceActiveFocus(Qt.TabFocusReason)
     onClosed: Qt.callLater(function() {
         if (opener && opener.visible && opener.enabled) opener.forceActiveFocus(Qt.TabFocusReason)
@@ -239,14 +262,15 @@ NavigableDialog {
             ]
         },
         {
+            streamingQuality: true,
             title: qsTr("Streaming quality"),
-            help: qsTr("Fast uses 75% of the game bitrate and the lowest latency. Balanced keeps the game bitrate. Quality uses 125% and favors smooth video. A connection bitrate overrides the preset on the next stream."),
+            help: qsTr("XR frame pacing is independent of desktop V-Sync. Lowest latency shows the newest frame immediately. Balanced and Smoothest video enable pacing.")
+                  + "\n" + qsTr("Fast uses 75% of the game bitrate and the lowest latency. Balanced keeps the game bitrate. Quality uses 125% and favors smooth video. A connection bitrate overrides the preset on the next stream."),
             rows: [
                 choice("launcher/preset", qsTr("Preset"), "balanced", ["fast", "balanced", "quality"],
                        [qsTr("Fast"), qsTr("Balanced"), qsTr("Quality")]),
                 toggle("launcher/match_fps", qsTr("Match FPS to headset refresh rate"), false),
-                choice("launcher/pacing", qsTr("Frame pacing"), "preset", ["preset", "latency", "balanced", "smoothness"],
-                       [qsTr("Use preset"), qsTr("Lowest latency"), qsTr("Balanced"), qsTr("Smoothest video")]),
+                choice("launcher/pacing", qsTr("XR frame pacing"), "preset", pacingValues, pacingLabels),
                 toggle("launcher/link_rates", qsTr("Set bitrate by connection"), false),
                 number("stream/bitrate_wifi", qsTr("Wi-Fi (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
                 number("stream/bitrate_adapter", qsTr("6 GHz adapter (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
