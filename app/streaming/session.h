@@ -5,6 +5,9 @@
 #include <QQuickWindow>
 #include <QPointer>
 
+#include <atomic>
+#include <memory>
+
 class QLocalSocket;
 class QProcess;
 
@@ -159,7 +162,7 @@ public:
     void setShouldExit(bool quitHostApp = false);
 
 signals:
-    void dockVrrChecked();
+    void dockVrrChecked(const QString& result);
     void stageStarting(QString stage);
 
     void stageFailed(QString stage, int errorCode, QString failingPorts);
@@ -189,16 +192,17 @@ private:
     bool startConnectionAsync();
 
     bool validateLaunch(SDL_Window* testWindow);
+    void applyAutoPyroWaveBitrate(int packetSize);
 
     void emitLaunchWarning(QString text);
 
     bool populateDecoderProperties(SDL_Window* window, int frameRate, bool probeMacUltraLowLatency = false);
 
-    void snapshotPresentationSettings(SDL_Window* window);
+    void qualifyPresentation(SDL_Window* window, int refresh);
+    void snapshotPresentationSettings();
 
 #if defined(Q_OS_DARWIN) && defined(HAVE_FFMPEG)
     void qualifyMacUltraLowLatencyVrr();
-    bool invalidateMacUltraLowLatencyVrrIfDisplayChanged();
 #endif
 
     IAudioRenderer* createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATION opusConfig);
@@ -235,14 +239,15 @@ private:
     bool chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
                        StreamingPreferences::RendererSelection renderer,
                        SDL_Window* window, int videoFormat, int width, int height,
-                       int frameRate, bool enableVsync, bool enableFramePacing,
+                       int frameRate, bool enableVsync,
                        bool testOnly, IVideoDecoder*& chosenDecoder,
                        bool enableVrr = false, bool preferVrrRenderer = false,
                        int vrrDisplayRefreshHz = 0,
-                       bool* effectiveVrr = nullptr, bool smoothVrrFrameTiming = true,
+                       bool smoothVrrFrameTiming = true,
                        bool gamescopeMailbox = false, int vrrLatencyMode = 0,
                        bool gamescopeRepaint = false,
-                       VrrTimingOptions vrrTimingOptions = {}, bool ultraLowLatencyVrr = false);
+                       VrrTimingOptions vrrTimingOptions = {}, bool ultraLowLatencyVrr = false,
+                       bool vrrDisplay = false);
 
     static
     void clStageStarting(int stage);
@@ -299,8 +304,12 @@ private:
 
     struct PresentationSettings {
         bool effectiveVsync = false;
-        bool enableFramePacing = false;
-        bool enableVrr = false;
+        bool requestLowLatency = false;
+        bool hostAdaptiveHint = false;
+        bool preferNativePresenter = false;
+        // VRR setting with V-Sync and refresh headroom: the display follows
+        // each submission. Otherwise V-Sync presents on fixed refreshes.
+        bool vrrDisplay = false;
         bool ultraLowLatencyVrr = false;
         int vrrLatencyMode = 0;
         VrrTimingOptions vrrTimingOptions;
@@ -326,7 +335,7 @@ private:
     qreal m_SteamFramePreviousOpacity = 1.0;
 #endif
     ClientPacingWarning m_ClientPacingWarning;
-    QLocalSocket* m_DockVrrSocket = nullptr;
+    std::shared_ptr<std::atomic_bool> m_DockVrrCancel;
     PresentationSettings m_PresentationSettings;
 #if defined(Q_OS_DARWIN) && defined(HAVE_FFMPEG)
     MacDisplayTiming m_MacUltraLowLatencyTarget;

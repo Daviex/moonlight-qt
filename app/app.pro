@@ -256,6 +256,7 @@ HEADERS += \
     backend/launchwarning.h \
     backend/pyrowaveudpprobe.h \
     backend/nvpairingmanager.h \
+    backend/opensslutils.h \
     backend/computermanager.h \
     backend/boxartmanager.h \
     backend/richpresencemanager.h \
@@ -501,8 +502,7 @@ win32:!winrt {
         streaming/video/ffmpeg-renderers/dxva2.cpp \
         streaming/video/ffmpeg-renderers/d3d11va.cpp \
         streaming/video/ffmpeg-renderers/d3d11composition.cpp \
-        streaming/video/ffmpeg-renderers/d3d11pyrowave.cpp \
-        streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.cpp
+        streaming/video/ffmpeg-renderers/d3d11pyrowave.cpp
 
     HEADERS += \
         streaming/video/ffmpeg-renderers/dxva2.h \
@@ -516,8 +516,7 @@ win32:!winrt {
         streaming/video/ffmpeg-renderers/dxgiwaitable.h \
         streaming/video/ffmpeg-renderers/d3d11decodecompletion.h \
         streaming/video/ffmpeg-renderers/d3d11fencewait.h \
-        streaming/video/ffmpeg-renderers/d3d11presentpolicy.h \
-        streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.h
+        streaming/video/ffmpeg-renderers/d3d11presentpolicy.h
 }
 macx {
     message(VideoToolbox renderer selected)
@@ -568,11 +567,9 @@ wayland:ffmpeg {
     }
     message(Wayland extensions enabled)
 
-    SOURCES += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.cpp
     SOURCES += streaming/video/ffmpeg-renderers/waylandfeedback/wayland.cpp \
                streaming/video/ffmpeg-renderers/protocols/presentation-time-protocol.c
     HEADERS += streaming/video/ffmpeg-renderers/waylandfeedback/wayland.h
-    HEADERS += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.h
 }
 # Keeps KWin able to scan a fullscreen stream out directly. It loads
 # libwayland-client at runtime and reads KMS state with ioctls, so it is also
@@ -740,15 +737,6 @@ unix:!macx: {
     appstream.path = $$PREFIX/$$DATADIR/metainfo/
 
     INSTALLS += target desktop icons appstream
-    linux {
-        gr10Recovery.files = ../scripts/steamos/gr10-vrr/install.sh \
-                             ../scripts/steamos/gr10-vrr/gr10-preflight.py \
-                             ../scripts/steamos/gr10-vrr/gr10-vrr-reset \
-                             ../scripts/steamos/gr10-vrr/benq-gr10-vrr.socket \
-                             ../scripts/steamos/gr10-vrr/benq-gr10-vrr@.service
-        gr10Recovery.path = $$PREFIX/$$DATADIR/moonlight/gr10-vrr
-        INSTALLS += gr10Recovery
-    }
 }
 win32 {
     RC_ICONS = moonlight.ico
@@ -799,3 +787,8 @@ DEFINES += VERSION_STR=\\\"$$MOONLIGHT_VERSION\\\"
 
 # Compact presentation-only stats formatter.
 HEADERS += streaming/video/performancestats.h
+
+linux {
+    SOURCES += streaming/gr10recovery.cpp
+    HEADERS += streaming/gr10recovery.h
+}

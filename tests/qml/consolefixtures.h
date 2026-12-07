@@ -13,7 +13,12 @@ public:
     QStringList launchWarnings;
     bool started = false;
     bool reportSteamOverlayOff = false;
-    Q_INVOKABLE bool recoverDockVrr(QObject*) { return false; }
+    bool reportDockAccessDenied = false;
+    Q_INVOKABLE bool recoverDockVrr(QObject*) {
+        if (!reportDockAccessDenied) return false;
+        QTimer::singleShot(0, this, [this]() { emit dockVrrChecked("skipped usb-access-denied"); });
+        return true;
+    }
     Q_INVOKABLE bool initialize(QObject*) { return true; }
     Q_INVOKABLE bool checkSteamPerformanceOverlay(QObject*) {
         if (!reportSteamOverlayOff) return false;
@@ -30,7 +35,7 @@ signals:
     void quitStarting();
     void sessionFinished(int portTestResult);
     void readyForDeletion();
-    void dockVrrChecked(bool recovered, bool waitingForNetwork);
+    void dockVrrChecked(const QString& result);
 };
 
 class ConsoleHostModel : public QAbstractListModel {

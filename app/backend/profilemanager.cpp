@@ -180,7 +180,7 @@ ProfileManager::migrateLegacyProfileData(QString profileId)
         "uniqueid", "certificate", "key",
         "hosts", "hostsbackup",
         "gcmapping",
-        "width", "height", "fps", "customfps", "bitrate", "autoadjustbitrate",
+        "width", "height", "fps", "customfps", "fpspreset", "bitrate", "autoadjustbitrate",
         "enablevrr", "ultralowlatencyvrr", "vrrlatencymode", "vrrlatencyfix", "smoothvrrframetiming", "tracevrrframes",
         "vrrbufferpermille", "vrrtargethundredths", "vrrhistoryseconds", "vrrtoleranceus",
         "vrrtimingpresetrevision", "highperformancegpupower",

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QtGlobal>
 
@@ -10,6 +11,7 @@
 
 namespace WMUtils {
     bool isRunningX11();
+    bool allowsGamescopeStartupReserveCache();
     bool isRunningNvidiaProprietaryDriverX11();
     bool supportsDesktopGLWithEGL();
     bool isRunningWayland();

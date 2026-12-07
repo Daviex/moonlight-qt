@@ -480,13 +480,17 @@ Flickable {
 
                     AutoResizingComboBox {
                         property int lastIndexValue
-                        property int fpsLimit: 0
+                        property bool belowRefresh: false
 
                         function updateBitrateForSelection() {
                             var selectedFps = parseInt(model.get(fpsComboBox.currentIndex).video_fps)
-                            preferences.customFps = model.get(fpsComboBox.currentIndex).is_custom
                             var fpsChanged = preferences.fps !== selectedFps
                             preferences.fps = selectedFps
+                            preferences.customFps = model.get(fpsComboBox.currentIndex).is_custom
+                            var maximum = Math.max.apply(null, getRefreshRates())
+                            preferences.fpsPreset = !preferences.customFps &&
+                                preferences.isMaximumFpsPreset(selectedFps, maximum) ?
+                                    StreamingPreferences.MaximumFpsPreset : StreamingPreferences.ExplicitFpsPreset
 
                             if (fpsChanged && preferences.autoAdjustBitrate) {
                                 preferences.bitrateKbps = slider.defaultBitrate();
@@ -619,36 +623,29 @@ Flickable {
                         }
 
                         function swapVrrRate(enabled) {
-                            if (preferences.customFps) return
+                            if (preferences.customFps || preferences.fpsPreset === StreamingPreferences.ExplicitFpsPreset) return
                             var fastestRefresh = Math.max.apply(null, getRefreshRates())
                             if (!isFinite(fastestRefresh)) return
 
                             var targetFps = preferences.fpsAfterVrrToggle(fastestRefresh, enabled)
-                            if (targetFps === preferences.fps) return
+                            if (targetFps === preferences.fps) {
+                                if (preferences.fpsPreset === StreamingPreferences.LegacyFpsPreset)
+                                    preferences.fpsPreset = StreamingPreferences.ExplicitFpsPreset
+                                return
+                            }
 
+                            preferences.fpsPreset = StreamingPreferences.MaximumFpsPreset
                             preferences.fps = targetFps
                             if (preferences.autoAdjustBitrate) {
                                 preferences.bitrateKbps = slider.defaultBitrate()
+                                slider.value = preferences.bitrateKbps
                             }
                             reinitialize()
                         }
 
                         function reinitialize() {
-                            if (preferences.enableVrr && preferences.enableVsync &&
-                                    preferences.ultraLowLatencyVrr && !preferences.customFps) {
-                                var refresh = Math.max.apply(null, getRefreshRates())
-                                if (isFinite(refresh)) {
-                                    var recommended = preferences.fpsAfterVrrToggle(refresh, true)
-                                    if (recommended !== preferences.fps) {
-                                        preferences.fps = recommended
-                                        if (preferences.autoAdjustBitrate)
-                                            preferences.bitrateKbps = slider.defaultBitrate()
-                                    }
-                                }
-                            }
-                            fpsLimit = preferences.enableVrr && preferences.enableVsync &&
-                                       preferences.ultraLowLatencyVrr ? 1 : 0
-                            var choices = preferences.getFpsChoices(getRefreshRates(), fpsLimit)
+                            belowRefresh = preferences.enableVrr
+                            var choices = preferences.getFpsChoices(getRefreshRates(), belowRefresh)
                             model.clear()
                             var hasCustomChoice = false
 
@@ -668,7 +665,7 @@ Flickable {
                                 var el_fps = parseInt(model.get(i).video_fps);
 
                                 // Look for a matching frame rate
-                                if (saved_fps === el_fps) {
+                                if (saved_fps === el_fps && (!preferences.customFps || model.get(i).is_custom)) {
                                     currentIndex = i
                                     found = true
                                     break
@@ -697,9 +694,7 @@ Flickable {
                         Component.onCompleted: {
                             reinitialize()
                             languageChanged.connect(reinitialize)
-                            preferences.enableVsyncChanged.connect(reinitialize)
                             preferences.enableVrrChanged.connect(reinitialize)
-                            preferences.ultraLowLatencyVrrChanged.connect(reinitialize)
                         }
 
                         model: ListModel {
@@ -1840,18 +1835,16 @@ Flickable {
                     CheckBox {
                         id: framePacingCheck
                         visible: !SystemProperties.steamFrameSession
+                        objectName: "framePacingRow"
                         hoverEnabled: true
-                        text: qsTr("Frame pacing")
-                        font.pointSize:  12
-                        enabled: preferences.enableVsync
-                        checked: preferences.enableVsync && preferences.framePacing
-                        onToggled: {
-                            preferences.framePacing = checked
-                        }
+                        text: qsTr("Frame Pacing")
+                        font.pointSize: 12
+                        checked: preferences.smoothVrrFrameTiming
+                        onToggled: preferences.smoothVrrFrameTiming = checked
                         ToolTip.delay: 1000
-                        ToolTip.timeout: 5000
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Frame pacing reduces micro-stutter by delaying frames that come in too early")
+                        ToolTip.text: qsTr("With VRR, smooths small variations in host frame timing. On a fixed-refresh display, shows one frame per refresh and keeps a refresh of buffer only while frames need it; timing inside a refresh is left to the compositor.") + "\n\n" +
+                                      qsTr("Off follows host timestamps with VRR and hands each frame to the compositor as soon as it is ready on fixed refresh.")
                     }
 
                     Button {
@@ -1864,26 +1857,19 @@ Flickable {
 
                     CheckBox {
                         hoverEnabled: true
-                        id: vrrCheck
-                        objectName: "vrrCheck"
+                        objectName: "belowRefreshPreset"
                         text: qsTr("VRR")
                         font.pointSize: 12
-                        enabled: preferences.enableVsync
                         checked: preferences.enableVrr
                         onToggled: {
                             preferences.enableVrr = checked
-                            if (Qt.platform.os === "windows" && !preferences.ultraLowLatencyVrr)
-                                fpsComboBox.swapVrrRate(checked)
+                            fpsComboBox.swapVrrRate(checked)
                         }
-
                         ToolTip.delay: 1000
-                        ToolTip.timeout: 5000
                         ToolTip.visible: hovered
-                        ToolTip.text: enabled ?
-                                          qsTr("VRR uses adaptive presentation in borderless fullscreen. Choose your display's full refresh rate, or a lower VRR option for more headroom or lower latency.")
-                                        :
-                                          qsTr("VRR requires V-Sync. Enable V-Sync to change this setting.")
+                        ToolTip.text: qsTr("For a VRR display. With V-Sync, frames are presented as they arrive in borderless fullscreen, and the maximum frame rate becomes the below-refresh preset, such as 116 FPS at 120 Hz. Custom rates are preserved.")
                     }
+
                     Timer {
                         id: gr10Detector
                         property int dockState: !gameMode && parent.visible ? SystemProperties.benqGr10State() : SystemProperties.Gr10Absent
@@ -1898,37 +1884,27 @@ Flickable {
                         objectName: "benqGr10VrrRestart"
                         width: parent.width
                         visible: !gameMode && gr10Detector.dockState !== SystemProperties.Gr10Absent
-                        enabled: preferences.enableVrr && preferences.enableVsync
                         text: qsTr("Restart BenQ dock to restore VRR")
                         font.pointSize: 12
                         checked: preferences.benqGr10VrrRestart
                         onToggled: preferences.benqGr10VrrRestart = checked
                         hoverEnabled: true
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("When Moonlight detects a lost VRR range on the display connected through a supported BenQ GR10, it can restart the dock before streaming. USB and Ethernet briefly disconnect.") +
-                                     (gr10Detector.dockState === SystemProperties.Gr10NeedsHelper ?
-                                          "\n\n" + qsTr("Install or update the SteamOS GR10 recovery helper to use this setting.") : "")
+                        ToolTip.text: qsTr("On a Steam Deck, when a VRR-capable display connected through a supported BenQ GR10 reports no VRR capability, Moonlight can restart the dock before streaming. USB and Ethernet briefly disconnect. Enable only for a VRR-capable display: Moonlight may restart the dock once if the display reports no VRR support.") +
+                                     (gr10Detector.dockState === SystemProperties.Gr10Unavailable ?
+                                          "\n\n" + qsTr("Moonlight cannot access this dock directly. Connect a supported GR10 directly to a Steam Deck and ensure the current user has permission to use its USB device.") : "")
                     }
 
                     CheckBox {
                         width: parent.width
                         objectName: "ultraLowLatencyVrr"
                         hoverEnabled: true
-                        text: qsTr("Ultra Low Latency VRR")
-                        visible: preferences.enableVrr
-                        enabled: preferences.enableVsync && preferences.enableVrr
+                        text: qsTr("Ultra Low Latency")
                         checked: preferences.ultraLowLatencyVrr
-                        onToggled: {
-                            if (checked) fpsComboBox.swapVrrRate(true)
-                            preferences.ultraLowLatencyVrr = checked
-                        }
-
+                        onToggled: preferences.ultraLowLatencyVrr = checked
                         ToolTip.delay: 1000
-                        ToolTip.timeout: 10000
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Ultra Low Latency uses scheduled presentation on supported systems. Latency savings depend on the display, frame rate, and adaptive buffer.") + "\n\n" +
-                                      qsTr("Uses low-latency presentation on supported Windows 11 systems, external Mac VRR displays in native Metal fullscreen, SteamOS 3.10 or later, and Linux Wayland displays that support scheduled Vulkan presentation. SteamOS Desktop Mode also requires compositor commit timing. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
-                                      qsTr("Recommends 116 FPS on a 120 Hz display while preserving custom frame rates. If low-latency presentation is unavailable, standard VRR and the configured buffer are used.")
+                        ToolTip.text: qsTr("Use native low-latency presentation where supported. With V-Sync off, tearing presentation takes priority on outputs that can show a due frame sooner.")
                     }
                 }
 
@@ -1947,8 +1923,6 @@ Flickable {
 
                 VrrTimingSettings {
                     width: parent.width
-                    visible: preferences.enableVrr
-                    enabled: preferences.enableVsync && preferences.enableVrr
                     bufferPerMille: preferences.vrrBufferPerMille
                     targetHundredths: preferences.vrrTargetHundredths
                     historySeconds: preferences.vrrHistorySeconds
@@ -1958,24 +1932,6 @@ Flickable {
                     onTargetEdited: function(value) { preferences.vrrTargetHundredths = value }
                     onHistoryEdited: function(value) { preferences.vrrHistorySeconds = value }
                     onToleranceEdited: function(value) { preferences.vrrToleranceUs = value }
-                }
-
-                CheckBox {
-                    hoverEnabled: true
-                    id: reduceJudderCheck
-                    objectName: "reduceJudderCheck"
-                    text: qsTr("Reduce judder")
-                    font.pointSize: 12
-                    visible: preferences.enableVrr
-                    enabled: preferences.enableVsync && preferences.enableVrr
-                    checked: preferences.smoothVrrFrameTiming
-                    onToggled: preferences.smoothVrrFrameTiming = checked
-
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 10000
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Adjusts when frames are shown to smooth small variations in frame timing. This can add a small amount of delay.") + "\n\n" +
-                                  qsTr("Reconnect the stream after changing this setting.")
                 }
 
                 CheckBox {
@@ -2029,7 +1985,7 @@ Flickable {
             width: parent.width - (parent.leftPadding + parent.rightPadding)
             padding: 12
             visible: !gameMode
-            title: "<font color=\"skyblue\">" + qsTr("VRR diagnostics") + "</font>"
+            title: "<font color=\"skyblue\">" + qsTr("Frame pacing diagnostics") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -2039,7 +1995,7 @@ Flickable {
                 CheckBox {
                     id: traceVrrFramesCheckBox
                     objectName: "traceVrrFramesCheck"
-                    text: qsTr("Trace VRR frames for debugging")
+                    text: qsTr("Trace frame pacing for debugging")
                     font.pointSize: 12
                     checked: preferences.traceVrrFrames
                     onToggled: preferences.traceVrrFrames = checked

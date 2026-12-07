@@ -15,12 +15,16 @@ class StreamingPreferences : public QObject
     Q_OBJECT
 
 public:
+    enum FpsPreset { LegacyFpsPreset, ExplicitFpsPreset, MaximumFpsPreset };
+    Q_ENUM(FpsPreset)
+
     struct StreamVideoSettings {
         QSize resolution;
         int fps;
         int bitrateKbps;
         bool hdr;
         bool bitrateOverridden;
+        bool fpsOverridden;
     };
 
     static StreamingPreferences* get(QQmlEngine *qmlEngine = nullptr);
@@ -191,6 +195,7 @@ public:
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
+    Q_PROPERTY(FpsPreset fpsPreset MEMBER fpsPreset NOTIFY displayModeChanged)
     Q_PROPERTY(bool customFps MEMBER customFps NOTIFY displayModeChanged)
     Q_PROPERTY(int bitrateKbps MEMBER bitrateKbps NOTIFY bitrateChanged)
     // Calibrated PyroWave frame pace (0 = let the host choose); see PyroWaveLink::searchPace.
@@ -219,7 +224,6 @@ public:
     Q_PROPERTY(bool quitAppAfter MEMBER quitAppAfter NOTIFY quitAppAfterChanged)
     Q_PROPERTY(bool absoluteMouseMode MEMBER absoluteMouseMode NOTIFY absoluteMouseModeChanged)
     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
-    Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
     Q_PROPERTY(bool connectionWarnings MEMBER connectionWarnings NOTIFY connectionWarningsChanged)
     Q_PROPERTY(bool steamPerformanceOverlayWarning MEMBER steamPerformanceOverlayWarning NOTIFY steamPerformanceOverlayWarningChanged)
     Q_PROPERTY(bool hideVrrBufferWarnings MEMBER hideVrrBufferWarnings NOTIFY hideVrrBufferWarningsChanged)
@@ -278,7 +282,9 @@ public:
     void setDiagnosticsStatus(const QString& message);
 
     // Return the available presets and any saved custom rate.
-    Q_INVOKABLE QVariantList getFpsChoices(const QVariantList& refreshRates, int fpsLimit = 0) const;
+    Q_INVOKABLE QVariantList getFpsChoices(const QVariantList& refreshRates, bool belowRefresh = false) const;
+    Q_INVOKABLE bool isMaximumFpsPreset(int selectedFps, int refreshHz) const;
+    int resolvePresetFps(int selectedFps, int refreshHz) const;
     Q_INVOKABLE int fpsAfterVrrToggle(int refreshHz, bool enabled) const;
 
     // Directly accessible members for preferences
@@ -286,6 +292,8 @@ public:
     int height = 0;
     int fps = 0;
     bool customFps = false;
+    FpsPreset fpsPreset = LegacyFpsPreset;
+    bool savedBelowRefresh = false;
     int bitrateKbps = 0;
     bool autoAdjustBitrate = false;
     bool enableVsync = false;
@@ -305,7 +313,6 @@ public:
     bool quitAppAfter = false;
     bool absoluteMouseMode = false;
     bool absoluteTouchMode = false;
-    bool framePacing = false;
     bool connectionWarnings = false;
     bool steamPerformanceOverlayWarning = true;
     bool hideVrrBufferWarnings = false;
@@ -392,7 +399,6 @@ signals:
     void recentUiAppsChanged(QString hostUuid);
     void appVideoOverridesChanged(const QString& hostUuid, int appId);
     void windowModeChanged();
-    void framePacingChanged();
     void connectionWarningsChanged();
     void steamPerformanceOverlayWarningChanged();
     void hideVrrBufferWarningsChanged();
@@ -422,6 +428,7 @@ private:
 
     QQmlEngine* m_QmlEngine;
     bool m_Transient = false;
+    bool m_GameFpsOverridden = false;
     bool m_TransientDockRestart = false;
     bool m_ExportingDiagnostics = false;
     QString m_DiagnosticsStatus;

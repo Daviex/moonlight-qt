@@ -103,6 +103,7 @@ public:
     enum class VirtualDisplayState { Unknown, Unsupported, NotReady, Ready };
     VirtualDisplayState virtualDisplayState = VirtualDisplayState::Unknown;
     // Optional paired-host /serverinfo extension; zero means unknown.
+    pyrowave::bandwidth::transport_t pyrowaveTransport;
     uint32_t pyrowaveHostLinkMbps = 0;
     bool pyrowaveCalibrationSupported = false;
     // Caller holds the computer lock while inspecting discovery state.

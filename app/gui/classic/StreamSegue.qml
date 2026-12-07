@@ -10,6 +10,7 @@ import StreamingPreferences 1.0
 Item {
     id: segue
     property bool dockVrrPending: false
+    property string dockWarning: ""
     property Session session
     property string appName
     property string stageText : isResume ? qsTr("Resuming %1...").arg(appName) :
@@ -151,9 +152,15 @@ Item {
         SystemProperties.waitForAsyncLoad()
 
         // Kick off the stream
-        session.dockVrrChecked.connect(function() {
+        session.dockVrrChecked.connect(function(result) {
             if (!dockVrrPending || stackView.currentItem !== segue) return
+            if (result === "skipped usb-access-denied") {
+                dockWarning = qsTr("Moonlight could not access the BenQ dock. Check the current user's USB device permissions.")
+            } else if (result.indexOf("failed ") === 0 || result.indexOf("skipped ") === 0) {
+                dockWarning = qsTr("Moonlight could not restore dock VRR. Check the dock connection and Moonlight log for details.")
+            }
             dockVrrPending = false
+            stageText = isResume ? qsTr("Resuming %1...").arg(appName) : qsTr("Starting %1...").arg(appName)
             streamLoader.active = true
         })
         dockVrrPending = session.recoverDockVrr(window)
@@ -207,8 +214,10 @@ Item {
 
             // Display the toasts together in a vertical centered arrangement
             var yOffset = 0
-            for (var i = 0; i < session.launchWarnings.length; i++) {
-                var text = session.launchWarnings[i]
+            var warnings = session.launchWarnings.slice()
+            if (dockWarning) warnings.unshift(dockWarning)
+            for (var i = 0; i < warnings.length; i++) {
+                var text = warnings[i]
                 console.warn(text)
 
                 // Show the tooltip for 3 seconds

@@ -1,121 +1,157 @@
 #include "pacer.h"
-#include "../../videothreadpriority.h"
 #include "path.h"
+#include "utils.h"
 #include "vrrpacingworker.h"
-#include "../ivrrframepresenter.h"
 #include "streaming/streamutils.h"
-#include "streaming/vrrratepolicy.h"
 #include "streaming/session.h"
 
 #include <utility>
 
-#ifdef Q_OS_WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <Windows.h>
-#include "dxvsyncsource.h"
-#endif
+// A renderer with a single renderFrame operation borrows the worker's active
+// frame until the native call returns. Main-thread renderers have one pending
+// SDL handoff, which window changes and shutdown can interrupt before joining.
+class BufferedRendererPresenter final : public IVrrFramePresenter
+{
+public:
+    BufferedRendererPresenter(IFFmpegRenderer& renderer, PacerTelemetry& telemetry, bool vsync) :
+        m_Renderer(renderer), m_Telemetry(telemetry),
+        m_MainThread(!renderer.isRenderThreadSupported()), m_Synchronized(renderer.synchronizesBufferedPresentation(vsync)) {}
 
-#ifdef HAS_WAYLAND
-#include "waylandvsyncsource.h"
-#endif
+    ~BufferedRendererPresenter() override {
+        if (m_MainThread) m_Renderer.cleanupRenderContext();
+    }
 
-#include <SDL_syswm.h>
+    VrrFallbackReason checkSupport() const override { return VrrFallbackReason::NoFallback; }
+    bool readsSourceOnlyAtPresent() const override { return true; }
+    bool canLatchAdaptivePresent() const override { return m_Synchronized; }
+    bool alwaysSynchronizesAdaptivePresent() const override { return m_Synchronized; }
 
-#include <utility>
+    VrrPrepareResult prepareFrame(AVFrame* frame, uint64_t) override {
+        QMutexLocker lock(&m_Lock);
+        m_Frame = frame;
+        m_FrameEpoch = m_Epoch;
+        VrrPrepareResult result;
+        result.prepared = !m_Stopping;
+        return result;
+    }
 
-// Limit the number of queued frames to prevent excessive memory consumption
-// if the V-Sync source or renderer is blocked for a while. It's important
-// that the sum of all queued frames between both pacing and rendering queues
-// must not exceed the number buffer pool size to avoid running the decoder
-// out of available decoding surfaces.
-#define MAX_QUEUED_FRAMES 3
-static_assert(PACER_MAX_OUTSTANDING_FRAMES == MAX_QUEUED_FRAMES + 2,
-              "PACER_MAX_OUTSTANDING_FRAMES and MAX_QUEUED_FRAMES must agree");
+    VrrPresentFeedback presentAdaptive(const VrrPresentRequest& request) override {
+        QMutexLocker lock(&m_Lock);
+        VrrPresentFeedback cancelled;
+        cancelled.cancelled = true;
+        if (m_Stopping || m_FrameEpoch != m_Epoch || !m_Frame) return cancelled;
+        m_CaptureStartUs = request.captureStartHostUs;
+        if (!m_MainThread) {
+            lock.unlock();
+            return render();
+        }
 
-// We may be woken up slightly late so don't go all the way
-// up to the next V-sync since we may accidentally step into
-// the next V-sync period. It also takes some amount of time
-// to do the render itself, so we can't render right before
-// V-sync happens.
-#define TIMER_SLACK_MS 3
+        SDL_Event event{};
+        event.type = SDL_USEREVENT;
+        event.user.code = SDL_CODE_FRAME_READY;
+        m_Pending = SDL_PushEvent(&event) == 1;
+        if (!m_Pending) return cancelled;
+        m_Result = cancelled;
+        while (m_Pending && !m_Stopping && m_FrameEpoch == m_Epoch) {
+            m_Done.wait(&m_Lock);
+        }
+        m_Pending = false;
+        return m_Result;
+    }
+
+    void renderOnMainThread() {
+        QMutexLocker lock(&m_Lock);
+        if (!m_Pending || m_Stopping || m_FrameEpoch != m_Epoch) return;
+        m_Result = render();
+        m_Pending = false;
+        m_Done.wakeOne();
+    }
+
+    void interruptFrameWait(bool stopping) override {
+        QMutexLocker lock(&m_Lock);
+        ++m_Epoch;
+        m_Stopping |= stopping;
+        m_Done.wakeOne();
+    }
+
+    void finishOnWorkerThread() override {
+        if (!m_MainThread) m_Renderer.cleanupRenderContext();
+    }
+
+private:
+    VrrPresentFeedback render() {
+        VrrPresentFeedback feedback;
+        CapturePresentObserver observer;
+        if (LiIsCaptureTimingEnabled()) {
+            const auto captureStartHostUs = m_CaptureStartUs;
+            auto history = m_Telemetry.captureHistory();
+            const auto epoch = history.lock()->epoch();
+            observer = [history, epoch, captureStartHostUs](const VrrPresentFeedback& feedback) {
+                if (auto active = history.lock()) {
+                    Overlay::TimingGraphInput event;
+                    event.backend = feedback.nativeBackendValid ? uint32_t(feedback.nativeBackend) : 0;
+                    event.submitted = feedback.presented && !feedback.cancelled &&
+                        feedback.submissionTimeValid;
+                    event.idValid = feedback.submissionIdValid;
+                    event.submissionId = feedback.submissionId;
+                    event.submissionUs = feedback.submissionTimeUs;
+                    event.displayValid = feedback.latchSampleValid && !feedback.captureDisplayIsNested &&
+                        (feedback.latchTimeKind == Vrr13::PresentationTimeKind::DisplayEstimate ||
+                         (feedback.latchTimeKind == Vrr13::PresentationTimeKind::DisplayEvent &&
+                          feedback.latchTimeUs <= LiGetMicroseconds()));
+                    event.displayId = feedback.latchSubmissionId;
+                    event.displayUs = feedback.latchTimeUs;
+                    active->record(event, captureStartHostUs, feedback.presentationUncertaintyUs,
+                                   feedback.latchTimeKind, epoch, feedback.captureTimingDiscontinuity);
+                }
+            };
+        }
+        if (!m_MainThread) {
+            m_Renderer.waitToRender();
+            QMutexLocker lock(&m_Lock);
+            if (m_Stopping || m_FrameEpoch != m_Epoch) {
+                feedback.cancelled = true;
+                return feedback;
+            }
+        }
+        m_Renderer.acquireRenderLock();
+        feedback.submissionTimeUs = LiGetMicroseconds();
+        if (observer) m_Renderer.renderFrameWithCaptureTiming(m_Frame, observer);
+        else m_Renderer.renderFrame(m_Frame);
+        m_Renderer.releaseRenderLock();
+        feedback.nativeBackend = VrrNativePresentationBackend::BufferedRenderer;
+        feedback.nativeBackendValid = true;
+        feedback.submissionTimeValid = true;
+        feedback.presented = true; // Renderer handoff; no display observation is implied.
+        return feedback;
+    }
+
+    IFFmpegRenderer& m_Renderer;
+    PacerTelemetry& m_Telemetry;
+    const bool m_MainThread;
+    const bool m_Synchronized;
+    QMutex m_Lock;
+    QWaitCondition m_Done;
+    uint64_t m_Epoch = 0, m_FrameEpoch = 0, m_CaptureStartUs = 0;
+    bool m_Stopping = false, m_Pending = false;
+    AVFrame* m_Frame = nullptr;
+    VrrPresentFeedback m_Result;
+};
 
 Pacer::Pacer(IFFmpegRenderer* renderer) :
-    m_RenderThread(nullptr),
-    m_VsyncThread(nullptr),
-    m_DeferredFreeFrame(nullptr),
-    m_Stopping(false),
-    m_Shutdown(false),
-    m_VsyncPending(false),
-    m_VsyncSource(nullptr),
-    m_VsyncRenderer(renderer),
-    m_MaxVideoFps(0),
-    m_DisplayFps(0),
-    m_Telemetry(LiGetCaptureClockEstimate)
-{
+    m_Renderer(renderer), m_Telemetry(LiGetCaptureClockEstimate) {}
 
-}
-
-Pacer::~Pacer()
-{
-    shutdown();
-}
+Pacer::~Pacer() { shutdown(); }
 
 void Pacer::shutdown()
 {
-    if (m_Shutdown) {
-        return;
-    }
-    m_Shutdown = true;
     if (auto capture = m_Telemetry.captureHistory().lock()) capture->close();
-
-    if (m_VrrWorker != nullptr) {
-        // Stop callbacks before the VRR worker cancels and releases its
-        // renderer context, just like the legacy render-thread path.
+    // Detach callbacks before the worker or main thread cleans up its context.
+    if (m_Worker && Session::get()) {
         Session::get()->getOverlayManager().setOverlayRenderer(nullptr);
-        m_VrrWorker.reset();
-        return;
     }
-
-    {
-        QMutexLocker locker(&m_FrameQueueLock);
-        m_Stopping = true;
-        m_PacingQueueNotEmpty.wakeAll();
-        m_VsyncSignalled.wakeAll();
-        m_RenderQueueNotEmpty.wakeAll();
-    }
-
-    // Stop the V-sync thread
-    if (m_VsyncThread != nullptr) {
-        SDL_WaitThread(m_VsyncThread, nullptr);
-    }
-
-    // Stop V-sync callbacks
-    delete m_VsyncSource;
-    m_VsyncSource = nullptr;
-
-    // Stop the render thread
-    if (m_RenderThread != nullptr) {
-        SDL_WaitThread(m_RenderThread, nullptr);
-    }
-    else {
-        // Stop any further overlay callbacks
-        Session::get()->getOverlayManager().setOverlayRenderer(nullptr);
-
-        // Notify the renderer that it is being destroyed soon
-        // NB: This must happen on the same thread that calls renderFrame().
-        m_VsyncRenderer->cleanupRenderContext();
-    }
-
-    // Delete any remaining unconsumed frames
-    while (!m_RenderQueue.isEmpty()) {
-        AVFrame* frame = m_RenderQueue.dequeue();
-        av_frame_free(&frame);
-    }
-    while (!m_PacingQueue.isEmpty()) {
-        AVFrame* frame = m_PacingQueue.dequeue();
-        av_frame_free(&frame);
-    }
-    av_frame_free(&m_DeferredFreeFrame);
+    m_Worker.reset();
+    m_BufferedPresenter.reset();
 }
 
 PacerTelemetrySnapshot Pacer::telemetrySnapshot() const
@@ -135,551 +171,72 @@ Overlay::TimingGraphSnapshot Pacer::timingGraphSnapshot() const
 
 void Pacer::renderOnMainThread()
 {
-    if (m_VrrWorker != nullptr) {
-        return;
-    }
-
-    // Ignore this call for renderers that work on a dedicated render thread
-    if (m_RenderThread != nullptr) {
-        return;
-    }
-
-    m_FrameQueueLock.lock();
-
-    if (!m_RenderQueue.isEmpty()) {
-        AVFrame* frame = m_RenderQueue.dequeue();
-        m_FrameQueueLock.unlock();
-
-        renderFrame(frame);
-    }
-    else {
-        m_FrameQueueLock.unlock();
-    }
+    if (m_BufferedPresenter) m_BufferedPresenter->renderOnMainThread();
 }
 
-int Pacer::vsyncThread(void *context)
+bool Pacer::initialize(SDL_Window* window, int streamFps, bool vsync, bool nativePresentation,
+                       int displayHz, bool framePacing, const QString& calibrationKey,
+                       int latencyMode, VrrTimingOptions timingOptions, bool vrrDisplay)
 {
-    Pacer* me = reinterpret_cast<Pacer*>(context);
-
-    const VideoThreadPriority priority("VSync", VideoThreadPriority::Role::Deadline);
-
-    bool async = me->m_VsyncSource->isAsync();
-    for (;;) {
-        bool stopping;
-        if (async) {
-            // Wait for the VSync source to invoke signalVsync() or 100ms to elapse
-            QMutexLocker locker(&me->m_FrameQueueLock);
-            while (!me->m_Stopping && !me->m_VsyncPending) {
-                if (!me->m_VsyncSignalled.wait(&me->m_FrameQueueLock, 100)) {
-                    break;
-                }
-            }
-            me->m_VsyncPending = false;
-            stopping = me->m_Stopping;
-        }
-        else {
-            // Let the VSync source wait in the context of our thread
-            if (!me->m_VsyncSource->waitForVsync()) {
-                // Fall back to a fixed delay if the VSync source fails
-                //
-                // NB: We don't actually expect signalVsync() to be called, since
-                // this is a synchronous VSync source, but we wait on m_VsyncSignalled
-                // anyway so that the destructor can immediately wake us on shutdown.
-                QMutexLocker locker(&me->m_FrameQueueLock);
-                if (!me->m_Stopping) {
-                    me->m_VsyncSignalled.wait(&me->m_FrameQueueLock, 1000 / me->m_DisplayFps);
-                }
-                stopping = me->m_Stopping;
-            }
-            else {
-                QMutexLocker locker(&me->m_FrameQueueLock);
-                stopping = me->m_Stopping;
-            }
-        }
-
-        if (stopping) {
-            break;
-        }
-
-        me->handleVsync(1000 / me->m_DisplayFps);
-    }
-
-    return 0;
-}
-
-int Pacer::renderThread(void* context)
-{
-    Pacer* me = reinterpret_cast<Pacer*>(context);
-
-    const VideoThreadPriority priority("Render");
-
-    for (;;) {
-        // Wait for the renderer to be ready for the next frame
-        me->m_VsyncRenderer->waitToRender();
-
-        AVFrame* frame;
-        {
-            // Acquire the frame queue lock to protect the queue and
-            // the not empty condition
-            QMutexLocker locker(&me->m_FrameQueueLock);
-
-            // Wait for a frame to be ready to render
-            while (!me->m_Stopping && me->m_RenderQueue.isEmpty()) {
-                me->m_RenderQueueNotEmpty.wait(&me->m_FrameQueueLock);
-            }
-
-            if (me->m_Stopping) {
-                // Exit this thread
-                break;
-            }
-
-            frame = me->m_RenderQueue.dequeue();
-        }
-
-        me->renderFrame(frame);
-    }
-
-    // Stop any further overlay callbacks
-    Session::get()->getOverlayManager().setOverlayRenderer(nullptr);
-
-    // Notify the renderer that it is being destroyed soon
-    // NB: This must happen on the same thread that calls renderFrame().
-    me->m_VsyncRenderer->cleanupRenderContext();
-
-    return 0;
-}
-
-void Pacer::enqueueFrameForRenderingAndUnlock(AVFrame *frame)
-{
-    dropFrameForEnqueue(m_RenderQueue);
-    m_RenderQueue.enqueue(frame);
-
-    m_FrameQueueLock.unlock();
-
-    if (m_RenderThread != nullptr) {
-        m_RenderQueueNotEmpty.wakeOne();
-    }
-    else {
-        SDL_Event event;
-
-        // For main thread rendering, we'll push an event to trigger a callback
-        event.type = SDL_USEREVENT;
-        event.user.code = SDL_CODE_FRAME_READY;
-        SDL_PushEvent(&event);
-    }
-}
-
-// Called in an arbitrary thread by the IVsyncSource on V-sync
-// or an event synchronized with V-sync
-void Pacer::handleVsync(int timeUntilNextVsyncMillis)
-{
-    // Make sure initialize() has been called
-    SDL_assert(m_MaxVideoFps != 0);
-
-    m_FrameQueueLock.lock();
-
-    // If the queue length history entries are large, be strict
-    // about dropping excess frames.
-    int frameDropTarget = 1;
-
-    // If we may get more frames per second than we can display, use
-    // frame history to drop frames only if consistently above the
-    // one queued frame mark.
-    if (m_MaxVideoFps >= m_DisplayFps) {
-        for (int queueHistoryEntry : std::as_const(m_PacingQueueHistory)) {
-            if (queueHistoryEntry <= 1) {
-                // Be lenient as long as the queue length
-                // resolves before the end of frame history
-                frameDropTarget = 3;
-                break;
-            }
-        }
-
-        // Keep a rolling 500 ms window of pacing queue history
-        if (m_PacingQueueHistory.count() == m_DisplayFps / 2) {
-            m_PacingQueueHistory.dequeue();
-        }
-
-        m_PacingQueueHistory.enqueue(m_PacingQueue.count());
-    }
-
-    // Catch up if we're several frames ahead
-    while (m_PacingQueue.count() > frameDropTarget) {
-        AVFrame* frame = m_PacingQueue.dequeue();
-        m_LegacyCaptureStarts.remove(frame);
-
-        // Drop the lock while we call av_frame_free()
-        m_FrameQueueLock.unlock();
-        m_Telemetry.recordLegacyDrop();
-        av_frame_free(&frame);
-        m_FrameQueueLock.lock();
-    }
-
-    if (m_PacingQueue.isEmpty()) {
-        // Wait for a frame to arrive or our V-sync timeout to expire
-        unsigned long waitTimeMs = timeUntilNextVsyncMillis > 0
-            ? SDL_max(timeUntilNextVsyncMillis - TIMER_SLACK_MS, 1)
-            : 0;
-        if (!m_PacingQueueNotEmpty.wait(&m_FrameQueueLock, waitTimeMs)) {
-            // Wait timed out - unlock and bail
-            m_FrameQueueLock.unlock();
-            return;
-        }
-
-        if (m_Stopping || m_PacingQueue.isEmpty()) {
-            m_FrameQueueLock.unlock();
-            return;
+    m_Renderer->prepareToRender();
+    vrrDisplay = vrrDisplay && vsync;
+    auto presenter = nativePresentation ? m_Renderer->getVrrFramePresenter() : nullptr;
+    if (presenter) {
+        const auto reason = presenter->checkSupport();
+        if (reason != VrrFallbackReason::NoFallback) {
+            if (!presenter->restoreFixedPresentation(reason)) return false;
+            presenter = nullptr;
         }
     }
-
-    // Place the first frame on the render queue
-    enqueueFrameForRenderingAndUnlock(m_PacingQueue.dequeue());
-}
-
-bool Pacer::initialize(SDL_Window* window, int maxVideoFps,
-                       bool enablePacing, bool enableVsync,
-                       bool enableVrr, int vrrDisplayRefreshHz,
-                       bool smoothVrrFrameTiming, const QString& calibrationKey,
-                       int vrrLatencyMode, VrrTimingOptions vrrTimingOptions, bool ultraLowLatencyVrr)
-{
-    m_MaxVideoFps = maxVideoFps;
-    m_RendererAttributes = m_VsyncRenderer->getRendererAttributes();
-
-    // Prepare once before either the VRR worker or legacy render thread starts.
-    m_VsyncRenderer->prepareToRender();
-
-    // VRR is deliberately a third pacing mode. It is selected once, before
-    // any legacy V-sync source or render thread can be created, and every
-    // rejection continues through the original fixed path below.
-    if (enableVrr) {
-        VrrSessionConfig config;
-        config.latencyMode = vrrLatencyMode >= 0 && vrrLatencyMode <= 2 ? vrrLatencyMode : 1;
-        config.timingOptions = vrrTimingOptions.resolved(config.latencyMode);
-        config.streamRateHz = maxVideoFps;
-        config.displayRefreshHz = vrrDisplayRefreshHz;
-        config.smoothFrameTiming = smoothVrrFrameTiming;
-        config = vrrProductionSessionConfig(config);
-        VrrFallbackReason fallbackReason = VrrFallbackReason::NoFallback;
-        if (!calibrationKey.isEmpty()) {
-            const QString display = QString::fromUtf8(SDL_GetDisplayName(SDL_GetWindowDisplayIndex(window)));
-            // The worker hashes this device context with its resolved policy and
-            // presenter capabilities after the presenter has been selected.
-            config.calibrationKey = (calibrationKey + QStringLiteral("|display=%1|stream=%2|refresh=%3")
-                .arg(display).arg(maxVideoFps).arg(vrrDisplayRefreshHz)).toStdString();
-            config.calibrationPath = Path::getCacheFileInfo("vrr13-calibration.json").absoluteFilePath().toStdString();
-        }
-        // The retired extra-queue flag remains only for historical replay;
-        // the timing profile controls delay and stale-frame replacement.
-
-        if (!enableVsync) {
-            fallbackReason = VrrFallbackReason::IneffectiveVsync;
-        }
-        else if (config.displayRefreshHz <= 0) {
-            fallbackReason = VrrFallbackReason::InvalidRefresh;
-        }
-        else if (!VrrRatePolicy::hasAdaptiveHeadroom(config.streamRateHz,
-                                                     config.displayRefreshHz)) {
-            fallbackReason = VrrFallbackReason::InsufficientHeadroom;
-            IVrrFramePresenter* presenter =
-                m_VsyncRenderer->getVrrFramePresenter();
-            if (presenter != nullptr &&
-                    presenter->checkSupport() == VrrFallbackReason::NoFallback &&
-                    !presenter->restoreFixedPresentation(fallbackReason)) {
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             "VRR pacing lacks adaptive-refresh headroom and the presenter cannot restore fixed presentation");
-                return false;
-            }
-        }
-        else {
-            IVrrFramePresenter* presenter =
-                m_VsyncRenderer->getVrrFramePresenter();
-            if (presenter == nullptr) {
-                fallbackReason = VrrFallbackReason::UnsupportedRenderer;
-            }
-            else {
-                fallbackReason = presenter->checkSupport();
-                if (fallbackReason == VrrFallbackReason::NoFallback &&
-                        ultraLowLatencyVrr && !presenter->supportsUltraLowLatencyVrr()) {
-                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                                "Ultra Low Latency VRR: playback presenter unavailable; retaining the negotiated stream rate");
-#ifdef Q_OS_DARWIN
-                    fallbackReason = VrrFallbackReason::AdaptivePresentationUnavailable;
-                    if (!presenter->restoreFixedPresentation(fallbackReason)) {
-                        return false;
-                    }
-#endif
-                }
-                if (fallbackReason == VrrFallbackReason::NoFallback) {
-                    m_VrrWorker = std::make_unique<VrrPacingWorker>(
-                        presenter, config, &m_Telemetry);
-                    if (m_VrrWorker->start()) {
-                        Session::get()->getOverlayManager().setOverlayRenderer(m_VsyncRenderer);
-                        m_DisplayFps = config.displayRefreshHz;
-                        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                                    "VRR pacing: target %d Hz with %d FPS stream (adaptive timestamp playout, frame timing %s, buffer %.2f frames, target %.2f%%, history %d s, tolerance %.2f ms)",
-                                    m_DisplayFps, m_MaxVideoFps,
-                                    config.smoothFrameTiming ? "smoothed" : "follows host timestamps",
-                                    config.timingOptions.bufferPerMille / 1000.0,
-                                    config.timingOptions.targetHundredths / 100.0,
-                                    config.timingOptions.historySeconds,
-                                    config.timingOptions.toleranceUs / 1000.0);
-                        return true;
-                    }
-
-                    fallbackReason = VrrFallbackReason::InitializationFailed;
-                    if (!presenter->restoreFixedPresentation(fallbackReason)) {
-                        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                                     "VRR pacing worker failed to start and the presenter cannot restore fixed presentation");
-                        m_VrrWorker.reset();
-                        return false;
-                    }
-
-                    m_VrrWorker.reset();
-                }
-            }
-        }
-
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "VRR pacing unavailable: %s; falling back to fixed V-sync pacing",
-                    vrrFallbackReasonName(fallbackReason));
-
-        // VRR requires V-sync at the session boundary, so its rejection still
-        // has a valid fixed-pacing fallback even if the user did not select
-        // the older frame-pacing checkbox.
-        enablePacing = enablePacing || enableVsync;
+    m_NativePresentation = presenter != nullptr;
+    if (!presenter) {
+        m_BufferedPresenter = std::make_unique<BufferedRendererPresenter>(*m_Renderer, m_Telemetry, vsync);
+        presenter = m_BufferedPresenter.get();
     }
-
-    // The VRR success path uses its strict session refresh snapshot and
-    // returned above. Keep the legacy fallback query out of that path so it
-    // cannot invent a 60 Hz value or produce an unrelated warning.
-    m_DisplayFps = StreamUtils::getDisplayRefreshRate(window);
-
-    if (enablePacing) {
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                    "Frame pacing: target %d Hz with %d FPS stream",
-                    m_DisplayFps, m_MaxVideoFps);
-
-        SDL_SysWMinfo info;
-        SDL_VERSION(&info.version);
-        if (!SDL_GetWindowWMInfo(window, &info)) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "SDL_GetWindowWMInfo() failed: %s",
-                         SDL_GetError());
-            return false;
-        }
-
-        switch (info.subsystem) {
-    #ifdef Q_OS_WIN32
-        case SDL_SYSWM_WINDOWS:
-            m_VsyncSource = new DxVsyncSource(this);
-            break;
-    #endif
-
-    #if defined(SDL_VIDEO_DRIVER_WAYLAND) && defined(HAS_WAYLAND)
-        case SDL_SYSWM_WAYLAND:
-            m_VsyncSource = new WaylandVsyncSource(this);
-            break;
-    #endif
-
-        default:
-            // Platforms without a VsyncSource will just render frames
-            // immediately like they used to.
-            break;
-        }
-
-        SDL_assert(m_VsyncSource != nullptr || !(m_RendererAttributes & RENDERER_ATTRIBUTE_FORCE_PACING));
-
-        if (m_VsyncSource != nullptr && !m_VsyncSource->initialize(window, m_DisplayFps)) {
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "Vsync source failed to initialize. Frame pacing will not be available!");
-            delete m_VsyncSource;
-            m_VsyncSource = nullptr;
-        }
+    VrrSessionConfig config;
+    config.latencyMode = latencyMode;
+    config.timingOptions = timingOptions.resolved(latencyMode);
+    config.streamRateHz = streamFps;
+    config.displayRefreshHz = displayHz > 0 ? displayHz : StreamUtils::getDisplayRefreshRate(window);
+    // A VRR display keeps the session identity, calibration and startup
+    // reserve it had before fixed refresh shared the adaptive buffer. With
+    // V-Sync on any other display, presentation lands on fixed refreshes.
+    config.fixedRefresh = vsync && !vrrDisplay;
+    config.allowTearing = vrrDisplay || !vsync;
+    config.presentAtSourceDeadline = !vsync && !presenter->alwaysSynchronizesAdaptivePresent();
+    config.smoothFrameTiming = framePacing;
+    if (!calibrationKey.isEmpty()) {
+        // A saved reserve describes a settled VRR schedule. Fixed refresh
+        // starts cold and adapts to this stream's frame delivery.
+        config.cacheStartupReserve = vrrDisplay && m_NativePresentation &&
+            WMUtils::allowsGamescopeStartupReserveCache();
+        const QString display = QString::fromUtf8(SDL_GetDisplayName(SDL_GetWindowDisplayIndex(window)));
+        config.calibrationKey = (vrrDisplay ?
+            calibrationKey + QStringLiteral("|display=%1|stream=%2|refresh=%3")
+                .arg(display).arg(streamFps).arg(config.displayRefreshHz) :
+            calibrationKey + QStringLiteral("|display=%1|stream=%2|refresh=%3|native=%4")
+                .arg(display).arg(streamFps).arg(config.displayRefreshHz).arg(m_NativePresentation)).toStdString();
+        config.calibrationPath = Path::getCacheFileInfo("vrr13-calibration.json").absoluteFilePath().toStdString();
     }
-    else {
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                    "Frame pacing disabled: target %d Hz with %d FPS stream",
-                    m_DisplayFps, m_MaxVideoFps);
+    m_Worker = std::make_unique<VrrPacingWorker>(presenter, config, &m_Telemetry);
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Adaptive buffer: %d FPS, %d Hz, %s presenter, V-Sync %s, %s, Frame Pacing %s",
+                streamFps, config.displayRefreshHz, m_NativePresentation ? "native" : "buffered",
+                vsync ? "on" : "off",
+                vrrDisplay ? "variable refresh" : vsync ? "fixed refresh (whole-refresh buffer)" : "tearing allowed",
+                framePacing ? "on" : "off");
+    if (!m_Worker->start()) return false;
+    if (auto session = Session::get()) {
+        session->getOverlayManager().setOverlayRenderer(m_Renderer);
     }
-
-    if (m_VsyncSource != nullptr) {
-        m_VsyncThread = SDL_CreateThread(Pacer::vsyncThread, "PacerVsync", this);
-    }
-
-    // Tell overlay manager to use this frontend renderer
-    Session::get()->getOverlayManager().setOverlayRenderer(m_VsyncRenderer);
-
-    if (m_VsyncRenderer->isRenderThreadSupported()) {
-        m_RenderThread = SDL_CreateThread(Pacer::renderThread, "PacerRender", this);
-    }
-
     return true;
-}
-
-void Pacer::signalVsync()
-{
-    QMutexLocker locker(&m_FrameQueueLock);
-    m_VsyncPending = true;
-    m_VsyncSignalled.wakeOne();
 }
 
 void Pacer::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info)
 {
-    if (m_VrrWorker != nullptr) {
-        m_VrrWorker->notifyWindowChanged(info);
-        return;
-    }
-
-    if (info && (info->stateChangeFlags & (WINDOW_STATE_CHANGE_DISPLAY |
-            WINDOW_STATE_CHANGE_SIZE | WINDOW_STATE_CHANGE_SUSPENDED |
-            WINDOW_STATE_CHANGE_RESTORED))) {
-        QMutexLocker lock(&m_FrameQueueLock);
-        m_LegacyCaptureStarts.clear();
-        m_Telemetry.resetCaptureLatency();
-    }
-
-    // Legacy pacing has no additional window-state work. The VRR worker
-    // overrides this path to discard stale work on suspension/minimize.
-}
-
-void Pacer::renderFrame(AVFrame* frame)
-{
-    const uint64_t decoderOutputUs =
-        static_cast<uint64_t>(frame->pkt_dts);
-    CapturePresentObserver observer;
-    if (LiIsCaptureTimingEnabled()) {
-        QMutexLocker lock(&m_FrameQueueLock);
-        const auto captureStartHostUs = m_LegacyCaptureStarts.take(frame);
-        auto history = m_Telemetry.captureHistory();
-        const auto epoch = history.lock()->epoch();
-        observer = [history, epoch, captureStartHostUs](const VrrPresentFeedback& feedback) {
-            if (auto active = history.lock()) {
-                Overlay::TimingGraphInput event;
-                event.backend = feedback.nativeBackendValid ? uint32_t(feedback.nativeBackend) : 0;
-                event.submitted = feedback.presented && !feedback.cancelled &&
-                    feedback.submissionTimeValid;
-                event.idValid = feedback.submissionIdValid;
-                event.submissionId = feedback.submissionId;
-                event.submissionUs = feedback.submissionTimeUs;
-                event.displayValid = feedback.latchSampleValid && !feedback.captureDisplayIsNested &&
-                    (feedback.latchTimeKind == Vrr13::PresentationTimeKind::DisplayEstimate ||
-                     (feedback.latchTimeKind == Vrr13::PresentationTimeKind::DisplayEvent &&
-                      feedback.latchTimeUs <= LiGetMicroseconds()));
-                event.displayId = feedback.latchSubmissionId;
-                event.displayUs = feedback.latchTimeUs;
-                active->record(event, captureStartHostUs, feedback.presentationUncertaintyUs,
-                               feedback.latchTimeKind, epoch, feedback.captureTimingDiscontinuity);
-            }
-        };
-    }
-    const uint64_t beforeRender = LiGetMicroseconds();
-    m_VsyncRenderer->acquireRenderLock();
-    if (observer) m_VsyncRenderer->renderFrameWithCaptureTiming(frame, observer);
-    else m_VsyncRenderer->renderFrame(frame);
-    m_VsyncRenderer->releaseRenderLock();
-    const uint64_t afterRender = LiGetMicroseconds();
-
-    m_Telemetry.recordLegacyFrame(
-        afterRender >= decoderOutputUs ?
-            afterRender - decoderOutputUs : 0,
-        afterRender >= beforeRender ? afterRender - beforeRender : 0);
-
-    // Wait until after next frame to free this one to ensure the GPU
-    // doesn't stall or read garbage if the backing buffer gets returned
-    // to the pool and the decoder tries to write a new frame into it
-    std::swap(frame, m_DeferredFreeFrame);
-    av_frame_free(&frame);
-
-    // Drop frames if we have too many queued up for a while
-    QMutexLocker frameQueueLocker(&m_FrameQueueLock);
-
-    int frameDropTarget;
-
-    if (m_RendererAttributes & RENDERER_ATTRIBUTE_NO_BUFFERING) {
-        // Renderers that don't buffer any frames but don't support waitToRender() need us to buffer
-        // an extra frame to ensure they don't starve while waiting to present.
-        frameDropTarget = 1;
-    }
-    else {
-        frameDropTarget = 0;
-        for (int queueHistoryEntry : std::as_const(m_RenderQueueHistory)) {
-            if (queueHistoryEntry == 0) {
-                // Be lenient as long as the queue length
-                // resolves before the end of frame history
-                frameDropTarget = 2;
-                break;
-            }
-        }
-
-        // Keep a rolling 500 ms window of render queue history
-        if (m_RenderQueueHistory.count() == m_MaxVideoFps / 2) {
-            m_RenderQueueHistory.dequeue();
-        }
-
-        m_RenderQueueHistory.enqueue(m_RenderQueue.count());
-    }
-
-    // Catch up if we're several frames ahead
-    while (m_RenderQueue.count() > frameDropTarget) {
-        AVFrame* frame = m_RenderQueue.dequeue();
-        m_LegacyCaptureStarts.remove(frame);
-
-        // Drop the lock while we call av_frame_free()
-        frameQueueLocker.unlock();
-        m_Telemetry.recordLegacyDrop();
-        av_frame_free(&frame);
-        frameQueueLocker.relock();
-    }
-}
-
-void Pacer::dropFrameForEnqueue(QQueue<AVFrame*>& queue)
-{
-    SDL_assert(queue.size() <= MAX_QUEUED_FRAMES);
-    if (queue.size() == MAX_QUEUED_FRAMES) {
-        AVFrame* frame = queue.dequeue();
-        m_LegacyCaptureStarts.remove(frame);
-
-        // Drop the lock while we call av_frame_free()
-        m_FrameQueueLock.unlock();
-        m_Telemetry.recordLegacyDrop();
-        av_frame_free(&frame);
-        m_FrameQueueLock.lock();
-    }
-}
-
-void Pacer::submitFrame(AVFrame* frame, uint64_t captureStartHostUs)
-{
-    // Make sure initialize() has been called
-    SDL_assert(m_MaxVideoFps != 0);
-
-    // Queue the frame and possibly wake up the render thread
-    m_FrameQueueLock.lock();
-    if (captureStartHostUs) {
-        m_LegacyCaptureStarts.insert(frame, captureStartHostUs);
-    }
-    if (m_VsyncSource != nullptr) {
-        dropFrameForEnqueue(m_PacingQueue);
-        m_PacingQueue.enqueue(frame);
-        m_FrameQueueLock.unlock();
-        m_PacingQueueNotEmpty.wakeOne();
-    }
-    else {
-        enqueueFrameForRenderingAndUnlock(frame);
-    }
+    if (m_Worker) m_Worker->notifyWindowChanged(info);
 }
 
 void Pacer::submitFrame(PacedFrame&& frame)
 {
-    if (m_VrrWorker != nullptr) {
-        m_VrrWorker->submit(std::move(frame));
-        return;
-    }
-
-    const auto captureStartHostUs = frame.captureStartHostUs();
-    submitFrame(frame.release(), captureStartHostUs);
-}
-
-bool Pacer::isVrrActive() const
-{
-    return m_VrrWorker != nullptr;
+    m_Worker->submit(std::move(frame));
 }

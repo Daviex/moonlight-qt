@@ -363,7 +363,9 @@ private slots:
         auto* session = new ConsoleSession(model);
         session->reportSteamOverlayOff = gamescope || tag == "deck" || tag == "docked-resume" || tag == "windowed";
         const bool hasOverlayWarning = prefs->steamPerformanceOverlayWarning && session->reportSteamOverlayOff;
-        const bool hasLaunchWarning = tag == "maximized";
+        session->reportDockAccessDenied = tag == "docked-resume";
+        const bool hasDockWarning = session->reportDockAccessDenied;
+        const bool hasLaunchWarning = tag == "maximized" || hasDockWarning;
         if (hasLaunchWarning) session->launchWarnings = {QStringLiteral("Software decoding may reduce performance.")};
         model->launchSession = session;
         model->runningAppId = runningAppId;
@@ -403,19 +405,23 @@ private slots:
             }
             QVERIFY(QMetaObject::invokeMethod(manager, "quitAppCompleted", Q_ARG(QVariant, QVariant())));
         }
-        if (hasLaunchWarning || hasOverlayWarning) {
+        const bool hasWarning = hasLaunchWarning || hasOverlayWarning || hasDockWarning;
+        QString warningText;
+        if (hasWarning) {
             QTRY_VERIFY(visualItem(root->contentItem(), "launchWarningBanner") &&
                         visualItem(root->contentItem(), "launchWarningBanner")->isVisible());
             auto* warning = visualItem(root->contentItem(), "launchWarningBanner");
             auto* copy = visualItem(warning, "launchWarningText");
             QVERIFY(copy);
-            const auto expected = hasLaunchWarning ? session->launchWarnings.first() :
-                                                     QStringLiteral("Steam Performance Overlay is off.");
-            const auto text = copy->property("text").toString();
-            QVERIFY(text.contains(expected));
             if (hasOverlayWarning) {
-                QVERIFY(text.contains("VRR may not work because of Gamescope bugs."));
-                QVERIFY(text.contains("level 1 or higher"));
+                QTRY_VERIFY(copy->property("text").toString().contains("Steam Performance Overlay is off."));
+            }
+            warningText = copy->property("text").toString();
+            if (hasLaunchWarning) QVERIFY(warningText.contains(session->launchWarnings.first()));
+            if (hasDockWarning) QVERIFY(warningText.contains("Moonlight could not access the BenQ dock."));
+            if (hasOverlayWarning) {
+                QVERIFY(warningText.contains("VRR may not work because of Gamescope bugs."));
+                QVERIFY(warningText.contains("level 1 or higher"));
             }
             QVERIFY(!session->started);
             QVERIFY(!warning->hasActiveFocus());
@@ -424,9 +430,14 @@ private slots:
                 QVERIFY(warning->mapToScene({0, warning->height()}).y() <= title->mapToScene({}).y());
             }
         }
-        QTRY_VERIFY_WITH_TIMEOUT(session->started, hasLaunchWarning || hasOverlayWarning ? 4600 : 1500);
-        if (!hasLaunchWarning && !hasOverlayWarning) {
-            auto* warning = visualItem(root->contentItem(), "launchWarningBanner");
+        QTRY_VERIFY_WITH_TIMEOUT(session->started, hasWarning ? 4600 : 1500);
+        auto* warning = visualItem(root->contentItem(), "launchWarningBanner");
+        if (hasWarning) {
+            QVERIFY(warning && warning->isVisible());
+            auto* copy = visualItem(warning, "launchWarningText");
+            QVERIFY(copy);
+            QCOMPARE(copy->property("text").toString(), warningText);
+        } else {
             QVERIFY(!warning || !warning->isVisible());
         }
         QCOMPARE(QGuiApplication::focusWindow(), root);
@@ -1722,23 +1733,24 @@ private slots:
         QSettings().remove("ui/recentApps/host-one");
     }
     void ultraLowLatencyFrameRateSetting_data() {
-        QTest::addColumn<int>("limit");
+        QTest::addColumn<bool>("tearing");
         QTest::addColumn<int>("requestedFps");
         QTest::addColumn<int>("shownFps");
         QTest::addColumn<bool>("custom");
-        QTest::newRow("qualified") << 116 << 120 << 116 << false;
-        QTest::newRow("fallback") << 116 << 120 << 116 << false;
-        QTest::newRow("explicit 116") << 116 << 116 << 116 << false;
-        QTest::newRow("explicit 100") << 116 << 100 << 100 << false;
-        QTest::newRow("custom below refresh") << 116 << 90 << 90 << true;
-        QTest::newRow("custom above refresh") << 116 << 200 << 200 << true;
-        QTest::newRow("custom equal refresh") << 116 << 120 << 120 << true;
+        QTest::newRow("maximum synchronized") << false << 120 << 116 << false;
+        QTest::newRow("maximum tearing") << true << 120 << 116 << false;
+        QTest::newRow("explicit 116") << false << 116 << 116 << false;
+        QTest::newRow("explicit 100") << false << 100 << 100 << false;
+        QTest::newRow("custom below refresh") << false << 90 << 90 << true;
+        QTest::newRow("custom above refresh") << false << 200 << 200 << true;
+        QTest::newRow("custom equal refresh") << false << 120 << 120 << true;
     }
     void ultraLowLatencyFrameRateSetting() {
-        QFETCH(int, limit);
+        QFETCH(bool, tearing);
         QFETCH(int, requestedFps);
         QFETCH(int, shownFps);
         QFETCH(bool, custom);
+        QScopedValueRollback<StreamingPreferences::FpsPreset> maxPreset(prefs->fpsPreset, StreamingPreferences::LegacyFpsPreset);
         const int savedFps = prefs->fps;
         const int savedBitrate = prefs->bitrateKbps;
         const bool savedCustomFps = prefs->customFps;
@@ -1746,8 +1758,8 @@ private slots:
         const bool savedVrr = prefs->enableVrr;
         const bool savedVsync = prefs->enableVsync;
         const bool savedUltraLowLatency = prefs->ultraLowLatencyVrr;
-        prefs->setProperty("enableVsync", true);
-        prefs->setProperty("enableVrr", true);
+        prefs->setProperty("enableVsync", !tearing);
+        prefs->setProperty("enableVrr", false);
         prefs->setProperty("ultraLowLatencyVrr", false);
         prefs->setProperty("fps", requestedFps);
 
@@ -1763,9 +1775,6 @@ ApplicationWindow {
     width: 1280
     height: 600
     property bool pollingActive: false
-    property int probeLimit: 116
-    Component.onCompleted: SystemProperties.mockUltraLowLatencyVrrFpsLimit = probeLimit
-    onProbeLimitChanged: SystemProperties.mockUltraLowLatencyVrrFpsLimit = probeLimit
     Item { id: stackView; property bool focusViewAfterDialog: false }
     Views.SettingsView { anchors.fill: parent }
 }
@@ -1773,25 +1782,31 @@ ApplicationWindow {
         engine.loadData(wrapper, directory.resolved(QUrl("FrameRateTest.qml")));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto* root = engine.rootObjects().first();
-        QVERIFY(root->setProperty("probeLimit", limit));
         auto* row = root->findChild<QObject*>("frameRateRow");
         auto* toggle = root->findChild<QObject*>("ultraLowLatencyVrr");
         QVERIFY(row && toggle);
         auto* editor = row->property("editor").value<QObject*>();
         QVERIFY(editor);
 
+        auto* preset = root->findChild<QObject*>("belowRefreshPreset");
+        QVERIFY(preset);
+        QVERIFY(QMetaObject::invokeMethod(preset, "activateSetting"));
+        QCOMPARE(prefs->fps, shownFps);
         QVERIFY(QMetaObject::invokeMethod(toggle, "activateSetting"));
         QVERIFY(prefs->ultraLowLatencyVrr);
-        QCOMPARE(editor->property("fpsLimit").toInt(), 1);
+        QCOMPARE(editor->property("belowRefresh").toBool(), true);
         QVERIFY(editor->property("currentText").toString().contains(QString("%1 FPS").arg(shownFps)));
         QCOMPARE(prefs->fps, shownFps);
 
         QVERIFY(QMetaObject::invokeMethod(toggle, "activateSetting"));
         QVERIFY(!prefs->ultraLowLatencyVrr);
-        QCOMPARE(editor->property("fpsLimit").toInt(), 0);
+        QCOMPARE(editor->property("belowRefresh").toBool(), true);
         QVERIFY(editor->property("currentText").toString().contains(QString("%1 FPS").arg(shownFps)));
         QCOMPARE(prefs->fps, shownFps);
 
+        QVERIFY(QMetaObject::invokeMethod(preset, "activateSetting"));
+        QCOMPARE(editor->property("belowRefresh").toBool(), false);
+        QCOMPARE(prefs->fps, requestedFps);
         prefs->setProperty("customFps", savedCustomFps);
         prefs->setProperty("fps", savedFps);
         prefs->setProperty("bitrateKbps", savedBitrate);
@@ -2309,21 +2324,18 @@ ApplicationWindow {
         QTest::keyClick(root, Qt::Key_F, Qt::ControlModifier);
         QTRY_VERIFY(search->hasActiveFocus());
         prefs->setProperty("enableVrr", vrrBefore);
-        // Selecting a search result must show the live disabled proxy and its
-        // explanation. Merely browsing it must leave the preference untouched.
+        // Smoothing stays editable with tearing allowed.
         const bool vsyncBefore = prefs->enableVsync;
         prefs->setProperty("enableVsync", false);
         type("frame pacing");
         QTRY_VERIFY(results->property("count").toInt() > 0);
         QTest::keyClick(root, Qt::Key_Return);
-        QTRY_VERIFY(root->activeFocusItem()->property("disabledSettingProxy").toBool());
-        QVERIFY(root->activeFocusItem()->property("settingsHelp").toString().contains("V-Sync"));
-        QTest::keyClick(root, Qt::Key_Return);
-        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTRY_COMPARE(root->activeFocusItem()->property("settingsLabel").toString(), QString("Frame Pacing"));
+        const bool smoothing = prefs->smoothVrrFrameTiming;
+        QTest::keyClick(root, Qt::Key_Space);
+        QTRY_COMPARE(prefs->smoothVrrFrameTiming, !smoothing);
+        prefs->setProperty("smoothVrrFrameTiming", smoothing);
         QVERIFY(!prefs->enableVsync);
-        QTest::keyClick(root, Qt::Key_Escape);
-        QTRY_VERIFY(!dialog->property("visible").toBool());
-        QTRY_VERIFY(root->activeFocusItem()->property("disabledSettingProxy").toBool());
         prefs->setProperty("enableVsync", vsyncBefore);
         auto* done = root->findChild<QQuickItem*>("desktopSettingsDone");
         QVERIFY(done);
@@ -2332,6 +2344,7 @@ ApplicationWindow {
     }
 
     void benqDockUsesMoreHelp() {
+#ifdef Q_OS_LINUX
         QScopedValueRollback<bool> enabledVrr(prefs->enableVrr, true);
         QScopedValueRollback<bool> enabledVsync(prefs->enableVsync, true);
         QQmlApplicationEngine engine;
@@ -2345,7 +2358,7 @@ import "." as Views
 ApplicationWindow {
     visible: true; width: 1280; height: 800
     property bool pollingActive: false
-    Component.onCompleted: SystemProperties.mockGr10State = SystemProperties.Gr10NeedsHelper
+    Component.onCompleted: SystemProperties.mockGr10State = SystemProperties.Gr10Unavailable
     Item { id: stackView; property bool focusViewAfterDialog: false }
     Views.SettingsView { objectName: "dockSettings"; anchors.fill: parent }
 }
@@ -2364,7 +2377,10 @@ ApplicationWindow {
         QTRY_VERIFY(settings->property("helpDialogOnly").toBool());
         QVERIFY(QMetaObject::invokeMethod(settings, "optionsAction"));
         QTRY_VERIFY(dialog->property("visible").toBool());
-        QVERIFY(dialog->property("text").toString().contains("Install or update the SteamOS GR10 recovery helper"));
+        QVERIFY(dialog->property("text").toString().contains("Moonlight cannot access this dock directly"));
+#else
+        QSKIP("BenQ GR10 dock detection runs only on Linux");
+#endif
     }
 
     void steamFrameSettingsNavigation() {
@@ -2962,7 +2978,7 @@ ApplicationWindow {
             latencyRow->forceActiveFocus();
             press(SDL_CONTROLLER_BUTTON_X);
             QTRY_VERIFY(help->property("opened").toBool());
-            QVERIFY(help->property("text").toString().contains("Latency savings depend on the display"));
+            QVERIFY(help->property("text").toString().contains("native low-latency presentation"));
 
             auto* background = help->property("background").value<QQuickItem*>();
             auto* message = visualItem(root->contentItem(), "messageScroll");
@@ -2990,35 +3006,15 @@ ApplicationWindow {
         vsyncSetting->forceActiveFocus();
         auto* vsyncRow=root->activeFocusItem();
         press(SDL_CONTROLLER_BUTTON_A); QVERIFY(!prefs->enableVsync);
-        auto* disabledPacing=root->findChild<QQuickItem*>("framePacingRow"); QVERIFY(disabledPacing);
-        QVERIFY(!disabledPacing->isEnabled());
-        QCOMPARE(disabledPacing->property("settingsNavigation").value<QObject*>(),page);
+        auto* pacing=root->findChild<QQuickItem*>("framePacingRow");
+        QVERIFY(pacing && pacing->isEnabled());
         press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
-        QVERIFY(root->activeFocusItem()->isEnabled());
-        QCOMPARE(root->activeFocusItem()->property("settingsLabel").toString(), QString("Frame pacing"));
-        QVERIFY(root->activeFocusItem()->property("disabledSettingProxy").toBool());
-        auto* disabledProxy = root->activeFocusItem();
-        const auto disabledSnapshot = snapshot();
-        for (const QSize size : {QSize(800,500), QSize(1280,720)}) {
-            root->resize(size);
-            QTRY_VERIFY(QLineF(disabledProxy->mapToScene(QPointF()), disabledPacing->mapToScene(QPointF())).length() < 1);
-            QTRY_VERIFY(qAbs(disabledProxy->width() - disabledPacing->width()) < 1);
-            QTRY_VERIFY(qAbs(disabledProxy->height() - disabledPacing->height()) < 1);
-            QTRY_COMPARE(root->activeFocusItem(), disabledProxy);
-            QTRY_VERIFY(disabledProxy->mapToItem(pane, QPointF()).y() >= -1 &&
-                disabledProxy->mapToItem(pane, QPointF()).y() + disabledProxy->height() <= pane->height() + 1);
-            QCOMPARE(snapshot(), disabledSnapshot);
-            captureState(QString("disabled-row-%1").arg(size.width()));
-        }
-        press(SDL_CONTROLLER_BUTTON_A);
-        auto* disabledHelp = root->findChild<QObject*>("settingsHelpDialog"); QVERIFY(disabledHelp);
-        QTRY_VERIFY(disabledHelp->property("visible").toBool());
-        QVERIFY(!disabledHelp->property("text").toString().isEmpty());
-        press(SDL_CONTROLLER_BUTTON_B); QTRY_VERIFY(!disabledHelp->property("visible").toBool());
-        QCOMPARE(snapshot(), disabledSnapshot);
+        QTRY_COMPARE(root->activeFocusItem(), pacing);
+        const bool smoothing = prefs->smoothVrrFrameTiming;
+        press(SDL_CONTROLLER_BUTTON_A); QCOMPARE(prefs->smoothVrrFrameTiming, !smoothing);
+        press(SDL_CONTROLLER_BUTTON_A); QCOMPARE(prefs->smoothVrrFrameTiming, smoothing);
         press(SDL_CONTROLLER_BUTTON_DPAD_UP); QCOMPARE(root->activeFocusItem(),vsyncRow);
         press(SDL_CONTROLLER_BUTTON_A); QVERIFY(prefs->enableVsync);
-#ifdef Q_OS_WIN
         QQuickItem* vrrSetting = nullptr;
         for (auto* item : root->findChildren<QQuickItem*>()) {
             if (item->isVisible() && item->property("settingsLabel").toString() == "VRR") {
@@ -3034,6 +3030,7 @@ ApplicationWindow {
         const int savedFps = prefs->fps;
         const int savedBitrate = prefs->bitrateKbps;
         prefs->setProperty("fps", 116);
+        prefs->fpsPreset = StreamingPreferences::MaximumFpsPreset;
         vrrSetting->forceActiveFocus();
         press(SDL_CONTROLLER_BUTTON_A);
         QVERIFY(!prefs->enableVrr);
@@ -3044,26 +3041,27 @@ ApplicationWindow {
         QCOMPARE(prefs->fps, 116);
         QCOMPARE(frameRate->property("currentText").toString(), QString("116 FPS"));
         prefs->setProperty("fps", 100);
+        prefs->fpsPreset = StreamingPreferences::ExplicitFpsPreset;
         press(SDL_CONTROLLER_BUTTON_A);
         QCOMPARE(prefs->fps, 100);
         press(SDL_CONTROLLER_BUTTON_A);
-        QCOMPARE(frameRate->property("currentText").toString(), QString("100 FPS (Low-latency VRR)"));
-        prefs->setProperty("fps", 120);
+        QVERIFY(frameRate->property("currentText").toString().contains("100 FPS"));
+        prefs->setProperty("fps", 116);
+        QVERIFY(QMetaObject::invokeMethod(frameRate, "reinitialize"));
         auto* ultraLowLatency = root->findChild<QQuickItem*>("ultraLowLatencyVrr");
         QVERIFY(ultraLowLatency);
         ultraLowLatency->forceActiveFocus();
         press(SDL_CONTROLLER_BUTTON_A);
         QVERIFY(prefs->ultraLowLatencyVrr);
-        QCOMPARE(frameRate->property("fpsLimit").toInt(), 1);
+        QCOMPARE(frameRate->property("belowRefresh").toBool(), true);
         QCOMPARE(frameRate->property("currentText").toString(), QString("116 FPS"));
         QCOMPARE(prefs->fps, 116);
         press(SDL_CONTROLLER_BUTTON_A);
         QVERIFY(!prefs->ultraLowLatencyVrr);
-        QCOMPARE(frameRate->property("fpsLimit").toInt(), 0);
+        QCOMPARE(frameRate->property("belowRefresh").toBool(), true);
         QCOMPARE(frameRate->property("currentText").toString(), QString("116 FPS"));
         prefs->setProperty("fps", savedFps);
         prefs->setProperty("bitrateKbps", savedBitrate);
-#endif
         page->setProperty("category",4); rail->forceActiveFocus(); QTest::qWait(30);
         auto* motion=root->findChild<QQuickItem*>("reduceMotionRow"); QVERIFY(motion && motion->isVisible());
         const bool previousMotion=prefs->uiReducedMotion;

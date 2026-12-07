@@ -111,6 +111,7 @@ static thread_local bool s_WritingLog;
 static bool s_SuppressVerboseOutput;
 static QRegularExpression k_RikeyRegex("&rikey=\\w+");
 static QRegularExpression k_RikeyIdRegex("&rikeyid=[\\d-]+");
+static QRegularExpression k_ClientCertRegex("&clientcert=\\w+");
 #ifdef LOG_TO_FILE
 // Max log file size of 10 MB
 static const uint64_t k_MaxLogSizeBytes = 10 * 1024 * 1024;
@@ -161,9 +162,13 @@ void logToLoggerStream(QString& message)
     }
 #endif
 
-    // Strip session encryption keys and IVs from the logs
+    // Strip session encryption keys, IVs, and client certificate from the logs
+    //
+    // NB: The client certificate is redacted for log line length reasons, since
+    // certificates (especially PQC ones) can be particularly massive.
     message.replace(k_RikeyRegex, "&rikey=REDACTED");
     message.replace(k_RikeyIdRegex, "&rikeyid=REDACTED");
+    message.replace(k_ClientCertRegex, "&clientcert=REDACTED");
 
     bool normalOutput = true;
 #ifdef LOG_TO_FILE
