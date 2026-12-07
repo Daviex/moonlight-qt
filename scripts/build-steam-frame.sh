@@ -12,10 +12,10 @@ build_dir=$(realpath "$build_dir")
 
 # Keep the release's Vulkan assets, codecs and matching Qt 6.8 plugins together.
 # Build the launcher and the player that handles Moonlight's selected numeric app ID.
-player_version=1.3.4
+player_version=$(bash scripts/build-steam-frame-player.sh --version)
 archive=moonlight-xr-steam-frame-$player_version-linux-arm64.tar.gz
 player_url=https://github.com/simplysanatori/moonlight-xr-steam-frame/releases/download/v$player_version/$archive
-digest=f88d11a0953cfc4d9cc1418051816cc6c0adf69060a22d417afd5fd0996659f8
+digest=14bbfb902d8897309edb37d783e481d7b98a98e17f7b2623c7848d862c50a17f
 scratch=$(mktemp -d "$build_dir/package.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 fetch_verified() {
@@ -61,12 +61,15 @@ bundle=$scratch/Moonlight-Steam-Frame
 mkdir -p "$bundle/app"
 tar -xzf "$build_dir/$archive" -C "$scratch" MoonlightXRNative/app MoonlightXRNative/CREDITS.md MoonlightXRNative/LICENSE.txt
 upstream=$scratch/MoonlightXRNative
+[[ $(cat "$upstream/app/VERSION") == "$player_version" ]]
 for item in assets lib plugins qml qt.conf VERSION bug-report.sh docs; do
     mv "$upstream/app/$item" "$bundle/app/"
 done
 bash scripts/build-steam-frame-player.sh "$build_dir/player-build" "$bundle/app/moonlight-xr"
-# Ship only the converter. SteamVR controller meshes stay on the headset.
-install -m 644 "$build_dir/player-build/src/tools/frame-models/frame-controller-models.py" "$bundle/app/"
+player_src=$build_dir/player-build/$player_version/src
+# Our launcher uses the standalone converter and caches each pair on the Frame.
+# The upstream flat launcher's other Steam integration tools are not needed.
+install -m 644 "$player_src/tools/frame-models/frame-controller-models.py" "$bundle/app/"
 install -m 755 packaging/steam-frame/prepare-frame-models.sh "$bundle/app/"
 if compgen -G "$bundle/app/assets/models/frame_controller_*" >/dev/null; then
     echo "Unexpected device-specific controller models in the bundle" >&2
@@ -93,7 +96,7 @@ cp "$upstream/CREDITS.md" "$bundle/CREDITS-moonlight-xr.md"
 printf 'launcher_commit=%s\nlauncher_version=%s\nplayer_assets_url=%s\nplayer_assets_sha256=%s\n' \
     "$commit" "$CI_VERSION" "$player_url" "$digest" > "$bundle/SOURCES"
 printf 'player_commit=%s\nplayer_patch_sha256=%s\n' \
-    "$(git -C "$build_dir/player-build/src" rev-parse HEAD)" \
+    "$(git -C "$player_src" rev-parse HEAD)" \
     "$(sha256sum packaging/steam-frame/player-handoff.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 printf 'depth_patch_sha256=%s\nlitert_version=2.21.0\n' \
     "$(sha256sum packaging/steam-frame/depth.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"

@@ -1,17 +1,17 @@
 diff --git a/app/main.c b/app/main.c
-index 8c6fc77..ff6a7f6 100644
+index eaf238c..9fe1bb7 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -1780,7 +1780,7 @@ static int rateRematch(void) {
-
+@@ -2034,7 +2034,7 @@ static int rateRematch(void) {
+ 
  // The stream ended by itself (the host closed it, or the network dropped and the retries are over, or
  // were never going to help): the way out it always had
 -static void streamEnded(Net* n) {
 +static void streamEnded(Net* n, int graceful) {
-     stopStream(n, 0);
-     pthread_mutex_lock(&g_lock);
-     launcher_stream_ended(&g_launch, 1);
-@@ -1789,7 +1789,10 @@ static void streamEnded(Net* n) {
+     if (mlxr_crash_slept_seconds() > atomic_load(&g_sleptAtLaunch)) {
+         atomic_store(&g_streamSlept, 1);
+         MLOG_I("the stream ended after the headset slept");
+@@ -2049,7 +2049,10 @@ static void streamEnded(Net* n) {
      pthread_mutex_unlock(&g_lock);
      int endedSay = g_endedSay;
      g_endedSay = 0;
@@ -23,7 +23,7 @@ index 8c6fc77..ff6a7f6 100644
          endForCaller(EXIT_STREAM_ENDED, "%s", endedSay ? MLXR_HOSTAPP_TEXT_ENDED
                                                         : "The stream ended: the host closed the session or the connection was lost");
  }
-@@ -2054,11 +2057,11 @@ static void* worker(void* arg) {
+@@ -2317,11 +2320,11 @@ static void* worker(void* arg) {
              if (ev == MLXR_RC_EV_SCHEDULED) {
                  teardownForRetry(n, MLXR_HOSTAPP_WHY_DROP);
              }
@@ -38,11 +38,11 @@ index 8c6fc77..ff6a7f6 100644
          // Native (lane wave1-failover): a stream that keeps losing video on its link moves to a better one
          else if (state == LAUNCH_STREAMING && atomic_load(&g_streaming) && !atomic_load(&g_linkDown) && !g_args.file &&
 diff --git a/stream/session.c b/stream/session.c
-index f3a70ba..3f82926 100644
+index 6dd0fd2..adec46f 100644
 --- a/stream/session.c
 +++ b/stream/session.c
-@@ -603,7 +603,8 @@ int stream_start(const StreamHost* host, STREAM_CONFIGURATION* cfg, FrameSlot* v
-     g_video = video;
+@@ -670,7 +670,8 @@ int stream_start(const StreamHost* host, STREAM_CONFIGURATION* cfg, FrameSlot* v
+     mlxr_vkimp_set_stream_colour(g_fullRange ? MLXR_COLOUR_FULL_RANGE : 0, 0.0f);
      atomic_store(&g_connected, 0);
      atomic_store(&g_failed, 0);
 -    atomic_store(&g_termCode, 0);
@@ -52,15 +52,15 @@ index f3a70ba..3f82926 100644
      LiInitializeServerInformation(&si);
      si.address = host->address;
 diff --git a/stream/session.h b/stream/session.h
-index 326763b..3b669e8 100644
+index 724ab0b..dc1b97b 100644
 --- a/stream/session.h
 +++ b/stream/session.h
-@@ -43,7 +43,7 @@ void stream_close_video(void);
+@@ -57,7 +57,7 @@ void stream_close_video(void);
  int stream_running(void);   // 1 while connected
  int stream_failed(void);    // 1 once the connection has terminated or failed
  // Native (lane wave3-session): the code moonlight-common-c ended the connection with (ML_ERROR_*, an errno
 -// for a socket failure, 0 for the host's graceful end); 0 until it has terminated. Reset by stream_start.
 +// for a socket failure, 0 for the host's graceful end). Reset to -1 (unspecified failure) by stream_start.
  int stream_termination_code(void);
-
+ 
  // Native (lane wave4-apollo): runs Apollo's server command number `index` (its place in the host's

@@ -1,22 +1,22 @@
+diff --git a/app/launcher.c b/app/launcher.c
+index b5534e7..e2a144b 100644
 --- a/app/launcher.c
 +++ b/app/launcher.c
 @@ -1,7 +1,10 @@
  // Moonlight XR Native: the launcher's state machine (see launcher.h). GPLv3.
  #include "launcher.h"
-
+ 
 +#include <errno.h>
 +#include <limits.h>
  #include <stdio.h>
 +#include <stdlib.h>
  #include <string.h>
-
+ 
  const char* launcher_state_name(LaunchState s) {
-@@ -67,6 +70,19 @@
-         l->apps[i] = apps[i];
-     }
+@@ -69,6 +72,19 @@ void launcher_apps(Launcher* l, int pc, const LaunchApp* apps, int n, int ok) {
      if (l->appPage * UI_LIST_ROWS >= l->appCount) l->appPage = 0;
-+}
-+
+ }
+ 
 +// A Qt handoff already carries a host-issued ID from the full, authenticated app list.
 +int launcher_handoff_id(const char* app) {
 +    if (!app || app[0] < '0' || app[0] > '9') return 0;
@@ -28,12 +28,16 @@
 +
 +int launcher_handoff_conflicts(int currentGame, int requested) {
 +    return currentGame != 0 && currentGame != requested;
- }
-
++}
++
  void launcher_autostart(Launcher* l, int pc, int appId) {
+     if (pc < 0 || pc >= l->pcCount) return;
+     l->pc = pc;
+diff --git a/app/launcher.h b/app/launcher.h
+index d88b090..6a270bb 100644
 --- a/app/launcher.h
 +++ b/app/launcher.h
-@@ -82,6 +82,8 @@
+@@ -82,6 +82,8 @@ void launcher_hosts(Launcher* l, const LaunchPc* pcs, int n);
  void launcher_pc_status(Launcher* l, int pc, int online, int paired, int currentGame);
  void launcher_apps(Launcher* l, int pc, const LaunchApp* apps, int n, int ok);
  // --host/--app: launch this as soon as the hosts are known (by the worker)
@@ -42,18 +46,20 @@
  void launcher_autostart(Launcher* l, int pc, int appId);
  void launcher_stream_started(Launcher* l);
  void launcher_stream_failed(Launcher* l, const char* why);
+diff --git a/app/main.c b/app/main.c
+index 6f643d1..ea86aa5 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -179,7 +179,7 @@
+@@ -203,7 +203,7 @@ static struct {
      const char* mode;
      const char* network;
-     int bitrate, h264Only, wake, swDecode;
+     int bitrate, h264Only, hevcOnly, wake, swDecode;
 -    int exitToCaller, packetSize, audio; // audio: 0 stereo (default), 1 5.1, 2 7.1
 +    int qtHandoff, qtHevcOnly, exitToCaller, packetSize, audio; // audio: 0 stereo (default), 1 5.1, 2 7.1
      double seconds;
      // Native (lane artemis-settings): the flat launcher's Artemis-style settings
      int virtualDisplay, scaleFactor, refreshX1000, noSops, localAudio, fullRange, clipboardSync, fpsMatch;
-@@ -1318,6 +1318,17 @@
+@@ -1505,6 +1505,17 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          g_rcFatal = 1;
          return -1;
      }
@@ -63,15 +69,15 @@
 +        setLastError("A different game is running on the PC. Return to Moonlight and choose whether to close it.");
 +        return -1;
 +    }
-+    const int hevcOnly = g_args.qtHandoff && g_args.qtHevcOnly;
-+    if (hevcOnly && !(comp->server_codec_mode_support & SCM_HEVC)) {
++    const int hevcOnly = g_args.qtHandoff ? g_args.qtHevcOnly : (g_args.hevcOnly || g_settings.codec == 2);
++    if (g_args.qtHandoff && hevcOnly && !(comp->server_codec_mode_support & SCM_HEVC)) {
 +        setLastError("HEVC was selected in Moonlight but this PC does not advertise an HEVC encoder.");
 +        return -1;
 +    }
      if (quitFirst && comp->current_game != 0 && comp->current_game != appId) {
          MLOG_I("ending app %d on %s before starting %d", comp->current_game, n->hosts.v[pc].name, appId);
          mlxr_server_quit_app(s, &err);
-@@ -1445,7 +1456,8 @@
+@@ -1645,7 +1656,8 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
              }
          }
          pthread_mutex_unlock(&g_lock);
@@ -81,7 +87,7 @@
      }
      memset(&g_job, 0, sizeof(g_job));
      mlxr_fill_server_info(&g_job.si, n->address[pc], comp, n->rtsp);
-@@ -1455,7 +1467,10 @@
+@@ -1655,7 +1667,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      // Native (lane wave4b-abr, flat-input): the network path's own bitrate, else --bitrate, else [stream] bitrate_kbps,
      // else the default; logged with where it came from, which the stream's start line repeats
      char bitrateWhy[128];
@@ -93,27 +99,31 @@
                                          bitrateWhy, sizeof(bitrateWhy));
      stream_set_bitrate_source(bitrateWhy);
      g_job.cfg.packetSize = 1392;
-@@ -1465,8 +1479,8 @@
+@@ -1665,12 +1680,11 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          g_job.cfg.packetSize = g_args.packetSize;
          g_job.cfg.streamingRemotely = STREAM_CFG_LOCAL;
      }
 -    int h264Only = g_args.h264Only || g_settings.codec == 3;
--    g_job.cfg.supportedVideoFormats = VIDEO_FORMAT_H264 | (h264Only ? 0 : VIDEO_FORMAT_H265);
+-    int hevcOnly = g_args.hevcOnly || g_settings.codec == 2;
 +    int h264Only = g_args.h264Only || (streamOverrides && streamOverrides->codec == 3);
-+    g_job.cfg.supportedVideoFormats = hevcOnly ? VIDEO_FORMAT_H265 : VIDEO_FORMAT_H264 | (h264Only ? 0 : VIDEO_FORMAT_H265);
-     // Native (lane artemis-settings): a custom (Apollo) rate stays under the same cap
-     g_job.cfg.clientRefreshRateX100 = lp.fps_x1000 > 0 ? lp.fps_x1000 / 10 : mlxr_launch_fps(&lp) * 100;
-     g_job.cfg.colorSpace = COLORSPACE_REC_709;
-@@ -1482,7 +1496,7 @@
+     // Native (lane av1): AV1 (8-bit main) is offered when the codec is not forced to HEVC or H.264, software
+     // decoding is off (the bundled FFmpeg has no AV1 decoder) and the headset's decoder lists AV1 (SteamOS 0.5.10+)
+     int hwAv1 = !g_args.swDecode && mlxr_vdec_supports(MLXR_CODEC_AV1);
+-    g_job.cfg.supportedVideoFormats = stream_offer_formats(g_settings.codec, g_args.h264Only, g_args.hevcOnly, g_args.swDecode, hwAv1);
++    g_job.cfg.supportedVideoFormats = stream_offer_formats(streamOverrides ? streamOverrides->codec : 0, h264Only, hevcOnly, g_args.swDecode, hwAv1);
+     g_job.cfg.supportedVideoFormats = stream_offer_ten_bit(g_job.cfg.supportedVideoFormats, tenBitMode); // native (lane hdr10)
+     int av1Offer = (g_job.cfg.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) != 0;
+     if (!h264Only && !hevcOnly && !av1Offer)
+@@ -1690,7 +1704,7 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      stream_set_hw_decode(!g_args.swDecode);
      n->streamPc = pc;
      n->streamApp = appId;
--    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate, h264Only ? "H.264" : "H.264/HEVC");
-+    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate, hevcOnly ? "HEVC" : h264Only ? "H.264" : "H.264/HEVC");
+-    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate, h264Only ? "H.264" : av1Offer ? "H.264/HEVC/AV1" : "H.264/HEVC");
++    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate, hevcOnly ? "HEVC" : h264Only ? "H.264" : av1Offer ? "H.264/HEVC/AV1" : "H.264/HEVC");
      // Native (lane aspect-ratio): what the lists grey out, said in the log when a Custom size or --mode asks for it
      int sizeLimit = settings_resolution_limit(w, h, h264Only);
      if (sizeLimit == SETTINGS_SIZE_H264_WIDTH)
-@@ -1505,12 +1519,14 @@
+@@ -1714,13 +1728,15 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      pthread_mutex_lock(&g_netLock);
      mlxr_udp_read(&g_udpPrev);
      pthread_mutex_unlock(&g_netLock);
@@ -121,6 +131,7 @@
 +    int streamResult = stream_start(&host, &g_job.cfg, &g_slot, &g_job.audio, &g_job.audioCfg);
 +    if (streamResult != 0) {
          mlxr_wifi_ps_end(&g_psGuard);
+         mlxr_hotspot_end(&g_hotspotGuard);
          stream_stop();
          xr_app_release_video();
          stream_close_video();
@@ -129,8 +140,8 @@
 +                                                          : "The stream could not connect (check the host's firewall and ports)");
          return -1;
      }
-     atomic_store(&g_streaming, 1);
-@@ -1526,6 +1543,10 @@
+     if (!reconnect) evmouse_pin(); // native (lane laser-mouse): a stream starts with the mouse pinned
+@@ -1737,6 +1753,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          for (int i = 0; i < g_launch.appCount; i++)
              if (g_launch.apps[i].id == appId) snprintf(appName, sizeof(appName), "%s", g_launch.apps[i].name);
          pthread_mutex_unlock(&g_lock);
@@ -141,12 +152,10 @@
          if (!appName[0] && g_args.app) {
              char* end = NULL;
              strtol(g_args.app, &end, 10);
-@@ -1793,6 +1814,16 @@
-         launcher_pc_status(&g_launch, pc, UI_PC_OFFLINE, 1, 0);
-         pthread_mutex_unlock(&g_lock);
+@@ -2055,6 +2075,16 @@ static void autostart(Net* n) {
          if (g_args.exitToCaller) endForCaller(EXIT_HOST_UNREACHABLE, "%s is unreachable (is the PC on?)", n->hosts.v[pc].name);
-+        return;
-+    }
+         return;
+     }
 +    // The Qt launcher can select games beyond the 96 rows in our headset menu.
 +    // Let the host validate the supplied ID. Never reinterpret it as a numeric game title.
 +    const int selectedId = g_args.qtHandoff ? launcher_handoff_id(g_args.app) : 0;
@@ -155,32 +164,36 @@
 +        launcher_pc_status(&g_launch, pc, UI_PC_ONLINE, 1, n->comp[pc].current_game);
 +        launcher_autostart(&g_launch, pc, selectedId);
 +        pthread_mutex_unlock(&g_lock);
-         return;
-     }
++        return;
++    }
      LaunchApp apps[LAUNCH_MAX_APPS];
-@@ -2084,6 +2110,8 @@
-         else if (!strcmp(argv[i], "--wake")) g_args.wake = 1;
-         else if (!strcmp(argv[i], "--sw-decode")) g_args.swDecode = 1;
-         else if (!strcmp(argv[i], "--exit-to-caller")) g_args.exitToCaller = 1;
+     int na = fetchApps(n, pc, apps, LAUNCH_MAX_APPS);
+     const char* want = g_args.app ? g_args.app : "Desktop";
+@@ -2675,6 +2705,8 @@ int main(int argc, char** argv) {
+         }
+         else if (!strcmp(argv[i], "--spike-vr") && i + 1 < argc) g_args.spikeVr = atof(argv[++i]);
+         else if (!strcmp(argv[i], "--spike-resize")) g_args.spikeResize = 1;
 +        else if (!strcmp(argv[i], "--qt-hevc")) g_args.qtHevcOnly = 1;
 +        else if (!strcmp(argv[i], "--qt-handoff-v1")) g_args.qtHandoff = g_args.exitToCaller = 1;
          else if (!strcmp(argv[i], "--packet-size") && i + 1 < argc) g_args.packetSize = atoi(argv[++i]);
          // Native (lane artemis-settings): the flat launcher's Artemis-style settings
          else if (!strcmp(argv[i], "--virtual-display")) g_args.virtualDisplay = 1;
+diff --git a/stream/session.c b/stream/session.c
+index 3b63529..1176bcd 100644
 --- a/stream/session.c
 +++ b/stream/session.c
-@@ -284,8 +284,9 @@
- // ---- video callbacks (decoder thread of moonlight-common-c)
-
+@@ -341,8 +341,9 @@ int stream_codec_for_format(int videoFormat) {
+ }
+ 
  static int drSetup(int videoFormat, int width, int height, int redrawRate, void* ctx, int flags) {
 -    (void)ctx;
      (void)flags;
 +    // Common-c may fall back to H.264 even if the caller requested HEVC alone.
 +    if (!(videoFormat & ((const STREAM_CONFIGURATION*)ctx)->supportedVideoFormats)) return STREAM_CODEC_MISMATCH;
-     int hevc = (videoFormat & VIDEO_FORMAT_MASK_H265) != 0;
-     MLOG_I("video setup: %s %dx%d at %d fps, %s decode", hevc ? "HEVC" : "H.264", width, height, redrawRate,
-            g_useHw ? "hardware" : "software");
-@@ -627,7 +628,7 @@
+     int codec = stream_codec_for_format(videoFormat);
+     int av1 = codec == MLXR_CODEC_AV1;
+     int hevc = codec == MLXR_CODEC_HEVC;
+@@ -695,7 +696,7 @@ int stream_start(const StreamHost* host, STREAM_CONFIGURATION* cfg, FrameSlot* v
             cfg->fps, cfg->bitrate, g_bitrateWhy[0] ? " (from " : "", g_bitrateWhy, g_bitrateWhy[0] ? ")" : "",
             cfg->supportedVideoFormats);
      xrPadBridgeStart();
@@ -189,20 +202,24 @@
      if (r != 0) {
          MLOG_E("LiStartConnection failed: %d (last error %d)", r, g_lastErr);
          atomic_store(&g_failed, 1);
+diff --git a/stream/session.h b/stream/session.h
+index 338d9fd..5ec1e98 100644
 --- a/stream/session.h
 +++ b/stream/session.h
-@@ -24,6 +24,8 @@
-     const char* rtspUrl;      // from the launch/resume response, may be NULL
+@@ -25,6 +25,8 @@ typedef struct StreamHost {
      int codecModeSupport;     // serverinfo ServerCodecModeSupport
  } StreamHost;
-+
+ 
 +#define STREAM_CODEC_MISMATCH (-20001)
-
++
  // Starts the stream; decoded video goes to `video`. audio may be NULL (no sound).
  // Returns 0 on success.
+ int stream_start(const StreamHost* host, STREAM_CONFIGURATION* cfg, FrameSlot* video,
+diff --git a/tests/m4/test_launcher.c b/tests/m4/test_launcher.c
+index b598d29..9422f6c 100644
 --- a/tests/m4/test_launcher.c
 +++ b/tests/m4/test_launcher.c
-@@ -176,6 +176,11 @@
+@@ -176,6 +176,11 @@ int main(void) {
      // --host/--app: straight to the app, and back to its list after
      launcher_init(&l);
      hosts(&l);
@@ -214,9 +231,11 @@
      launcher_autostart(&l, 0, 105);
      CHECK(l.state == LAUNCH_STARTING && take(&l, LCMD_LAUNCH, &c) && c.appId == 105);
      launcher_stream_started(&l);
+diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
+index 8d0f69d..aebc999 100644
 --- a/tests/m4/test_prefs.c
 +++ b/tests/m4/test_prefs.c
-@@ -1157,6 +1157,11 @@
+@@ -1368,6 +1368,11 @@ static void bitrate300(void) {
      CHECK(strcmp(why, "config.ini [stream] bitrate_wifi (Bitrate over Wi-Fi)") == 0);
      CHECK(xrStreamBitrate(&s, MLXR_ABR_USB, 98000, 2560, 1440, 90, NULL, 0) == 450000);
      CHECK(xrStreamBitrate(&s, MLXR_ABR_ADAPTER, 98000, 2560, 1440, 90, NULL, 0) == 98000);
@@ -228,10 +247,24 @@
      // nothing set: the default curve (which alone stops at 150 Mbps)
      settings_defaults(&s);
      CHECK(xrStreamBitrate(&s, MLXR_ABR_WIFI, 0, 2560, 1440, 90, why, sizeof(why)) == settings_default_bitrate_kbps(2560, 1440, 90));
+diff --git a/xr/xr_native.h b/xr/xr_native.h
+index 4f0a7b8..e697140 100644
+--- a/xr/xr_native.h
++++ b/xr/xr_native.h
+@@ -570,6 +570,7 @@ void xrKeyboardToggle(XrCtx* ctx, const char* from);
+ // (--bitrate, the flat launcher's Video bitrate), else [stream] bitrate_kbps, else the default for width x height at
+ // fps; 500 kbps .. 500 Mbps. Logs one line, "stream bitrate: 300000 kbps (300 Mbps) over Wi-Fi, from the flat
+ // launcher's Video bitrate (--bitrate)"; `why` (may be NULL) gets the "from ..." part for the stream's own start line.
++// Pass NULL settings when the external launcher owns the effective bitrate.
+ int xrStreamBitrate(const Settings* s, int pathKind, int argKbps, int width, int height, int fps, char* why, size_t whyCap);
+ 
+ // ---- the context's defaults (xr_prefs.c) -----------------------------------
+diff --git a/xr/xr_prefs.c b/xr/xr_prefs.c
+index 427f7db..5da5839 100644
 --- a/xr/xr_prefs.c
 +++ b/xr/xr_prefs.c
-@@ -655,9 +655,9 @@
-
+@@ -694,9 +694,9 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+ 
  int xrStreamBitrate(const Settings* s, int pathKind, int argKbps, int width, int height, int fps, char* why, size_t whyCap) {
      int overrides[MLXR_ABR_KINDS];
 -    settings_abr_overrides(s, overrides);
@@ -243,13 +276,3 @@
      char line[256];
      mlxr_abr_start_line(&st, line, sizeof(line));
      MLOG_I("%s", line);
---- a/xr/xr_native.h
-+++ b/xr/xr_native.h
-@@ -547,6 +547,7 @@
- // (--bitrate, the flat launcher's Video bitrate), else [stream] bitrate_kbps, else the default for width x height at
- // fps; 500 kbps .. 500 Mbps. Logs one line, "stream bitrate: 300000 kbps (300 Mbps) over Wi-Fi, from the flat
- // launcher's Video bitrate (--bitrate)"; `why` (may be NULL) gets the "from ..." part for the stream's own start line.
-+// Pass NULL settings when the external launcher owns the effective bitrate.
- int xrStreamBitrate(const Settings* s, int pathKind, int argKbps, int width, int height, int fps, char* why, size_t whyCap);
-
- // ---- the context's defaults (xr_prefs.c) -----------------------------------

@@ -1,9 +1,9 @@
 diff --git a/app/main.c b/app/main.c
-index 4e353f8..0e35d18 100644
+index ea86aa5..388b692 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -79,6 +79,9 @@
- #include "../stream/hw_video.h"
+@@ -87,6 +87,9 @@
+ #include "../xr/xr_vk.h"
  #include "../stream/reconnect.h"
  #include "../stream/session.h"
 +#ifdef MLXR_HAVE_PYROWAVE
@@ -12,16 +12,16 @@ index 4e353f8..0e35d18 100644
  #include "../stream/vr_keyboard.h"
  #include "../xr/core/xr_presence.h"
  #include "../xr/mlxr_log.h"
-@@ -179,7 +182,7 @@ static struct {
+@@ -203,7 +206,7 @@ static struct {
      const char* mode;
      const char* network;
-     int bitrate, h264Only, wake, swDecode;
+     int bitrate, h264Only, hevcOnly, wake, swDecode;
 -    int qtHandoff, qtHevcOnly, exitToCaller, packetSize, audio; // audio: 0 stereo (default), 1 5.1, 2 7.1
 +    int qtHandoff, qtHevcOnly, qtPyroWave, exitToCaller, packetSize, audio; // audio: 0 stereo (default), 1 5.1, 2 7.1
      double seconds;
      // Native (lane artemis-settings): the flat launcher's Artemis-style settings
      int virtualDisplay, scaleFactor, refreshX1000, noSops, localAudio, fullRange, clipboardSync, fpsMatch;
-@@ -1343,6 +1346,28 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1530,6 +1533,28 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          MLOG_W("bad --mode %s, using config.ini's", g_args.mode);
          settings_resolution(&g_settings, &w, &h);
      }
@@ -50,7 +50,15 @@ index 4e353f8..0e35d18 100644
      // Never ask the host for more than the headset shows: the rate SteamVR runs the display at
      // (72, 90, 120 or 144), 144 at most. A higher Moonlight setting or --mode is clamped, here and
      // for the stream. Native (lane refresh): the ceiling was 90. SteamVR reports the rate about a
-@@ -1472,6 +1497,13 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1617,6 +1642,7 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+     int tenBitMode = stream_ten_bit_mode(g_settings.ten_bit, g_settings.hdr, getenv("MLXR_TEN_BIT"), g_args.swDecode,
+                                          mlxr_vkimp_ten_bit_ready(), mlxr_vkimp_ten_bit_has_failed());
+     int pcHas10 = (comp->server_codec_mode_support & SCM_MASK_10BIT) != 0;
++    if (g_args.qtPyroWave) tenBitMode = 0;
+     lp.hdr = tenBitMode == 2 && pcHas10 && !(g_args.h264Only || g_settings.codec == 3);
+     if (g_settings.ten_bit || g_settings.hdr || getenv("MLXR_TEN_BIT"))
+         MLOG_I("stream: 10-bit %s (settings %d/%d, GPU %s%s, %s decoding, the PC %s 10-bit)%s",
+@@ -1672,6 +1698,13 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      const Settings* streamOverrides = g_args.qtHandoff ? NULL : &g_settings;
      g_job.cfg.bitrate = xrStreamBitrate(streamOverrides, mlxr_net_kind_for_address(n->address[pc]), g_args.bitrate, w, h, fps,
                                          bitrateWhy, sizeof(bitrateWhy));
@@ -64,20 +72,26 @@ index 4e353f8..0e35d18 100644
      stream_set_bitrate_source(bitrateWhy);
      g_job.cfg.packetSize = 1392;
      g_job.cfg.streamingRemotely = STREAM_CFG_AUTO;
-@@ -1480,8 +1512,11 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1680,7 +1713,7 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          g_job.cfg.packetSize = g_args.packetSize;
          g_job.cfg.streamingRemotely = STREAM_CFG_LOCAL;
      }
 -    int h264Only = g_args.h264Only || (streamOverrides && streamOverrides->codec == 3);
 +    int h264Only = g_args.h264Only || (g_args.qtPyroWave && !pyroWave) || (streamOverrides && streamOverrides->codec == 3);
-     g_job.cfg.supportedVideoFormats = hevcOnly ? VIDEO_FORMAT_H265 : VIDEO_FORMAT_H264 | (h264Only ? 0 : VIDEO_FORMAT_H265);
+     // Native (lane av1): AV1 (8-bit main) is offered when the codec is not forced to HEVC or H.264, software
+     // decoding is off (the bundled FFmpeg has no AV1 decoder) and the headset's decoder lists AV1 (SteamOS 0.5.10+)
+     int hwAv1 = !g_args.swDecode && mlxr_vdec_supports(MLXR_CODEC_AV1);
+@@ -1689,6 +1722,9 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+     int av1Offer = (g_job.cfg.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) != 0;
+     if (!h264Only && !hevcOnly && !av1Offer)
+         MLOG_I("stream: AV1 not offered (%s)", g_args.swDecode ? "software decoding" : "the headset's decoder has no AV1");
 +#ifdef MLXR_HAVE_PYROWAVE
 +    if (pyroWave) g_job.cfg.supportedVideoFormats = VIDEO_FORMAT_PYROWAVE;
 +#endif
      // Native (lane artemis-settings): a custom (Apollo) rate stays under the same cap
      g_job.cfg.clientRefreshRateX100 = lp.fps_x1000 > 0 ? lp.fps_x1000 / 10 : mlxr_launch_fps(&lp) * 100;
      g_job.cfg.colorSpace = COLORSPACE_REC_709;
-@@ -1494,10 +1529,11 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1701,10 +1737,11 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      g_job.audioCfg.hrtfDir = access("assets/hrtf/kemar", R_OK) == 0 ? "assets/hrtf/kemar"
                                                                       : MLXR_SOURCE_ASSETS "/hrtf/kemar";
      g_job.audioCfg.surround = g_settings.virtual_surround != 0;
@@ -85,13 +99,13 @@ index 4e353f8..0e35d18 100644
 +    stream_set_hw_decode(!g_args.swDecode && !pyroWave);
      n->streamPc = pc;
      n->streamApp = appId;
--    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate, hevcOnly ? "HEVC" : h264Only ? "H.264" : "H.264/HEVC");
+-    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate, hevcOnly ? "HEVC" : h264Only ? "H.264" : av1Offer ? "H.264/HEVC/AV1" : "H.264/HEVC");
 +    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate,
-+           pyroWave ? "PyroWave 4:2:0 SDR" : hevcOnly ? "HEVC" : h264Only ? "H.264" : "H.264/HEVC");
++           pyroWave ? "PyroWave 4:2:0 SDR" : hevcOnly ? "HEVC" : h264Only ? "H.264" : av1Offer ? "H.264/HEVC/AV1" : "H.264/HEVC");
      // Native (lane aspect-ratio): what the lists grey out, said in the log when a Custom size or --mode asks for it
      int sizeLimit = settings_resolution_limit(w, h, h264Only);
      if (sizeLimit == SETTINGS_SIZE_H264_WIDTH)
-@@ -1526,8 +1562,16 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1735,8 +1772,16 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          stream_stop();
          xr_app_release_video();
          stream_close_video();
@@ -109,10 +123,10 @@ index 4e353f8..0e35d18 100644
 +        }
          return -1;
      }
-     atomic_store(&g_streaming, 1);
-@@ -2116,6 +2160,9 @@ int main(int argc, char** argv) {
-         else if (!strcmp(argv[i], "--sw-decode")) g_args.swDecode = 1;
-         else if (!strcmp(argv[i], "--exit-to-caller")) g_args.exitToCaller = 1;
+     if (!reconnect) evmouse_pin(); // native (lane laser-mouse): a stream starts with the mouse pinned
+@@ -2706,6 +2751,9 @@ int main(int argc, char** argv) {
+         else if (!strcmp(argv[i], "--spike-vr") && i + 1 < argc) g_args.spikeVr = atof(argv[++i]);
+         else if (!strcmp(argv[i], "--spike-resize")) g_args.spikeResize = 1;
          else if (!strcmp(argv[i], "--qt-hevc")) g_args.qtHevcOnly = 1;
 +#ifdef MLXR_HAVE_PYROWAVE
 +        else if (!strcmp(argv[i], "--qt-pyrowave")) g_args.qtPyroWave = 1;
@@ -120,7 +134,7 @@ index 4e353f8..0e35d18 100644
          else if (!strcmp(argv[i], "--qt-handoff-v1")) g_args.qtHandoff = g_args.exitToCaller = 1;
          else if (!strcmp(argv[i], "--packet-size") && i + 1 < argc) g_args.packetSize = atoi(argv[++i]);
          // Native (lane artemis-settings): the flat launcher's Artemis-style settings
-@@ -2197,6 +2244,11 @@ int main(int argc, char** argv) {
+@@ -2787,6 +2835,11 @@ int main(int argc, char** argv) {
              return EXIT_USAGE;
          }
      }
@@ -133,10 +147,10 @@ index 4e353f8..0e35d18 100644
          fprintf(stderr, "MLXR_ERROR: --app needs --host\n");
          return EXIT_USAGE;
 diff --git a/stream/session.c b/stream/session.c
-index 7902290..dfb5f47 100644
+index 1176bcd..4b60360 100644
 --- a/stream/session.c
 +++ b/stream/session.c
-@@ -31,6 +31,17 @@
+@@ -33,6 +33,17 @@
  #include "log_throttle.h"
  #include "reconnect.h"
  #include "sw_decoder.h"
@@ -151,10 +165,10 @@ index 7902290..dfb5f47 100644
 +    for (int i = 0; i < 3; ++i) av_frame_free(&g_pyroFrames[i]);
 +}
 +#endif
-
+ 
  static FrameSlot* g_video;
  static int g_useHw = 1;
-@@ -287,6 +298,35 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
+@@ -344,6 +355,35 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
      (void)flags;
      // Common-c may fall back to H.264 even if the caller requested HEVC alone.
      if (!(videoFormat & ((const STREAM_CONFIGURATION*)ctx)->supportedVideoFormats)) return STREAM_CODEC_MISMATCH;
@@ -187,12 +201,12 @@ index 7902290..dfb5f47 100644
 +        return 0;
 +    }
 +#endif
-     int hevc = (videoFormat & VIDEO_FORMAT_MASK_H265) != 0;
-     MLOG_I("video setup: %s %dx%d at %d fps, %s decode", hevc ? "HEVC" : "H.264", width, height, redrawRate,
-            g_useHw ? "hardware" : "software");
-@@ -309,6 +349,11 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
+     int codec = stream_codec_for_format(videoFormat);
+     int av1 = codec == MLXR_CODEC_AV1;
+     int hevc = codec == MLXR_CODEC_HEVC;
+@@ -370,6 +410,11 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
  }
-
+ 
  static void drCleanup(void) {
 +#ifdef MLXR_HAVE_PYROWAVE
 +    releasePyroFrames();
@@ -202,7 +216,7 @@ index 7902290..dfb5f47 100644
      // Native (lane decoder-recovery): unpublished before the frame loop is asked to let go of its imports
      // (xr_app_release_video), so the loop cannot pick the stopping decoder up again in the same pass and
      // build imports on it while stream_close_video frees it
-@@ -355,11 +400,15 @@ static int drSubmit(PDECODE_UNIT du) {
+@@ -418,11 +463,15 @@ static int drSubmit(PDECODE_UNIT du) {
          }
          return DR_OK;
      }
@@ -218,7 +232,7 @@ index 7902290..dfb5f47 100644
              atomic_fetch_add(&g_idr, 1);
              return DR_NEED_IDR;
          }
-@@ -368,11 +417,33 @@ static int drSubmit(PDECODE_UNIT du) {
+@@ -431,11 +480,33 @@ static int drSubmit(PDECODE_UNIT du) {
      }
      size_t off = 0;
      for (PLENTRY e = du->bufferList; e; e = e->next) {
@@ -253,7 +267,7 @@ index 7902290..dfb5f47 100644
      if (sw_decoder_submit(g_dec, g_au, off) != 0) {
          atomic_fetch_add(&g_idr, 1);
          return DR_NEED_IDR;
-@@ -734,7 +805,14 @@ int stream_hud(MlxrHudCum* out) {
+@@ -802,7 +873,14 @@ int stream_hud(MlxrHudCum* out) {
      out->rttMs = rtt;
      out->rttVarMs = var;
      out->poor = atomic_load(&g_poor);
@@ -269,14 +283,14 @@ index 7902290..dfb5f47 100644
          out->fecRecovered = rs->packetCountFecRecovered;
          out->fecFailed = rs->packetCountFecFailed;
 diff --git a/stream/session.h b/stream/session.h
-index ad33f54..326763b 100644
+index 5ec1e98..724ab0b 100644
 --- a/stream/session.h
 +++ b/stream/session.h
 @@ -26,6 +26,7 @@ typedef struct StreamHost {
  } StreamHost;
-
+ 
  #define STREAM_CODEC_MISMATCH (-20001)
 +#define STREAM_PYROWAVE_SETUP_FAILED (-20002)
-
+ 
  // Starts the stream; decoded video goes to `video`. audio may be NULL (no sound).
  // Returns 0 on success.

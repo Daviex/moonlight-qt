@@ -1,30 +1,9 @@
---- a/ui/settings.c
-+++ b/ui/settings.c
-@@ -271,5 +271,5 @@
-     DI("3d", "separation", separation, -1, COG_SEP_STEPS, -1, "seekbar_vr_separation: tenths of a percent of frame width; -1 is the depth model's own (ZipDepth 6, MiDaS 5)"),
-     DI("3d", "convergence", convergence, -1, 100, -1, "seekbar_vr_convergence: percent; -1 is the depth model's own (50)"),
--    DB("3d", "stereo", stereo, 1, "native: the 3D switch (bar button, 3D tab) as it was last left; on to begin with, as upstream started every session"),
-+    DB("3d", "stereo", stereo, 0, "Start flat and remember the 3D switch from the bar or the 3D tab."),
-     DI("3d", "eye_balance", eye_balance, EYE_BALANCE_MIN, EYE_BALANCE_MAX, EYE_BALANCE_DEFAULT, "native: 3D Eye Balance, percent. How the depth shift is shared by the eyes: 0 evenly, +100 all in the left eye (the right eye keeps the picture as streamed), -100 all in the right. The total between the eyes does not change"),
-     DE("3d", "stereo_source", stereo_source, SOURCE3D_NAMES, STEREO_SOURCE_DEPTH, "native: the 3D tab's 3D source: depth (the depth model makes the 3D from a 2D stream), sbs (the PC renders a side by side pair, left eye in the left half: a 3D film, a game's own SBS mode, ReShade SuperDepth3D) or top-bottom (left eye in the top half); with sbs and top-bottom no depth model runs, the convergence track moves the halves apart or together, and [debug] eye_swap swaps them"),
---- a/tests/m4/test_prefs.c
-+++ b/tests/m4/test_prefs.c
-@@ -16,6 +16,12 @@
-     Scene* s = scene_new();
-     Settings back = s->settings;
-+    CHECK(back.stereo == 0 && back.depth_source == DEPTH_SOURCE_LIGHT);
-     xrSettingsFromCtx(s->ctx, &back);
-     CHECK(settings_equal(&back, &s->settings));
-+    SettingsLoadInfo info;
-+    settings_from_text(&back, "[3d]\nstereo=true\n[vr]\ndepth_source=zipdepth\n", &info);
-+    CHECK(back.stereo == 1 && back.depth_source == DEPTH_SOURCE_FULL);
-+    settings_from_text(&back, "[vr]\ndepth_source=midas\n", &info);
-+    CHECK(back.stereo == 1 && back.depth_source == 1);
-     scene_free(s);
- }
+diff --git a/depth/tools/build-litert.sh b/depth/tools/build-litert.sh
+index 212dfa2..b8f4c9a 100755
 --- a/depth/tools/build-litert.sh
 +++ b/depth/tools/build-litert.sh
-@@ -17,20 +17,50 @@
+@@ -16,22 +16,52 @@ SRC="$ROOT/src/tensorflow-${TF_TAG#v}"
+ B="$ROOT/build"
  JOBS="${JOBS:-3}"
  mkdir -p "$ROOT/src"
 -if [ ! -d "$SRC" ]; then
@@ -81,8 +60,10 @@
 -fi
 +)
  nice -n 10 ninja -C "$B" -j"$JOBS" tensorflowlite_c
-
-@@ -56,16 +86,22 @@
+ 
+ # Which archives a C API program really pulls from: link a probe with every
+@@ -55,18 +85,24 @@ int main(void) {
+     return TfLiteVersion()[0];
  }
  C
 -clang -O2 -c "$ROOT/probe/probe.c" -I"$SRC" -o "$ROOT/probe/probe.o" -H 2>&1 \
@@ -117,9 +98,32 @@
 +)
  while read -r h; do
      rel="${h#$SRC/}"
+     mkdir -p "$D/include/$(dirname "$rel")"
+diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
+index aebc999..4c0e11b 100644
+--- a/tests/m4/test_prefs.c
++++ b/tests/m4/test_prefs.c
+@@ -16,8 +16,14 @@ static float frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() /
+ static void roundTripDefaults(void) {
+     Scene* s = scene_new();
+     Settings back = s->settings;
++    CHECK(back.stereo == 0 && back.depth_source == DEPTH_SOURCE_LIGHT);
+     xrSettingsFromCtx(s->ctx, &back);
+     CHECK(settings_equal(&back, &s->settings));
++    SettingsLoadInfo info;
++    settings_from_text(&back, "[3d]\nstereo=true\n[vr]\ndepth_source=zipdepth\n", &info);
++    CHECK(back.stereo == 1 && back.depth_source == DEPTH_SOURCE_FULL);
++    settings_from_text(&back, "[vr]\ndepth_source=midas\n", &info);
++    CHECK(back.stereo == 1 && back.depth_source == 1);
+     scene_free(s);
+ }
+ 
+diff --git a/tests/ui/test_settings.c b/tests/ui/test_settings.c
+index 63be01a..f0f4445 100644
 --- a/tests/ui/test_settings.c
 +++ b/tests/ui/test_settings.c
-@@ -1394,5 +1394,8 @@
+@@ -1393,7 +1393,10 @@ static void test_sliders(void) {
+     CHECK(settings_option_cell(&s, &t, 99) == -1);
      t.pad_mode = 1;
      CHECK(settings_option_cell(&s, &t, COG_OPTION_GAMEPAD) == 1);
 -    CHECK(t.stereo_on == 1);   // the 3D on by default, as upstream
@@ -129,3 +133,17 @@
 +    CHECK(t.stereo_on == 1);
      s.depth_source = 2;
      session_from_settings(&s, &t);
+     CHECK(t.stereo_on == 0);
+diff --git a/ui/settings.c b/ui/settings.c
+index d1e6eb2..06c5499 100644
+--- a/ui/settings.c
++++ b/ui/settings.c
+@@ -280,7 +280,7 @@ static const SettingDesc TABLE[] = {
+     // 3d
+     DI("3d", "separation", separation, -1, COG_SEP_STEPS, -1, "seekbar_vr_separation: tenths of a percent of frame width; -1 is the depth model's own (ZipDepth 6, MiDaS 5)"),
+     DI("3d", "convergence", convergence, -1, 100, -1, "seekbar_vr_convergence: percent; -1 is the depth model's own (50)"),
+-    DB("3d", "stereo", stereo, 1, "native: the 3D switch (bar button, 3D tab) as it was last left; on to begin with, as upstream started every session"),
++    DB("3d", "stereo", stereo, 0, "Start flat and remember the 3D switch from the bar or the 3D tab."),
+     DI("3d", "eye_balance", eye_balance, EYE_BALANCE_MIN, EYE_BALANCE_MAX, EYE_BALANCE_DEFAULT, "native: 3D Eye Balance, percent. How the depth shift is shared by the eyes: 0 evenly, +100 all in the left eye (the right eye keeps the picture as streamed), -100 all in the right. The total between the eyes does not change"),
+     DE("3d", "stereo_source", stereo_source, SOURCE3D_NAMES, STEREO_SOURCE_DEPTH, "native: the 3D tab's 3D source: depth (the depth model makes the 3D from a 2D stream), sbs (the PC renders a side by side pair, left eye in the left half: a 3D film, a game's own SBS mode, ReShade SuperDepth3D) or top-bottom (left eye in the top half); with sbs and top-bottom no depth model runs, the convergence track moves the halves apart or together, and [debug] eye_swap swaps them"),
+     DB("3d", "sbs_full", sbs_full, 0, "native: an sbs or top-bottom stream carries a full size picture per eye (3840x1080 for two 1920x1080 eyes, shown 16:9); false: half size, each eye squeezed to half the width or height (1920x1080 for both eyes, stretched back to 16:9)"),

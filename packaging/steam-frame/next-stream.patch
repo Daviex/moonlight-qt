@@ -1,8 +1,8 @@
 diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
-index dfdef85..c3e5988 100644
+index 4c0e11b..b57b980 100644
 --- a/tests/m4/test_prefs.c
 +++ b/tests/m4/test_prefs.c
-@@ -720,6 +720,15 @@ static void foveatedRow(void) {
+@@ -721,6 +721,15 @@ static void foveatedRow(void) {
          xrSettingsFromCtx(c, &back);
          CHECK(back.foveated == want);
      }
@@ -25,7 +25,7 @@ index 6163a27..0ebb0f8 100644
 @@ -288,6 +288,25 @@ static void testNoticeOfTheSameKindReplacesAtOnce(void) {
      CHECK(TOAST_POINTER_MODE == TOAST_GAMEPAD_MODE + 1);
  }
-
+ 
 +static void testNextStreamNotice(void) {
 +    NoticeBoard board;
 +    noticeInit(&board);
@@ -57,10 +57,10 @@ index 6163a27..0ebb0f8 100644
      testTheSplashHoldsThemBack();
      testTheQueueDropsItsOldest();
 diff --git a/ui/ui_strings.h b/ui/ui_strings.h
-index 0b8000e..26be66a 100644
+index 32df6d6..cede38f 100644
 --- a/ui/ui_strings.h
 +++ b/ui/ui_strings.h
-@@ -178,7 +178,7 @@
+@@ -266,7 +266,7 @@
      X(TOAST_POINTER_MODE, "vr_toast_pointer_mode", "Pointer mode") \
      X(TOAST_FOVEATED_OFF, "native_toast_foveated_off", "Foveated rendering off") \
      X(TOAST_FOVEATED_ON, "native_toast_foveated_on", "Foveated rendering on") \
@@ -76,7 +76,7 @@ index 63fa938..bf04792 100644
 @@ -142,7 +142,13 @@ int noticeGroup(int kind) {
      }
  }
-
+ 
 +int noticePendingStreamChange(const Notice* n) {
 +    return noticeGroup(n->kind) == TOAST_FOVEATED_OFF && n->arg != 0;
 +}
@@ -86,7 +86,7 @@ index 63fa938..bf04792 100644
 +    if (noticePendingStreamChange(n)) return 4000000000LL;
      return n->showNs > 0 ? n->showNs : NOTICE_SHOW_NS;
  }
-
+ 
 diff --git a/xr/core/xr_notice.h b/xr/core/xr_notice.h
 index f68d85d..b448750 100644
 --- a/xr/core/xr_notice.h
@@ -94,7 +94,7 @@ index f68d85d..b448750 100644
 @@ -126,6 +126,9 @@ void noticeSetLevel(NoticeBoard* board, int level);
  // back, two display rates, two messages
  int noticeGroup(int kind);
-
+ 
 +// A setting that still differs from what this stream started with.
 +int noticePendingStreamChange(const Notice* n);
 +
@@ -102,12 +102,12 @@ index f68d85d..b448750 100644
  // same thing already waiting is replaced where it stands.
  void noticePush(NoticeBoard* board, int kind, int arg);
 diff --git a/xr/xr_layers.c b/xr/xr_layers.c
-index f60f93a..43d34ce 100644
+index eb4b88c..73bf602 100644
 --- a/xr/xr_layers.c
 +++ b/xr/xr_layers.c
-@@ -1585,6 +1585,11 @@ void xrBuildLayers(XrCtx* ctx, const XrFrameIn* in, XrFrameOut* out) {
+@@ -1613,6 +1613,11 @@ void xrBuildLayers(XrCtx* ctx, const XrFrameIn* in, XrFrameOut* out) {
      addToastLayer(ctx, layers, frameNs);
-
+ 
      uint32_t wanted = layers->count; // native (issue #5): before any drop, for xrLayerStatsLine
 +    // Keep the next-stream instruction in preference to the panel clock.
 +    if (layers->count > (uint32_t)ctx->maxLayerCount && noticePendingStreamChange(&ctx->notices.current)
@@ -118,10 +118,10 @@ index f60f93a..43d34ce 100644
      // controller models, the hover ring, the cog button, the clock strip)
      if (layers->count > (uint32_t)ctx->maxLayerCount) {
 diff --git a/xr/xr_panels.c b/xr/xr_panels.c
-index d8e691a..17b7840 100644
+index 45651f4..43e13e6 100644
 --- a/xr/xr_panels.c
 +++ b/xr/xr_panels.c
-@@ -1157,8 +1157,14 @@ static void toastText(XrCtx* ctx, int kind, int arg, char* text, size_t cap, con
+@@ -1501,8 +1501,14 @@ static void toastText(XrCtx* ctx, int kind, int arg, char* text, size_t cap, con
      // Native (1.3.4, owner's text): the change waits for the next stream
      case TOAST_FOVEATED_OFF:
      case TOAST_FOVEATED_ON:
@@ -139,10 +139,10 @@ index d8e691a..17b7840 100644
      default: text[0] = '\0'; break;
      }
 diff --git a/xr/xr_ui.c b/xr/xr_ui.c
-index 51ba98b..9b67a87 100644
+index ddd7b63..f25463e 100644
 --- a/xr/xr_ui.c
 +++ b/xr/xr_ui.c
-@@ -1208,11 +1208,12 @@ int cogApplyOption(XrCtx* ctx, int option, int cell) {
+@@ -1293,11 +1293,12 @@ int cogApplyOption(XrCtx* ctx, int option, int cell) {
      if (option == COG_OPTION_FOVEATED) {
          // Native (1.3.4): stored as a choice (on or off, never auto again), taken from the next stream:
          // Valve's layer is set up with the OpenXR instance

@@ -1,92 +1,128 @@
---- a/xr/core/xr_shared.h
-+++ b/xr/core/xr_shared.h
-@@ -247,7 +247,7 @@
- // nothing. Every frame. As many as COG_OPTION_COUNT below, which the native
- // side checks when it builds.
- #define IN_MARKS    (IN_CLICK + 1)
--#define MARK_VALUES 16
-+#define MARK_VALUES 17
- // 1 while the settings panel is up, fading out included, so Java keeps the
- // clock line over it up to the minute
- #define IN_COG_OPEN (IN_MARKS + MARK_VALUES)
-@@ -759,12 +759,13 @@
- #define COG_PICTURE_ROW_FOVEATED 6
- #define COG_PICTURE_ROW_STATS 7
- #define COG_PICTURE_ROW_NOTICES 8
--#define COG_PICTURE_ROW_COUNT 9
--// Nine rows over the reset button. The last row's band ends at 0.838.
-+#define COG_PICTURE_ROW_GAZE_OVERLAY 9
-+#define COG_PICTURE_ROW_COUNT 10
-+// Ten rows above the picture reset button.
- #define COG_PICTURE_ROW_V0 0.205f
--#define COG_PICTURE_ROW_STEP 0.0745f
--#define COG_PICTURE_ROW_HALF 0.037f
--#define COG_PICTURE_CELL_HALF 0.031f
-+#define COG_PICTURE_ROW_STEP 0.067f
-+#define COG_PICTURE_ROW_HALF 0.033f
-+#define COG_PICTURE_CELL_HALF 0.029f
-
- // Controls tab rows, in the order they are drawn: Mode (Pointer or Gamepad,
- // what the controllers are, the bar's button for the session), what the ray
-@@ -822,7 +823,8 @@
- #define COG_OPTION_FOVEATED 14
- // Native (1.3.4): Mouse mode (Absolute, Relative), [vr] mouse_mode, at once
- #define COG_OPTION_MOUSE_MODE 15
--#define COG_OPTION_COUNT   16
-+#define COG_OPTION_GAZE_OVERLAY 16
-+#define COG_OPTION_COUNT   17
- #define COG_SHARPEN_CELLS 3
- #define COG_SUPERSAMPLE_CELLS 3
- // Off, then the stats window's styles: Full, Compact, Minimal, Device (stats_style full, hud, lite, device)
---- a/xr/core/xr_layout.c
-+++ b/xr/core/xr_layout.c
-@@ -551,6 +551,7 @@
-     [COG_PICTURE_ROW_SUPERSAMPLE] = OPTION(COG_OPTION_SUPERSAMPLE, COG_SUPERSAMPLE_CELLS),
-     [COG_PICTURE_ROW_FOVEATED] = OPTION(COG_OPTION_FOVEATED, COG_FOVEATED_CELLS),
-     [COG_PICTURE_ROW_STATS] = OPTION(COG_OPTION_STATS, COG_STATS_CELLS),
-+    [COG_PICTURE_ROW_GAZE_OVERLAY] = OPTION(COG_OPTION_GAZE_OVERLAY, 2),
-     [COG_PICTURE_ROW_NOTICES] = OPTION(COG_OPTION_NOTICES, COG_NOTICES_CELLS),
- };
-
---- a/ui/settings.h
-+++ b/ui/settings.h
-@@ -173,6 +173,7 @@
-     int glow;              // ambilight
-     int glow_level;        // percent, five percent steps
-     int glow_spread;       // native (issue #7): Room tab Glow spread, the glow's reach, percent of its most (GLOW_SPREAD_)
-+    int gaze_overlay;      // Local diagnostics only. Does not grant permission to transmit gaze.
-     int foveated;          // native (1.3.4): Foveated rendering, FOVEATED_AUTO (never chosen), ON or OFF
-     int screen_light;      // room light
-     int cog_tab;           // native: the cog's tab as it was last left (the file's numbers, cogTabFromFile), where it opens next time
---- a/ui/settings.c
-+++ b/ui/settings.c
-@@ -264,6 +264,7 @@
-     DB("display", "glow", glow, 0, "Room tab: glow (checkbox_vr_ambilight; native default off, the owner's choice, upstream on)"),
-     DI("display", "glow_level", glow_level, 0, 100, GLOW_LEVEL_DEFAULT, "Room tab: glow level, percent in 5 percent steps (seekbar_vr_ambilight_level)"),
-     DI("display", "glow_spread", glow_spread, GLOW_SPREAD_MIN, GLOW_SPREAD_MAX, GLOW_SPREAD_DEFAULT, "native: Room tab Glow spread, how far the glow reaches, percent of its most (about half the screen's longer side)"),
-+    DB("display", "gaze_overlay", gaze_overlay, 0, "Show gaze tracking and the video encoder region (independent of gaze sharing)"),
-     DE("display", "foveated", foveated, FOVEATED_NAMES, FOVEATED_AUTO, "native: Foveated rendering: on (Valve's fdm_injection layer: full detail in the middle of your view, less at the edges) or off; auto is off in this version. From the next stream; MLXR_FDM_LAYER=0 turns it off whatever this says"),
-     DB("display", "screen_light", screen_light, 1, "Room tab: screen light in rooms (checkbox_vr_room_light)"),
-     DE("display", "cog_tab", cog_tab, COGTAB_NAMES, 0, "native: the tab the cog opens on, the one it was last left on: screen (Room is kept as this), display (Controls is kept as this; opens Picture), 3d, picture, accessibility or about"),
-@@ -1421,6 +1422,7 @@
-     case COG_OPTION_ROOM_LIGHT: return s->screen_light;
-     case COG_OPTION_NOTICES: return clamp_int(s->notices, 0, 2);
-     case COG_OPTION_CLICK_STEADY: return clamp_int(s->click_steadiness, 0, 2);
-+    case COG_OPTION_GAZE_OVERLAY: return s->gaze_overlay;
-     case COG_OPTION_FOVEATED: return settings_foveated_on(s);   // native (1.3.4): auto shows Off
-     default: return -1;
+diff --git a/shaders/passes.c b/shaders/passes.c
+index c4b3cc8..46c3b07 100644
+--- a/shaders/passes.c
++++ b/shaders/passes.c
+@@ -817,6 +817,15 @@ void mlxr_pass_warp(MlxrPasses* p, VkCommandBuffer cmd, const MlxrTarget* t, con
+     int dither = w->video.kind == MLXR_VIDEO_P010 ? 128 : 0;
+     pc[24] = (float)((w->occlusion ? 1 : 0) | (w->depthCubic ? 2 : 0) | (w->showDepth ? 4 : 0) | (w->barTest ? 8 : 0) |
+                      chroma | dither);
++    // Stay within Vulkan's guaranteed 128-byte push block. Mono never
++    // reads these stereo fields (the disparity multiplier is zero).
++    if (w->disparity == 0 && !w->split && !w->occlusion && (w->gazeDot || w->gazeRing)) {
++        pc[24] += (w->gazeDot ? 512 : 0) + (w->gazeRing ? 256 : 0);
++        pc[17] = w->gazeU;
++        pc[18] = w->gazeV;
++        pc[19] = w->hostU;
++        pc[20] = w->hostV;
++    }
+     int zoomed = w->zoomSize > 0.0f && w->zoomSize < 1.0f;
+     pc[25] = zoomed ? w->zoomX : 0.0f;
+     pc[26] = zoomed ? w->zoomY : 0.0f;
+diff --git a/shaders/passes.h b/shaders/passes.h
+index 716d677..7688ce0 100644
+--- a/shaders/passes.h
++++ b/shaders/passes.h
+@@ -203,6 +203,9 @@ typedef struct MlxrWarpParams {
+     // New (lane text-clarity): chroma from luma (warp.frag guidedChroma), 0
+     // the plain bilinear chroma of before
+     int chromaGuided;
++    // A local cyan dot and the last confirmed encoded region, in video UV.
++    int gazeDot, gazeRing;
++    float gazeU, gazeV, hostU, hostV;
+ } MlxrWarpParams;
+ #define MLXR_SPLIT_NONE 0
+ #define MLXR_SPLIT_SBS 1
+diff --git a/shaders/warp.frag b/shaders/warp.frag
+index fb2c6f2..c420815 100644
+--- a/shaders/warp.frag
++++ b/shaders/warp.frag
+@@ -289,5 +289,23 @@ void main() {
+     if ((u_switches & 128) != 0) {
+         fragColor.rgb = clamp(fragColor.rgb + (bayer8(gl_FragCoord.xy) - 0.5) / 255.0, 0.0, 1.0);
      }
++    // Diagnostics follow the zoom and screen mesh, never the field of
++    // view. Draw after grading so the legend colours stay recognisable.
++    if ((u_switches & 768) != 0) {
++        vec2 pixels = pc.vidRect.zw / pc.vidChroma.zw;
++        float side = min(pixels.x, pixels.y);
++        float unit = max(1.0, side / 800.0) * u_zoom.z;
++        if ((u_switches & 256) != 0) {
++            float radius = max(0.23 * side, 64.0);
++            float edge = abs(length((v_plain - vec2(pc.dispA.w, pc.dispB.x)) * pixels) - radius) / unit;
++            fragColor.rgb *= mix(0.20, 1.0, smoothstep(1.8, 2.6, edge));
++            fragColor.rgb = mix(vec3(0.24, 1.0, 0.43), fragColor.rgb, smoothstep(0.7, 1.5, edge));
++        }
++        if ((u_switches & 512) != 0) {
++            float d = length((v_plain - pc.dispA.yz) * pixels) / unit;
++            fragColor.rgb *= mix(0.12, 1.0, smoothstep(3.8, 4.8, d));
++            fragColor.rgb = mix(vec3(0.0, 0.87, 1.0), fragColor.rgb, smoothstep(2.1, 3.2, d));
++        }
++    }
+     fragColor = encodeOut(fragColor);
+ }
+diff --git a/tests/m4/test_cogrows.c b/tests/m4/test_cogrows.c
+index 50f0fc5..3f661c9 100644
+--- a/tests/m4/test_cogrows.c
++++ b/tests/m4/test_cogrows.c
+@@ -311,6 +311,7 @@ static void cellMakes(const World* w, int tab, int row, int cell, Settings* s, T
+         s->stats = cell > 0;
+         if (cell > 0) s->stats_style = cell - 1;
+         break;
++    case COG_TAB_PICTURE * 100 + 9: s->gaze_overlay = cell; break;
+     case COG_TAB_PICTURE * 100 + 8: s->notices = cell; break;
+     case COG_TAB_PICTURE * 100 + 9: s->flatvr_start = cell; break;    // native (lane flatvr-140)
+     case COG_TAB_PICTURE * 100 + 10: s->flatvr_window = cell; break;
+diff --git a/tests/xrcore/test_layout.c b/tests/xrcore/test_layout.c
+index 1970055..b58cd7f 100644
+--- a/tests/xrcore/test_layout.c
++++ b/tests/xrcore/test_layout.c
+@@ -588,7 +588,7 @@ static void testThePresetAccent(void) {
+ // bands apart and every cell drawn inside its own band, clear of the reset
+ // button where there is one and with a gap between neighbouring thumbs
+ static void testTheRowsFit(void) {
+-    static const int COUNTS[COG_TAB_COUNT] = { 11, 7, 18, 11, 12, 5, 0 };
++    static const int COUNTS[COG_TAB_COUNT] = { 11, 7, 19, 11, 12, 5, 0 };
+     static const int RESET[COG_TAB_COUNT] = { 1, 1, 1, 1, 0, 0, 0 };
+     for (int tab = 0; tab < COG_TAB_COUNT; tab++) {
+         CHECK(cogTabRowCount(tab) == COUNTS[tab]);
+@@ -622,13 +622,14 @@ static void testTheRowsFit(void) {
+         { COG_TAB_PICTURE, 5, COG_OPTION_SUPERSAMPLE, 3 },
+         { COG_TAB_PICTURE, 6, COG_OPTION_FOVEATED, 2 },
+         { COG_TAB_PICTURE, 7, COG_OPTION_STATS, 5 },
++        { COG_TAB_PICTURE, 17, COG_OPTION_GAZE_OVERLAY, 2 },
+         { COG_TAB_PICTURE, 8, COG_OPTION_NOTICES, 3 },
+         { COG_TAB_PICTURE, 9, COG_OPTION_START_IN, 3 },
+         { COG_TAB_PICTURE, 10, COG_OPTION_FLAT_WINDOW, 2 },
+         { COG_TAB_PICTURE, 11, COG_OPTION_TEN_BIT, 2 },   // native (lane hdr10)
+         { COG_TAB_PICTURE, 12, COG_OPTION_HDR, 2 },
+         { COG_TAB_PICTURE, 16, COG_OPTION_HOTSPOT, 2 },   // native (lane flatfix2)
+-        { COG_TAB_PICTURE, 17, COG_OPTION_CPU_CORES, 2 },
++        { COG_TAB_PICTURE, 18, COG_OPTION_CPU_CORES, 2 },
+         { COG_TAB_CONTROLS, 0, COG_OPTION_GAMEPAD, 2 },
+         { COG_TAB_CONTROLS, 1, COG_OPTION_MOUSE_MODE, 2 },
+         { COG_TAB_CONTROLS, 2, COG_OPTION_CONTROLLERS, 3 },
+@@ -674,7 +675,7 @@ static void testTheRowsFit(void) {
+     CHECK(COG_PICTURE_ROW_FOVEATED == 6 && COG_PICTURE_ROW_FLAT_WINDOW == 10 && COG_PICTURE_ROW_TEN_BIT == 11
+           && COG_PICTURE_ROW_HDR == 12 && COG_PICTURE_ROW_HDR_WHITE == 13 && COG_PICTURE_ROW_HDR_BLACK == 14
+           && COG_PICTURE_ROW_HDR_SATURATION == 15 && COG_PICTURE_ROW_HOTSPOT == 16
+-          && COG_PICTURE_ROW_CPU_CORES == 17 && COG_PICTURE_ROW_COUNT == 18);
++          && COG_PICTURE_ROW_CPU_CORES == 18 && COG_PICTURE_ROW_COUNT == 19);
+     CHECK(COG_ROW3D_SWITCH == 0 && COG_ROW3D_SOURCE == 1 && COG_ROW3D_MODEL == 2 && COG_ROW3D_PRESET == 3
+           && COG_ROW3D_SEPARATION == 4 && COG_ROW3D_CONVERGENCE == 5 && COG_ROW3D_EDGE == 6 && COG_ROW3D_BALANCE == 10);
+     CHECK(COG_CONTROLS_ROW_SCROLL == 7 && COG_CONTROLS_ROW_MOUSE_SWITCH == 8 && COG_CONTROLS_ROW_HEAD_AIM == 9
+diff --git a/ui/panel_cog.c b/ui/panel_cog.c
+index 4c77690..80519d7 100644
 --- a/ui/panel_cog.c
 +++ b/ui/panel_cog.c
-@@ -236,6 +236,7 @@
+@@ -242,6 +242,7 @@ static const struct {
      [COG_OPTION_AMBILIGHT] = { UIS_ROW_GLOW, OPT_OFF_ON },
      [COG_OPTION_ROOM_LIGHT] = { UIS_ROW_SCREEN_LIGHT, OPT_OFF_ON },
      [COG_OPTION_NOTICES] = { UIS_ROW_NOTICES, OPT_NOTICES },
 +    [COG_OPTION_GAZE_OVERLAY] = { UIS_ROW_FOVEATED, OPT_OFF_ON },
      [COG_OPTION_FOVEATED] = { UIS_ROW_FOVEATED, OPT_OFF_ON },
      [COG_OPTION_MOUSE_MODE] = { UIS_ROW_MOUSE_MODE, OPT_MOUSE_MODE },
- };
-@@ -260,7 +261,9 @@
+     [COG_OPTION_MOUSE_SWITCH] = { UIS_ROW_MOUSE_SWITCH, OPT_OFF_ON },   // native (lane laser-mouse)
+@@ -286,7 +287,9 @@ const char* ui_cog_option_text(int option, int cell) {
  static void option_row(Dc* dc, int tab, int row) {
      int option = cogRowOption(tab, row);
      float y = row_y(dc, tab, row);
@@ -97,220 +133,109 @@
      if (option == COG_OPTION_SUPERSAMPLE && dc->v->supersample_status != MLXR_SS_OFF) {
          int it = strcmp(ui_lang_code(ui_str_lang_current()), "it") == 0;
          const char* hint;
+diff --git a/ui/settings.c b/ui/settings.c
+index b8eab0b..c1cf33d 100644
+--- a/ui/settings.c
++++ b/ui/settings.c
+@@ -272,6 +272,7 @@ static const SettingDesc TABLE[] = {
+     DB("display", "glow", glow, 0, "Room tab: glow (checkbox_vr_ambilight; native default off, the owner's choice, upstream on)"),
+     DI("display", "glow_level", glow_level, 0, 100, GLOW_LEVEL_DEFAULT, "Room tab: glow level, percent in 5 percent steps (seekbar_vr_ambilight_level)"),
+     DI("display", "glow_spread", glow_spread, GLOW_SPREAD_MIN, GLOW_SPREAD_MAX, GLOW_SPREAD_DEFAULT, "native: Room tab Glow spread, how far the glow reaches, percent of its most (about half the screen's longer side)"),
++    DB("display", "gaze_overlay", gaze_overlay, 0, "Show gaze tracking and the video encoder region (independent of gaze sharing)"),
+     DE("display", "foveated", foveated, FOVEATED_NAMES, FOVEATED_AUTO, "native: Foveated rendering: on (Valve's fdm_injection layer: full detail in the middle of your view, less at the edges) or off; auto is off in this version. From the next stream; MLXR_FDM_LAYER=0 turns it off whatever this says"),
+     DB("display", "cpu_all_cores", cpu_all_cores, 1, "native: Picture tab Use all CPU cores: SteamOS starts apps on some of the CPUs only (CPUs 0-4 of the Frame's 8); on, the client's threads use every online CPU, off they keep the session's. The headset's row applies at once; MLXR_CPU_AFFINITY=keep or all overrides it"),
+     DB("display", "vr_rate_restart", vr_rate_restart, 1, "native: Screen tab Match rate in VR: a stream switched from the flat window to VR, when VR's display runs faster than the stream and the picked rate allows more, is started again at VR's rate (the PC's app resumed, never quit), once a switch; not on a PC seen ending the app when the client leaves"),
+@@ -1593,6 +1594,7 @@ int settings_option_cell(const Settings* s, const SessionToggles* t, int option)
+     case COG_OPTION_ROOM_LIGHT: return s->screen_light;
+     case COG_OPTION_NOTICES: return clamp_int(s->notices, 0, 2);
+     case COG_OPTION_CLICK_STEADY: return clamp_int(s->click_steadiness, 0, 2);
++    case COG_OPTION_GAZE_OVERLAY: return s->gaze_overlay;
+     case COG_OPTION_FOVEATED: return settings_foveated_on(s);   // native (1.3.4): auto shows Off
+     case COG_OPTION_MOUSE_SWITCH: return s->mouse_switching != 0;   // native (lane laser-mouse): Off, On
+     case COG_OPTION_START_IN: return clamp_int(s->flatvr_start, 0, 2);   // native (lane flatvr-140)
+diff --git a/ui/settings.h b/ui/settings.h
+index 51317f0..f3b7d56 100644
+--- a/ui/settings.h
++++ b/ui/settings.h
+@@ -180,6 +180,7 @@ typedef struct Settings {
+     int glow;              // ambilight
+     int glow_level;        // percent, five percent steps
+     int glow_spread;       // native (issue #7): Room tab Glow spread, the glow's reach, percent of its most (GLOW_SPREAD_)
++    int gaze_overlay;      // Local diagnostics only. Does not grant permission to transmit gaze.
+     int foveated;          // native (1.3.4): Foveated rendering, FOVEATED_AUTO (never chosen), ON or OFF
+     int cpu_all_cores;     // native (1.4.0): Use all CPU cores, the client widens its CPUs to every online one (app/cpu_cores.h)
+     int vr_rate_restart;   // native (lane vrrate): a stream switched from Flat to VR starts again at VR's rate (once a switch)
+diff --git a/xr/core/xr_layout.c b/xr/core/xr_layout.c
+index 60617f8..d3a4943 100644
+--- a/xr/core/xr_layout.c
++++ b/xr/core/xr_layout.c
+@@ -552,6 +552,7 @@ static const CogRow DISPLAY_ROWS[COG_PICTURE_ROW_COUNT] = {
+     [COG_PICTURE_ROW_SUPERSAMPLE] = OPTION(COG_OPTION_SUPERSAMPLE, COG_SUPERSAMPLE_CELLS),
+     [COG_PICTURE_ROW_FOVEATED] = OPTION(COG_OPTION_FOVEATED, COG_FOVEATED_CELLS),
+     [COG_PICTURE_ROW_STATS] = OPTION(COG_OPTION_STATS, COG_STATS_CELLS),
++    [COG_PICTURE_ROW_GAZE_OVERLAY] = OPTION(COG_OPTION_GAZE_OVERLAY, 2),
+     [COG_PICTURE_ROW_NOTICES] = OPTION(COG_OPTION_NOTICES, COG_NOTICES_CELLS),
+     [COG_PICTURE_ROW_START_IN] = OPTION(COG_OPTION_START_IN, COG_START_IN_CELLS),
+     [COG_PICTURE_ROW_FLAT_WINDOW] = OPTION(COG_OPTION_FLAT_WINDOW, COG_FLAT_WINDOW_CELLS),
+diff --git a/xr/core/xr_shared.h b/xr/core/xr_shared.h
+index 74c7784..2411efe 100644
+--- a/xr/core/xr_shared.h
++++ b/xr/core/xr_shared.h
+@@ -249,7 +249,7 @@
+ // nothing. Every frame. As many as COG_OPTION_COUNT below, which the native
+ // side checks when it builds.
+ #define IN_MARKS    (IN_CLICK + 1)
+-#define MARK_VALUES 24
++#define MARK_VALUES 25
+ // 1 while the settings panel is up, fading out included, so Java keeps the
+ // clock line over it up to the minute
+ #define IN_COG_OPEN (IN_MARKS + MARK_VALUES)
+@@ -793,14 +793,15 @@
+ // Native (lane flatfix2): the Wi-Fi adapter hotspot off while streaming (Off, On; [network] hotspot_off, from the
+ // next stream)
+ #define COG_PICTURE_ROW_HOTSPOT 16
++#define COG_PICTURE_ROW_GAZE_OVERLAY 17
+ // Native (1.4.0): Use all CPU cores, last so that where it is hidden (the session gave every CPU) it leaves no gap
+-#define COG_PICTURE_ROW_CPU_CORES 17
+-#define COG_PICTURE_ROW_COUNT 18
+-// Eighteen rows over the reset button, closer than the 3D tab's eleven. The last row's band ends at 0.857.
++#define COG_PICTURE_ROW_CPU_CORES 18
++#define COG_PICTURE_ROW_COUNT 19
++// Nineteen rows over the reset button, closer than the 3D tab's eleven. The last row's band ends at 0.857.
+ #define COG_PICTURE_ROW_V0 0.184f
+-#define COG_PICTURE_ROW_STEP 0.0384f
+-#define COG_PICTURE_ROW_HALF 0.0192f
+-#define COG_PICTURE_CELL_HALF 0.0168f
++#define COG_PICTURE_ROW_STEP 0.0364f
++#define COG_PICTURE_ROW_HALF 0.0182f
++#define COG_PICTURE_CELL_HALF 0.0160f
+ 
+ // Controls tab rows, in the order they are drawn: Mode (Pointer or Gamepad,
+ // what the controllers are, the bar's button for the session), what the ray
+@@ -877,7 +878,8 @@ enum { MLXR_SS_OFF, MLXR_SS_ACTIVE, MLXR_SS_PROJECTED, MLXR_SS_SIZE, MLXR_SS_UNA
+ #define COG_OPTION_HOTSPOT 22
+ // Native (lane vrrate): Match rate in VR (Off, On), [display] vr_rate_restart, from the next switch to VR
+ #define COG_OPTION_VR_RATE 23
+-#define COG_OPTION_COUNT   24
++#define COG_OPTION_GAZE_OVERLAY 24
++#define COG_OPTION_COUNT   25
+ #define COG_SHARPEN_CELLS 3
+ #define COG_SUPERSAMPLE_CELLS 3
+ // Off, then the stats window's styles: Full, Compact, Minimal, Device (stats_style full, hud, lite, device)
+diff --git a/xr/xr_native.h b/xr/xr_native.h
+index e697140..bd72cdb 100644
 --- a/xr/xr_native.h
 +++ b/xr/xr_native.h
 @@ -40,6 +40,7 @@
  #define SETTING_DEPTH_SOURCE 37
  // Native (1.3.4): the Picture tab's Foveated rendering row, its cell (0 Off, 1 On), stored as [display]
  // foveated on or off
-+#define SETTING_GAZE_OVERLAY 53
++#define SETTING_GAZE_OVERLAY 77
  #define SETTING_FOVEATED 38
  // Native (1.3.4): I Understand on a passthrough sheet: [vr] passthrough_controllers_ok, and
  // passthrough_glow_ok with the glow itself turned on (value 1; 0 takes the key back)
---- a/xr/xr_renderer.h
-+++ b/xr/xr_renderer.h
-@@ -858,6 +858,7 @@
-     // Native (1.3.3): what the hint sheet is up for, HINT_KIND_HANDS or HINT_KIND_DEPTH_FULL
-     int hintKind;
-     // Native (1.3.4): [display] foveated as the Picture tab's row has it (FOVEATED_*), for the next stream
-+    int gazeOverlay;
-     int foveated;
-     // Native (1.3.4): whether Foveated rendering was on as this stream's settings were first read, once
-     // known (foveatedStartKnown), so a change back to it says nothing about the next stream
---- a/xr/xr_prefs.c
-+++ b/xr/xr_prefs.c
-@@ -330,6 +330,7 @@
-     ctx->ambilightOn = s->glow;
-     ctx->ambiIntensity = (float)s->glow_level / 100.0f;
-     ctx->glowSpread = s->glow_spread;   // native (issue #7)
-+    ctx->gazeOverlay = s->gaze_overlay;
-     ctx->foveated = s->foveated;   // native (1.3.4): the row's value; the layer was set at the start
-     if (!ctx->foveatedStartKnown) {
-         ctx->foveatedStartOn = s->foveated == FOVEATED_AUTO ? FOVEATED_AUTO_IS_ON : s->foveated == FOVEATED_ON;
-@@ -457,6 +458,7 @@
-     s->glow = ctx->ambilightOn;
-     s->glow_level = iround(ctx->ambiIntensity * 100.0f);
-     s->glow_spread = ctx->glowSpread;   // native (issue #7)
-+    s->gaze_overlay = ctx->gazeOverlay;
-     s->foveated = ctx->foveated;
-     xrZoomToSettings(ctx, s);
-     s->bg_dim = ctx->bgDim;
-@@ -618,6 +620,7 @@
-         s->passthrough_glow_ok = value != 0;
-         if (value != 0) s->glow = 1;
-         break;
-+    case SETTING_GAZE_OVERLAY: s->gaze_overlay = value != 0; break;
-     case SETTING_FOVEATED:   // native (1.3.4): the row's cell, a choice made: 0 off, 1 on (auto is never chosen)
-         s->foveated = value != 0 ? FOVEATED_ON : FOVEATED_OFF;
-         break;
---- a/xr/xr_ui.c
-+++ b/xr/xr_ui.c
-@@ -350,7 +350,7 @@
- // Native (owner's request): the stats window. Shown when the setting is on and
- // its lines have been drawn.
- int statsShown(XrCtx* ctx) {
--    return ctx->overlayVisible && ctx->overlayHasContent && ctx->overlayW > 0 && ctx->overlayH > 0;
-+    return (ctx->overlayVisible || (ctx->gazeOverlay && ctx->streaming)) && ctx->overlayHasContent && ctx->overlayW > 0 && ctx->overlayH > 0;
- }
-
- // Native (owner's request): where the stats window is now, and its size. A
-@@ -1024,6 +1024,7 @@
- // does not keep: it arrives with the frame, and reading it back means the ring
- // still tells the truth if something outside the panel changes it.
- int cogOptionValue(XrCtx* ctx, int option, int headLocked) {
-+    if (option == COG_OPTION_GAZE_OVERLAY) return ctx->gazeOverlay;
-     if (option == COG_OPTION_SHARPEN) {
-         return ctx->sharpenMode;
-     }
-@@ -1205,6 +1206,11 @@
-         xrSetClickSteadiness(ctx, cell);
-         return SETTING_CLICK_STEADY;
-     }
-+    if (option == COG_OPTION_GAZE_OVERLAY) {
-+        ctx->gazeOverlay = cell != 0;
-+        ctx->warpRedraw = 1;
-+        return SETTING_GAZE_OVERLAY;
-+    }
-     if (option == COG_OPTION_FOVEATED) {
-         // Native (1.3.4): stored as a choice (on or off, never auto again), taken from the next stream:
-         // Valve's layer is set up with the OpenXR instance
---- a/tests/xrcore/test_layout.c
-+++ b/tests/xrcore/test_layout.c
-@@ -588,7 +588,7 @@
- // bands apart and every cell drawn inside its own band, clear of the reset
- // button where there is one and with a gap between neighbouring thumbs
- static void testTheRowsFit(void) {
--    static const int COUNTS[COG_TAB_COUNT] = { 10, 7, 9, 11, 11, 5, 0 };
-+    static const int COUNTS[COG_TAB_COUNT] = { 10, 7, 10, 11, 11, 5, 0 };
-     static const int RESET[COG_TAB_COUNT] = { 1, 1, 1, 1, 0, 0, 0 };
-     for (int tab = 0; tab < COG_TAB_COUNT; tab++) {
-         CHECK(cogTabRowCount(tab) == COUNTS[tab]);
-@@ -621,6 +621,7 @@
-         { COG_TAB_PICTURE, 5, COG_OPTION_SUPERSAMPLE, 3 },
-         { COG_TAB_PICTURE, 6, COG_OPTION_FOVEATED, 2 },
-         { COG_TAB_PICTURE, 7, COG_OPTION_STATS, 5 },
-+        { COG_TAB_PICTURE, 9, COG_OPTION_GAZE_OVERLAY, 2 },
-         { COG_TAB_PICTURE, 8, COG_OPTION_NOTICES, 3 },
-         { COG_TAB_CONTROLS, 0, COG_OPTION_GAMEPAD, 2 },
-         { COG_TAB_CONTROLS, 1, COG_OPTION_MOUSE_MODE, 2 },
---- a/tests/m4/test_cogrows.c
-+++ b/tests/m4/test_cogrows.c
-@@ -308,6 +308,7 @@
-         s->stats = cell > 0;
-         if (cell > 0) s->stats_style = cell - 1;
-         break;
-+    case COG_TAB_PICTURE * 100 + 9: s->gaze_overlay = cell; break;
-     case COG_TAB_PICTURE * 100 + 8: s->notices = cell; break;
-     case COG_TAB_3D * 100 + 0: t->stereoLive = cell; break;
-     case COG_TAB_3D * 100 + 1: s->stereo_source = cell; break;
---- a/shaders/passes.h
-+++ b/shaders/passes.h
-@@ -181,6 +181,9 @@
-     // New (lane text-clarity): chroma from luma (warp.frag guidedChroma), 0
-     // the plain bilinear chroma of before
-     int chromaGuided;
-+    // A local cyan dot and the last confirmed encoded region, in video UV.
-+    int gazeDot, gazeRing;
-+    float gazeU, gazeV, hostU, hostV;
- } MlxrWarpParams;
- #define MLXR_SPLIT_NONE 0
- #define MLXR_SPLIT_SBS 1
---- a/shaders/passes.c
-+++ b/shaders/passes.c
-@@ -750,6 +750,15 @@
-     int chroma = w->chromaGuided ? 16 | (centreX ? 32 : 0) | (cositedY ? 64 : 0) : 0;
-     pc[24] = (float)((w->occlusion ? 1 : 0) | (w->depthCubic ? 2 : 0) | (w->showDepth ? 4 : 0) | (w->barTest ? 8 : 0) |
-                      chroma);
-+    // Stay within Vulkan's guaranteed 128-byte push block. Mono never
-+    // reads these stereo fields (the disparity multiplier is zero).
-+    if (w->disparity == 0 && !w->split && !w->occlusion && (w->gazeDot || w->gazeRing)) {
-+        pc[24] += (w->gazeDot ? 128 : 0) + (w->gazeRing ? 256 : 0);
-+        pc[17] = w->gazeU;
-+        pc[18] = w->gazeV;
-+        pc[19] = w->hostU;
-+        pc[20] = w->hostV;
-+    }
-     int zoomed = w->zoomSize > 0.0f && w->zoomSize < 1.0f;
-     pc[25] = zoomed ? w->zoomX : 0.0f;
-     pc[26] = zoomed ? w->zoomY : 0.0f;
---- a/shaders/warp.frag
-+++ b/shaders/warp.frag
-@@ -272,5 +272,23 @@
-         fragColor.rgb = grade(fragColor.rgb, pc.grade);
-     }
-     fragColor.rgb *= pc.tintOn.rgb;
-+    // Diagnostics follow the zoom and screen mesh, never the field of
-+    // view. Draw after grading so the legend colours stay recognisable.
-+    if ((u_switches & 384) != 0) {
-+        vec2 pixels = pc.vidRect.zw / pc.vidChroma.zw;
-+        float side = min(pixels.x, pixels.y);
-+        float unit = max(1.0, side / 800.0) * u_zoom.z;
-+        if ((u_switches & 256) != 0) {
-+            float radius = max(0.23 * side, 64.0);
-+            float edge = abs(length((v_plain - vec2(pc.dispA.w, pc.dispB.x)) * pixels) - radius) / unit;
-+            fragColor.rgb *= mix(0.20, 1.0, smoothstep(1.8, 2.6, edge));
-+            fragColor.rgb = mix(vec3(0.24, 1.0, 0.43), fragColor.rgb, smoothstep(0.7, 1.5, edge));
-+        }
-+        if ((u_switches & 128) != 0) {
-+            float d = length((v_plain - pc.dispA.yz) * pixels) / unit;
-+            fragColor.rgb *= mix(0.12, 1.0, smoothstep(3.8, 4.8, d));
-+            fragColor.rgb = mix(vec3(0.0, 0.87, 1.0), fragColor.rgb, smoothstep(2.1, 3.2, d));
-+        }
-+    }
-     fragColor = encodeOut(fragColor);
- }
---- a/xr/xr_session.c
-+++ b/xr/xr_session.c
-@@ -28,6 +28,7 @@
- #include "../stream/pacer.h"
- #include "../video/vk_import.h"
- #include "mlxr_log.h"
-+#include "xr-uplink.h"
- #include "xr_native.h"
- #include "xr_host.h"
- #include "xr_vk.h"
-@@ -1065,6 +1066,15 @@
-     // The curved or 3D picture is sharpened by the panel pass (curveRecord)
-     w.sharpen = curve != NULL && curve->mode == 1 ? 0.0f : sharpenFor(ctx->sharpenMode);
-     w.chromaGuided = chromaFromLumaOn(ctx);
-+    if (ctx->gazeOverlay && ctx->streaming && dd.eyes == 1 && !ctx->stereoLive) {
-+        XrRoiFeedback roi = xrRoiFeedback();
-+        w.gazeDot = roi.tracking;
-+        w.gazeRing = roi.fresh && roi.active;
-+        w.gazeU = roi.localX / 65535.f;
-+        w.gazeV = roi.localY / 65535.f;
-+        w.hostU = roi.x / 65535.f;
-+        w.hostV = roi.y / 65535.f;
-+    }
-     xrDepthRecordWarpEyes(ctx, cmd, tg, &w, &dd);
-     if (curve != NULL) {
-         for (int e = 0; e < dd.eyes; e++) {
-@@ -2673,6 +2683,7 @@
-     int exitAsked = 0;
-     uint64_t counterFailed = 0; // native (lane fif-sync): frame timeline reads failed in a row
-     int decodeToJudge = 0;      // native (lane fif-sync): a new decoder whose first window is not judged yet
-+    int64_t lastGazeDraw = 0;
-     while (!ctx->exitRequested) {
-         if ((atomic_load(&g_quit) || (cfg->seconds > 0 && nowNs() / 1e9 - start > cfg->seconds)) && !exitAsked) {
-             exitAsked = 1;
-@@ -2833,6 +2844,17 @@
-         // ---- the panels' art, from what config.ini and the context say now
-         xrSettingsFromCtx(ctx, &host.live);
-         host.live.head_locked = cfg->settings->head_locked;
-+        // A paused desktop can reuse its last video picture. Refresh its
-+        // diagnostic marks at most 30 times/s without changing the stream.
-+        int showGaze = ctx->gazeOverlay && ctx->streaming;
-+        if (atomic_load(&xrShowRoi) != showGaze) {
-+            atomic_store(&xrShowRoi, showGaze);
-+            ctx->warpRedraw = 1;
-+        }
-+        if (showGaze && now - lastGazeDraw >= 33333333) {
-+            ctx->warpRedraw = 1;
-+            lastGazeDraw = now;
-+        }
-         updateTexts(&host, now, frames, videoFrames);
-         xrPanelsUpdate(ctx, &host.live, &lv, host.statsText, host.clockText, now);
-         if (ctx->launcher != LAUNCHER_NONE || ctx->videoShown) ctx->everRendered = 1;
+diff --git a/xr/xr_panels.c b/xr/xr_panels.c
+index 33e3e5d..8007a27 100644
 --- a/xr/xr_panels.c
 +++ b/xr/xr_panels.c
 @@ -34,6 +34,7 @@
@@ -319,9 +244,9 @@
  #include "xr_native.h"
 +#include "xr-uplink.h"
  #include "xr_bugzip.h"
- #include "xr_keyboard.h"
-
-@@ -1241,7 +1242,28 @@
+ #include "xr_report.h"
+ #include "sentry.h"
+@@ -1585,7 +1586,28 @@ void xrPanelsSplash(XrCtx* ctx, const char* line, unsigned key, int step, int al
  // The stats strip: a dark sheet with the session's lines (upstream's overlay
  // was Java's PerfOverlay text drawn into a bitmap)
  static void updateOverlay(XrCtx* ctx, XrPanels* p, const char* statsText) {
@@ -351,3 +276,130 @@
          return;
      }
      if (!keyChanged(p, ATLAS_OVERLAY, statsText, (int)strlen(statsText) + 1)) {
+diff --git a/xr/xr_prefs.c b/xr/xr_prefs.c
+index d88bc84..ddabed1 100644
+--- a/xr/xr_prefs.c
++++ b/xr/xr_prefs.c
+@@ -332,6 +332,7 @@ void xrApplySettings(XrCtx* ctx, const Settings* s) {
+     ctx->ambilightOn = s->glow;
+     ctx->ambiIntensity = (float)s->glow_level / 100.0f;
+     ctx->glowSpread = s->glow_spread;   // native (issue #7)
++    ctx->gazeOverlay = s->gaze_overlay;
+     ctx->foveated = s->foveated;   // native (1.3.4): the row's value; the layer was set at the start
+     ctx->flatvrStart = s->flatvr_start;   // native (lane flatvr-140)
+     ctx->flatvrWindow = s->flatvr_window;
+@@ -472,6 +473,7 @@ void xrSettingsFromCtx(XrCtx* ctx, Settings* s) {
+     s->glow = ctx->ambilightOn;
+     s->glow_level = iround(ctx->ambiIntensity * 100.0f);
+     s->glow_spread = ctx->glowSpread;   // native (issue #7)
++    s->gaze_overlay = ctx->gazeOverlay;
+     s->foveated = ctx->foveated;
+     s->flatvr_start = ctx->flatvrStart;   // native (lane flatvr-140): flatvr.ini's, not config.ini's
+     s->flatvr_window = ctx->flatvrWindow;
+@@ -657,6 +659,7 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+     case SETTING_HDR_SATURATION:
+         s->hdr_saturation = value < HDR_SATURATION_MIN ? HDR_SATURATION_MIN : value > HDR_SATURATION_MAX ? HDR_SATURATION_MAX : value;
+         break;
++    case SETTING_GAZE_OVERLAY: s->gaze_overlay = value != 0; break;
+     case SETTING_FOVEATED:   // native (1.3.4): the row's cell, a choice made: 0 off, 1 on (auto is never chosen)
+         s->foveated = value != 0 ? FOVEATED_ON : FOVEATED_OFF;
+         break;
+diff --git a/xr/xr_renderer.h b/xr/xr_renderer.h
+index ffe05c3..c33790a 100644
+--- a/xr/xr_renderer.h
++++ b/xr/xr_renderer.h
+@@ -863,6 +863,7 @@ typedef struct XrCtx {
+     // Native (1.3.3): what the hint sheet is up for, HINT_KIND_HANDS or HINT_KIND_DEPTH_FULL
+     int hintKind;
+     // Native (1.3.4): [display] foveated as the Picture tab's row has it (FOVEATED_*), for the next stream
++    int gazeOverlay;
+     int foveated;
+     // Native (lane flatvr-140): flatvr.ini's start_mode and flat_window as the Picture tab's rows have them
+     int flatvrStart;
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index a0a3f59..4c06b51 100644
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -30,6 +30,7 @@
+ #include "../stream/pacer.h"
+ #include "../video/vk_import.h"
+ #include "mlxr_log.h"
++#include "xr-uplink.h"
+ #include "xr_native.h"
+ #include "xr_host.h"
+ #include "xr_vk.h"
+@@ -1214,6 +1215,15 @@ static void recordWarp(XrCtx* ctx, Video* vd, MlxrPasses* passes, VkCommandBuffe
+     // The curved or 3D picture is sharpened by the panel pass (curveRecord)
+     w.sharpen = curve != NULL && curve->mode == 1 ? 0.0f : sharpenFor(ctx->sharpenMode);
+     w.chromaGuided = chromaFromLumaOn(ctx);
++    if (ctx->gazeOverlay && ctx->streaming && dd.eyes == 1 && !ctx->stereoLive) {
++        XrRoiFeedback roi = xrRoiFeedback();
++        w.gazeDot = roi.tracking;
++        w.gazeRing = roi.fresh && roi.active;
++        w.gazeU = roi.localX / 65535.f;
++        w.gazeV = roi.localY / 65535.f;
++        w.hostU = roi.x / 65535.f;
++        w.hostV = roi.y / 65535.f;
++    }
+     xrDepthRecordWarpEyes(ctx, cmd, tg, &w, &dd);
+     if (curve != NULL) {
+         for (int e = 0; e < dd.eyes; e++) {
+@@ -2989,6 +2999,7 @@ int xr_app_run(const XrAppConfig* cfg) {
+     g_vrInputCtx = ctx;
+     g_vrInputCfg = cfg;
+     flatwin_set_idle_input(vrWindowInput, NULL);
++    int64_t lastGazeDraw = 0;
+     while (!ctx->exitRequested) {
+         mlxr_crash_heartbeat();   // native (lane sentry-reports, 1.4.0): a loop that stops here is a freeze
+         // Native (lane flatvr-140): once the flat window exists this thread pumps SDL's events (X11 wants the thread
+@@ -3161,6 +3172,17 @@ int xr_app_run(const XrAppConfig* cfg) {
+         // ---- the panels' art, from what config.ini and the context say now
+         xrSettingsFromCtx(ctx, &host.live);
+         host.live.head_locked = cfg->settings->head_locked;
++        // A paused desktop can reuse its last video picture. Refresh its
++        // diagnostic marks at most 30 times/s without changing the stream.
++        int showGaze = ctx->gazeOverlay && ctx->streaming;
++        if (atomic_load(&xrShowRoi) != showGaze) {
++            atomic_store(&xrShowRoi, showGaze);
++            ctx->warpRedraw = 1;
++        }
++        if (showGaze && now - lastGazeDraw >= 33333333) {
++            ctx->warpRedraw = 1;
++            lastGazeDraw = now;
++        }
+         updateTexts(&host, now, frames, videoFrames);
+         xrPanelsUpdate(ctx, &host.live, &lv, host.statsText, host.clockText, now);
+         if (ctx->launcher != LAUNCHER_NONE || ctx->videoShown) ctx->everRendered = 1;
+diff --git a/xr/xr_ui.c b/xr/xr_ui.c
+index f25463e..9dd26c9 100644
+--- a/xr/xr_ui.c
++++ b/xr/xr_ui.c
+@@ -353,7 +353,7 @@ void kbPlace(XrCtx* ctx) {
+ // Native (owner's request): the stats window. Shown when the setting is on and
+ // its lines have been drawn.
+ int statsShown(XrCtx* ctx) {
+-    return ctx->overlayVisible && ctx->overlayHasContent && ctx->overlayW > 0 && ctx->overlayH > 0;
++    return (ctx->overlayVisible || (ctx->gazeOverlay && ctx->streaming)) && ctx->overlayHasContent && ctx->overlayW > 0 && ctx->overlayH > 0;
+ }
+ 
+ // Native (owner's request): where the stats window is now, and its size. A
+@@ -1061,6 +1061,7 @@ static void screenSlider(XrCtx* ctx, int slider, float pu) {
+ // does not keep: it arrives with the frame, and reading it back means the ring
+ // still tells the truth if something outside the panel changes it.
+ int cogOptionValue(XrCtx* ctx, int option, int headLocked) {
++    if (option == COG_OPTION_GAZE_OVERLAY) return ctx->gazeOverlay;
+     if (option == COG_OPTION_SHARPEN) {
+         return ctx->sharpenMode;
+     }
+@@ -1290,6 +1291,11 @@ int cogApplyOption(XrCtx* ctx, int option, int cell) {
+         LOGEV("mouse switching %s from the panel", cell != 0 ? "on" : "off");
+         return SETTING_MOUSE_SWITCH;
+     }
++    if (option == COG_OPTION_GAZE_OVERLAY) {
++        ctx->gazeOverlay = cell != 0;
++        ctx->warpRedraw = 1;
++        return SETTING_GAZE_OVERLAY;
++    }
+     if (option == COG_OPTION_FOVEATED) {
+         // Native (1.3.4): stored as a choice (on or off, never auto again), taken from the next stream:
+         // Valve's layer is set up with the OpenXR instance

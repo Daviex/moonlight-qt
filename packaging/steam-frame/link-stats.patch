@@ -1,6 +1,9 @@
+diff --git a/stream/session.c b/stream/session.c
+index b3b1a75..6dd0fd2 100644
 --- a/stream/session.c
 +++ b/stream/session.c
-@@ -58,4 +58,10 @@
+@@ -71,6 +71,12 @@ static MlxrCadence g_cadence; // Native (lane perf): the host's frame intervals,
+ // Native (lane deploy-res-fix): about one "Unrecoverable frame" line a second reaches moonlight.log
  // (log_throttle.h); the loss counters and the watchdog still see every line. Under g_latLock.
  static MlxrLogThrottle g_logThrottle;
 +// One Qt launch can reconnect. Count across connections in this player
@@ -11,7 +14,9 @@
 +} qtLink;
  // Native (lane wave1-burst): the IDR request cap ([stream] rfi_idr_ms) on our own asks, the burst
  // tracker and its totals at the last latency line, and the stream interface's receive drops that
-@@ -230,4 +236,8 @@
+ // the latency line's udp part does not show ("rx drop misc", netdiag.h). Under g_latLock, but for
+@@ -243,6 +249,10 @@ void stream_latency_line(char* buf, int len) {
+     int capMs = xrStreamPrefsRfiIdrMs();
      foldNetWindow(g_lat.frames, g_lat.netLost, &g_cadence, rtt); // Native (lane netpath-quality)
      // Native (lane deploy-res-fix): the lines the log no longer holds are counted here
 +    if (rtt) {
@@ -20,7 +25,9 @@
 +    }
      uint64_t unrec = mlxr_log_throttle_window(&g_logThrottle);
      uint64_t unrecTail = mlxr_log_throttle_flush(&g_logThrottle, mlxr_now_ms());
-@@ -459,5 +469,8 @@
+     char cad[360];
+@@ -597,7 +607,10 @@ static void clLog(const char* fmt, ...) {
+             g_hud.lost += lost > 0 ? (uint64_t)lost : 0;
          }
          else if (strstr(buf, "Waiting for IDR frame")) g_lat.idrWaitDrops++;
 -        else if (strstr(buf, "Waiting for RFI frame")) g_lat.rfiWaitDrops++;
@@ -30,13 +37,17 @@
 +        }
          else if (strstr(buf, "IDR frame request sent")) g_lat.idrRequests++;
          // Native (lane perf): an RFI wait that drags on asks for an IDR frame
-@@ -475,4 +488,5 @@
+         uint64_t nowMs = mlxr_now_ms();
+@@ -613,6 +626,7 @@ static void clLog(const char* fmt, ...) {
+         int burstWrite = mlxr_burst_line(&g_burst, buf, nowMs, &closed, &burstClosed);
          int capMs = g_idrCap.minGapMs;
          // Native (lane deploy-res-fix): only after the parsers above; decides what reaches the log
 +        if (mlxr_log_throttle_matches(buf) && qtLink.fecEvents < INT32_MAX) qtLink.fecEvents++;
          toLog = mlxr_log_throttle_line(&g_logThrottle, buf, nowMs, shown, sizeof(shown)) && burstWrite;
          pthread_mutex_unlock(&g_latLock);
-@@ -653,4 +667,12 @@
+         if (burstClosed) logBurst(&closed, capMs);
+@@ -804,6 +818,14 @@ void stream_stop(void) {
+     LiStopConnection();
      atomic_store(&g_connected, 0);
      atomic_store(&g_connectedMs, 0);
 +    // Include the partial final window and keep pipe writes out of the lock.
@@ -48,27 +59,35 @@
 +    qtDiagnostic("rfi_drops", drops);
 +    if (samples) qtDiagnostic("rtt_mean", (int)((sum + samples / 2) / samples));
  }
-
+ 
+ // Native (lane wave1-failover)
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index 57efd93..3a6860a 100644
 --- a/xr/xr_session.c
 +++ b/xr/xr_session.c
-@@ -2637,4 +2637,5 @@
+@@ -2958,6 +2958,7 @@ int xr_app_run(const XrAppConfig* cfg) {
+     // returns, how far ahead of display the poses are, and how long a decoded
      // picture takes from the decoder to photons
      int latMoves = 0, latLeadN = 0, latVidN = 0;
 +    uint64_t qtVideoNs = 0, qtVideoFrames = 0;
      // Native (lane perf): 0 newest, 1 smooth (moonlight-qt's Pacer), 2 or
      // unset low latency (pacer.h)
-@@ -3117,4 +3118,6 @@
+     const char* pacingEnv = getenv("MLXR_VIDEO_PACING");
+@@ -3454,6 +3455,8 @@ int xr_app_run(const XrAppConfig* cfg) {
+                 int64_t v = displayMonoNs - (int64_t)shownSubmitNs;
                  if (v < 2000000000LL) {
                      latVidNsSum += v;
 +                    qtVideoNs += (uint64_t)v;
 +                    qtVideoFrames++;
                      if (v > latVidNsMax) latVidNsMax = v;
                      latVidN++;
-@@ -3324,5 +3327,7 @@
-     }
+                     int64_t show = takenNs > 0 && displayMonoNs > takenNs ? displayMonoNs - takenNs : 0;
+@@ -3665,6 +3668,8 @@ int xr_app_run(const XrAppConfig* cfg) {
      rc = 0;
+     // Native (lane flatvr-140): the session ended for a switch to the flat window (a quit asked meanwhile wins)
+     if (atomic_load(&g_switchTo) == XR_APP_SWITCH_FLAT && !atomic_load(&g_quit)) rc = XR_APP_SWITCH_FLAT;
 +    // Estimate from the OpenXR prediction, weighted per new video frame.
 +    if (qtVideoFrames) qtDiagnostic("display_ms", (int)(qtVideoNs / 1e6 / qtVideoFrames + 0.5));
      LOGEV("session ended after %llu frames", (unsigned long long)frames);
-
- fail:
+ 
+ fail:;

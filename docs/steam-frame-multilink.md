@@ -16,7 +16,7 @@ that connection into a Valve Multi-Link stream.
 
 ## What the current clients and host do
 
-* In the [pinned XR player](https://github.com/simplysanatori/moonlight-xr-steam-frame/tree/009ae4726eb02c46e579348759db831d0539d678),
+* In the [pinned XR player](https://github.com/simplysanatori/moonlight-xr-steam-frame/tree/971c286a6efeba76349aaf14425b601627f0bb7c),
   `app/main.c::connectChosen` probes candidate addresses, verifies the paired
   PC on the selected route and retains one server connection. The network
   policy in `backend/netpath.c` compares latency, jitter, failed probes and

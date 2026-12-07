@@ -2,23 +2,32 @@
 # Build the Steam Frame player against the same FFmpeg and libxml2 releases as app/lib.
 set -euo pipefail
 
+version=1.4.0
+revision=971c286a6efeba76349aaf14425b601627f0bb7c
+if [[ $# == 1 && $1 == --version ]]; then
+    printf '%s\n' "$version"
+    exit 0
+fi
 if [[ $# != 2 ]]; then
     echo "Usage: $0 BUILD_DIRECTORY OUTPUT_EXECUTABLE" >&2
     exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$1"
-work=$(cd "$1" && pwd -P)
+cache=$(cd "$1" && pwd -P)
+# CMake records absolute source paths. Keep prior checkouts and their patched
+# trees intact, and reuse only dependencies with independent cache checks.
+work=$cache/$version
+mkdir -p "$work"
 output=$(realpath -m "$2")
 src=$work/src
-prefix=$work/prefix
+prefix=$cache/prefix
 patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile,xr-diagnostics,uplink-player,device-hud,link-stats,clean-exit,next-stream,valve-fdm,supersample-status,roi-overlay}.patch)
-revision=009ae4726eb02c46e579348759db831d0539d678
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"
 
 if [[ ! -d $src/.git ]]; then
-    git clone --quiet --depth 1 --branch v1.3.4 https://github.com/simplysanatori/moonlight-xr-steam-frame.git "$src"
+    git clone --quiet --depth 1 --branch "v$version" https://github.com/simplysanatori/moonlight-xr-steam-frame.git "$src"
 fi
 [[ $(git -C "$src" rev-parse HEAD) == "$revision" ]]
 git -C "$src" submodule update --init --recursive --depth 1 third_party/OpenXR-SDK
@@ -100,7 +109,7 @@ if [[ ! -e $prefix/lib/pkgconfig/libxml-2.0.pc ]]; then
 fi
 
 # Only cache the staged ARM64 library and headers, never CMake's absolute paths.
-litert=$(realpath -m "$work/litert")
+litert=$(realpath -m "$cache/litert")
 builder=$src/depth/tools/build-litert.sh
 build_id=$(sha256sum "$builder" | cut -d' ' -f1)
 if [[ ! -f $litert/dist/build-id || $(cat "$litert/dist/build-id") != "$build_id" ]] ||
@@ -113,7 +122,7 @@ if [[ ! -f $litert/dist/build-id || $(cat "$litert/dist/build-id") != "$build_id
     )
 fi
 
-bash "$root/scripts/build-steam-frame-pyrowave.sh" "$work/pyrowave" "$(dirname "$output")/moonlight-pyrowave-probe"
+bash "$root/scripts/build-steam-frame-pyrowave.sh" "$cache/pyrowave" "$(dirname "$output")/moonlight-pyrowave-probe"
 # Private common-c source tree for the XR extension. Keep the desktop and
 # PyroWave probe builds on the exact, unmodified submodule.
 base="$root/moonlight-common-c/moonlight-common-c"
@@ -130,9 +139,10 @@ for sub in enet nanors; do
 done
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 cmake -S "$src" -B "$work/obj" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cmake_cross[@]}" \
+    -DMLXR_SENTRY_DSN_FILE:FILEPATH= \
     -DMLXR_COMMON_C="$common" \
     -DMLXR_PYROWAVE_INCLUDE="$root/packaging/steam-frame" \
-    -DMLXR_PYROWAVE_LIBRARY="$work/pyrowave/libmlxr_pyrowave.a" \
+    -DMLXR_PYROWAVE_LIBRARY="$cache/pyrowave/libmlxr_pyrowave.a" \
     -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_LITERT_DIR="$litert/dist"
 cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_prefs test_depth test_controller test_presence test_ui_settings test_hud test_layout test_ui_panels test_m4_hud test_m4_cards test_ui_i18n
 # Upstream skips its entire depth path if the archive is absent. Verify the actual player before stripping.

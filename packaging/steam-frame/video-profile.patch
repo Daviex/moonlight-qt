@@ -1,13 +1,16 @@
+diff --git a/app/main.c b/app/main.c
+index 388b692..7d99c2b 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -186,5 +186,6 @@
+@@ -210,6 +210,7 @@ static struct {
      double seconds;
      // Native (lane artemis-settings): the flat launcher's Artemis-style settings
      int virtualDisplay, scaleFactor, refreshX1000, noSops, localAudio, fullRange, clipboardSync, fpsMatch;
 +    int qtLinkRates;
      int clipboardKeyStdin; // native (lane clipseal)
- } g_args;
-@@ -1495,7 +1496,10 @@
+     // Native (lane flat-vr): the dev-only window check (app/flat_spike.c), kept out of the usage text
+     int flatSpike, spikeResize;
+@@ -1696,7 +1697,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      // A Qt handoff supplies the already-resolved game/profile bitrate and codec.
      // Keep using the saved settings for the headset room, screen pose and input.
      const Settings* streamOverrides = g_args.qtHandoff ? NULL : &g_settings;
@@ -19,7 +22,7 @@
                                          bitrateWhy, sizeof(bitrateWhy));
      if (g_args.qtPyroWave && !pyroWave) {
          const int cap = settings_default_bitrate_kbps(w, h, fps);
-@@ -2163,6 +2167,7 @@
+@@ -2754,6 +2758,7 @@ int main(int argc, char** argv) {
  #ifdef MLXR_HAVE_PYROWAVE
          else if (!strcmp(argv[i], "--qt-pyrowave")) g_args.qtPyroWave = 1;
  #endif

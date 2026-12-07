@@ -1,67 +1,91 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 381ebf5..ad47894 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -96,5 +96,6 @@
+@@ -97,7 +97,8 @@ add_subdirectory(hello)
+ 
  # moonlight-common-c (static; links the host's libcrypto.so.3)
  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 -add_subdirectory(third_party/moonlight-common-c EXCLUDE_FROM_ALL)
 +# Keep the protocol, headers and compression feature bits aligned with Qt.
 +add_subdirectory("${MLXR_COMMON_C}" common-qt EXCLUDE_FROM_ALL)
-
+ 
  enable_testing()
+ 
+diff --git a/audio/CMakeLists.txt b/audio/CMakeLists.txt
+index a5ca423..0eebfb2 100644
 --- a/audio/CMakeLists.txt
 +++ b/audio/CMakeLists.txt
-@@ -11,5 +11,5 @@
+@@ -10,7 +10,7 @@ add_library(mlxr_audio STATIC
+   thread_prio.c)
  target_include_directories(mlxr_audio PUBLIC
    ${CMAKE_CURRENT_SOURCE_DIR}
 -  ${PROJECT_SOURCE_DIR}/third_party/moonlight-common-c/src)
 +  ${MLXR_COMMON_C}/src)
  target_link_libraries(mlxr_audio PUBLIC mlxr_xrcore PkgConfig::OPUS PkgConfig::PULSE m pthread ${CMAKE_DL_LIBS})
  set_target_properties(mlxr_audio PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+ 
+diff --git a/backend/CMakeLists.txt b/backend/CMakeLists.txt
+index 41c52ee..bb78833 100644
 --- a/backend/CMakeLists.txt
 +++ b/backend/CMakeLists.txt
-@@ -21,5 +21,5 @@
+@@ -20,7 +20,7 @@ if(TARGET moonlight-common-c)
+   set(MLXR_BACKEND_HAVE_LL ON)
    add_library(mlxr_backend_ll STATIC limelight_glue.c)
    target_include_directories(mlxr_backend_ll PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
 -    ${PROJECT_SOURCE_DIR}/third_party/moonlight-common-c/src)
 +    ${MLXR_COMMON_C}/src)
    target_link_libraries(mlxr_backend_ll PUBLIC mlxr_backend moonlight-common-c)
  endif()
+ 
+diff --git a/input/CMakeLists.txt b/input/CMakeLists.txt
+index 7613b74..1d3be79 100644
 --- a/input/CMakeLists.txt
 +++ b/input/CMakeLists.txt
-@@ -6,5 +6,5 @@
+@@ -5,7 +5,7 @@
+ # mlxr_input adds padOutUseLimelight(), the real moonlight-common-c sends, and
  # is what the frame loop links.
  find_package(Threads REQUIRED)
 -set(MLXR_MCC_SRC ${PROJECT_SOURCE_DIR}/third_party/moonlight-common-c/src)
 +set(MLXR_MCC_SRC ${MLXR_COMMON_C}/src)
-
- add_library(mlxr_input_core STATIC pad_out.c rumble.c gamepads.c evmouse.c padprobe.c auxbutton.c)
+ 
+ add_library(mlxr_input_core STATIC pad_out.c rumble.c gamepads.c evmouse.c mouse_switch.c padprobe.c auxbutton.c)
+ target_include_directories(mlxr_input_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${MLXR_MCC_SRC})
+diff --git a/stream/CMakeLists.txt b/stream/CMakeLists.txt
+index 639863a..7b83f26 100644
 --- a/stream/CMakeLists.txt
 +++ b/stream/CMakeLists.txt
-@@ -2,6 +2,10 @@
+@@ -1,14 +1,18 @@
+ # Moonlight XR Native: stream side (orchestrator). GPLv3.
  find_package(OpenSSL REQUIRED)
  add_library(mlxr_stream STATIC frame_slot.c sw_decoder.c file_source.c session.c evdev_keyboard.c hw_video.c pacer.c rfi_watch.c cadence.c vr_keyboard.c au_gather.c reconnect.c log_throttle.c failover.c failover_session.c host_app.c)
 -target_include_directories(mlxr_stream PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/moonlight-common-c/src)
 +target_include_directories(mlxr_stream PUBLIC ${MLXR_COMMON_C}/src)
  target_link_libraries(mlxr_stream PUBLIC PkgConfig::AV moonlight-common-c OpenSSL::Crypto pthread mlxr_video mlxr_xrcore mlxr_input mlxr_input_core mlxr_audio mlxr_backend m)
-+
+ 
 +target_compile_definitions(mlxr_stream PUBLIC MLXR_HAVE_PYROWAVE=1)
 +target_include_directories(mlxr_stream PUBLIC "${MLXR_PYROWAVE_INCLUDE}")
 +target_link_libraries(mlxr_stream PUBLIC "${MLXR_PYROWAVE_LIBRARY}" Vulkan::Vulkan dl pthread m)
-
++
  # Lane wave4-apollo: Apollo's "execute server command" (mlxrSendExecServerCmd, commonc_ext.h). The
-@@ -9,5 +13,5 @@
+ # vendored common-c is upstream's and only ControlStream.c can send on the control stream, so that one
  # file is built through a wrapper that includes it and then commonc_servercmd.inc. The submodule is
  # not touched; if upstream ever renames what the .inc uses, this configure step says so.
 -set(MLXR_CC_SRC ${PROJECT_SOURCE_DIR}/third_party/moonlight-common-c/src)
 +set(MLXR_CC_SRC ${MLXR_COMMON_C}/src)
  file(READ ${MLXR_CC_SRC}/ControlStream.c MLXR_CC_TEXT)
  foreach(needle "static bool sendMessageAndForget(" "static bool encryptedControlStream;"
+                "static ENetPeer* peer;" "static ENetHost* client;" "CTRL_CHANNEL_GENERIC")
+diff --git a/tests/stream/CMakeLists.txt b/tests/stream/CMakeLists.txt
+index c21b246..a4dc92e 100644
 --- a/tests/stream/CMakeLists.txt
 +++ b/tests/stream/CMakeLists.txt
-@@ -21,5 +21,5 @@
+@@ -20,7 +20,7 @@ add_test(NAME stream_au_gather COMMAND test_au_gather)
+ # Lane wave0-commonc: the common-c log lines session.c and rfi_watch.c parse still exist
  add_executable(test_commonc_log test_commonc_log.c)
  target_compile_definitions(test_commonc_log PRIVATE
 -  COMMONC_SRC_DIR="${PROJECT_SOURCE_DIR}/third_party/moonlight-common-c/src")
 +  COMMONC_SRC_DIR="${MLXR_COMMON_C}/src")
  add_test(NAME stream_commonc_log COMMAND test_commonc_log)
  # Lane wave3-session: auto-reconnect policy and its retry loop, driven by a fake session
+ add_executable(test_reconnect test_reconnect.c)

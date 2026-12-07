@@ -2,7 +2,7 @@
 """GPU check for the Steam Frame gaze overlay, without a headset or a live stream.
 
 Run after building the patched native player, using its generated SPIR-V:
-  python3 tests/steam-frame/test-gaze-overlay.py build/steam-frame/player-build
+  python3 tests/steam-frame/test-gaze-overlay.py build/steam-frame/player-build/1.4.0
 Requires a native GCC-compatible CC, Vulkan SDK/driver and OpenXR headers.
 Use --include DIR for extra SDK headers, e.g. with a cross-built player.
 """

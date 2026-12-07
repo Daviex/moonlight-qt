@@ -1,6 +1,35 @@
+diff --git a/app/main.c b/app/main.c
+index 5c98eac..eaf238c 100644
+--- a/app/main.c
++++ b/app/main.c
+@@ -282,7 +282,11 @@ static void updateKeyboard(void) {
+ 
+ // Sound follows the session: quiet while the dashboard or a system menu is up (not focused) and while the
+ // headset is off. Native (lane wave3-session): the headset-off half comes from XR_EXT_user_presence.
++#include "xr-uplink.h"
+ static void applyMute(void) {
++    int allowed = g_focused && !atomic_load(&g_doffed);
++    atomic_store(&xrUplinkAllowed, allowed);
++    if (!allowed) atomic_store(&xrLatestUv, 0);
+     mlxr_opus_out_set_muted(!g_focused || atomic_load(&g_doffed));
+ }
+ 
+diff --git a/stream/CMakeLists.txt b/stream/CMakeLists.txt
+index 7b83f26..9ab33f9 100644
+--- a/stream/CMakeLists.txt
++++ b/stream/CMakeLists.txt
+@@ -38,4 +38,5 @@ set_property(TARGET moonlight-common-c PROPERTY SOURCES ${MLXR_CC_SOURCES_NEW})
+ set_property(SOURCE ${CMAKE_CURRENT_BINARY_DIR}/ControlStream_mlxr.c APPEND PROPERTY OBJECT_DEPENDS
+   ${CMAKE_CURRENT_SOURCE_DIR}/commonc_servercmd.inc)
+ 
++target_sources(mlxr_stream PRIVATE "${MLXR_PYROWAVE_INCLUDE}/xr-uplink.c")
+ add_subdirectory(${PROJECT_SOURCE_DIR}/tests/stream ${CMAKE_CURRENT_BINARY_DIR}/tests)
+diff --git a/stream/commonc_servercmd.inc b/stream/commonc_servercmd.inc
+index d40c000..1aa2462 100644
 --- a/stream/commonc_servercmd.inc
 +++ b/stream/commonc_servercmd.inc
-@@ -23,2 +23,16 @@
+@@ -22,3 +22,17 @@ int mlxrSendExecServerCmd(uint8_t cmdId) {
+                                 ENET_PACKET_FLAG_RELIABLE,
                                  false) ? 1 : 0;
  }
 +
@@ -17,31 +46,20 @@
 +        return sendMessageAndForget(0x5511, size, bytes, CTRL_CHANNEL_GENERIC, 0, false);
 +    return 0;
 +}
---- a/xr/core/CMakeLists.txt
-+++ b/xr/core/CMakeLists.txt
-@@ -7,4 +7,6 @@
-   xr_bind.c xr_bindrun.c xr_scroll.c xr_padmouse.c xr_presence.c xr_hud.c xr_battery.c xr_perflog.c
-   xr_heat.c xr_hostkeys.c xr_cards.c xr_lightgun.c xr_padgyro.c xr_abr.c xr_kofi.c xr_opentrack.c xr_dwell.c xr_access.c xr_assistclick.c xr_radial.c xr_eyecal.c)
-+target_sources(mlxr_xrcore PRIVATE "${MLXR_PYROWAVE_INCLUDE}/xr-uplink-state.c")
-+target_include_directories(mlxr_xrcore PUBLIC "${MLXR_PYROWAVE_INCLUDE}")
- target_include_directories(mlxr_xrcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
- target_link_libraries(mlxr_xrcore PUBLIC OpenXR::headers PRIVATE m)
---- a/stream/CMakeLists.txt
-+++ b/stream/CMakeLists.txt
-@@ -35,3 +35,4 @@
-   ${CMAKE_CURRENT_SOURCE_DIR}/commonc_servercmd.inc)
-
-+target_sources(mlxr_stream PRIVATE "${MLXR_PYROWAVE_INCLUDE}/xr-uplink.c")
- add_subdirectory(${PROJECT_SOURCE_DIR}/tests/stream ${CMAKE_CURRENT_BINARY_DIR}/tests)
+diff --git a/stream/session.c b/stream/session.c
+index 5c59aa5..b3b1a75 100644
 --- a/stream/session.c
 +++ b/stream/session.c
-@@ -2,4 +2,5 @@
+@@ -1,6 +1,7 @@
+ // Moonlight XR Native: moonlight-common-c session. Modelled on moonlight-qt's
  // app/streaming/session.cpp. GPLv3.
  #include "session.h"
 +#include "xr-uplink.h"
-
+ 
  #include <dirent.h>
-@@ -633,4 +634,11 @@
+ #include <openssl/rand.h>
+@@ -775,6 +776,13 @@ int stream_start(const StreamHost* host, STREAM_CONFIGURATION* cfg, FrameSlot* v
+         MLOG_E("LiStartConnection failed: %d (last error %d)", r, g_lastErr);
          atomic_store(&g_failed, 1);
      }
 +    else {
@@ -53,33 +71,42 @@
 +    }
      return r;
  }
-@@ -649,4 +656,5 @@
-
+ 
+@@ -791,6 +799,7 @@ void stream_close_video(void) {
+ }
+ 
  void stream_stop(void) {
 +    xrUplinkStop();
      xrPadBridgeStop(); // the host hears the pad unplugged before the connection goes
      LiStopConnection();
---- a/app/main.c
-+++ b/app/main.c
-@@ -236,5 +236,9 @@
- // Sound follows the session: quiet while the dashboard or a system menu is up (not focused) and while the
- // headset is off. Native (lane wave3-session): the headset-off half comes from XR_EXT_user_presence.
-+#include "xr-uplink.h"
- static void applyMute(void) {
-+    int allowed = g_focused && !atomic_load(&g_doffed);
-+    atomic_store(&xrUplinkAllowed, allowed);
-+    if (!allowed) atomic_store(&xrLatestUv, 0);
-     mlxr_opus_out_set_muted(!g_focused || atomic_load(&g_doffed));
- }
+     atomic_store(&g_connected, 0);
+diff --git a/xr/core/CMakeLists.txt b/xr/core/CMakeLists.txt
+index 7cc2ae4..4cef5e1 100644
+--- a/xr/core/CMakeLists.txt
++++ b/xr/core/CMakeLists.txt
+@@ -6,6 +6,8 @@ add_library(mlxr_xrcore STATIC
+   xr_pinch.c xr_rate.c xr_roommesh.c xr_audio.c xr_padexit.c xr_kbfull.c xr_clickhold.c xr_pressfix.c xr_ray.c xr_raylog.c
+   xr_bind.c xr_bindrun.c xr_scroll.c xr_padmouse.c xr_presence.c xr_hud.c xr_battery.c xr_perflog.c
+   xr_heat.c xr_hostkeys.c xr_cards.c xr_lightgun.c xr_padgyro.c xr_abr.c xr_kofi.c xr_opentrack.c xr_dwell.c xr_access.c xr_assistclick.c xr_radial.c xr_eyecal.c)
++target_sources(mlxr_xrcore PRIVATE "${MLXR_PYROWAVE_INCLUDE}/xr-uplink-state.c")
++target_include_directories(mlxr_xrcore PUBLIC "${MLXR_PYROWAVE_INCLUDE}")
+ target_include_directories(mlxr_xrcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ target_link_libraries(mlxr_xrcore PUBLIC OpenXR::headers PRIVATE m)
+ set_target_properties(mlxr_xrcore PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+diff --git a/xr/xr_input.c b/xr/xr_input.c
+index 7288669..600f0de 100644
 --- a/xr/xr_input.c
 +++ b/xr/xr_input.c
-@@ -12,4 +12,5 @@
+@@ -11,6 +11,7 @@
+ #include "../input/rumble.h"
  #include "xr_pad_bridge.h"
  #include "xr_renderer.h"
 +#include "xr-uplink.h"
  #include "xr_keyboard.h"
  #include "xr_native.h"
-@@ -2545,4 +2546,23 @@
+ #include "xr_host.h"
+@@ -2552,6 +2553,25 @@ static void readSources(XrCtx* ctx, InputFrame* f) {
+     int gazeSpace = head || ctx->aimSpaces[SRC_GAZE] != XR_NULL_HANDLE;
      rayRowBegin(ctx, f);
      readGazeValid(ctx);
 +    // Project the tracked eyes, never the fallback head ray or a controller.
@@ -103,3 +130,4 @@
 +    }
      // Native (lane a11y-tab): the first gaze of the session, and the log line that says whether
      // one came; then the Eyes pointer: the gaze while it is tracked, the head's ray once it has
+     // been lost for 200 ms, the gaze again after 300 ms tracked. A switch starts the smoothing

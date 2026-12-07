@@ -1,8 +1,10 @@
+diff --git a/app/main.c b/app/main.c
+index 9fe1bb7..da4bb85 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -2177,6 +2177,24 @@
-     int lr = settings_load(&g_settings, NULL, &info);
-     xrStreamPrefsSetRfiIdrMs(g_settings.rfi_idr_ms); // Native (lane wave1-burst): the stream session reads it at its start
+@@ -2886,6 +2886,24 @@ int main(int argc, char** argv) {
+ #endif
+     }
      openLog();
 +    // SteamOS 0.5.11 can expose the OpenXR layer while skipping its Vulkan
 +    // device hook. The Valve layer reads its opt-in at process initialization.
@@ -24,10 +26,12 @@
 +           layers && strstr(layers, "VK_LAYER_VALVE_fdm_injection") ? "listed" : "not listed");
      char cfgPath[512];
      settings_default_path(cfgPath, sizeof(cfgPath));
-     MLOG_I("== moonlight-xr starting; config %s: %s (%d set, %d unknown, %d unreadable)", cfgPath,
+     MLOG_I("== moonlight-xr starting; config %s: %s (%d set, %d unknown, %d unreadable, %d from config.keep.ini)", cfgPath,
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index 3a6860a..b60fad1 100644
 --- a/xr/xr_session.c
 +++ b/xr/xr_session.c
-@@ -1672,8 +1672,8 @@
+@@ -1835,8 +1835,8 @@ static void gpuSwitchesAtStart(const XrExtensionProperties* exts, uint32_t n, co
      atomic_store(&g_fdmOffByEnv, byEnv);
      atomic_store(&g_fdmOffApplied, off != NULL && off[0] != 0);
      LOGEV("gpu144: Valve fdm_injection layer %s%s (by %s; MLXR_FDM_LAYER=%s); XR_FB_foveation %s, "

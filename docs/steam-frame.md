@@ -34,7 +34,7 @@ On one Frame (Turnip Adreno 750), two 90-frame compute runs with direct readback
 
 2. Reopen **+ → Launch a program** and select **Moonlight for Steam Frame**. This opens the same shortcut as the Steam library, so both launch paths use Moonlight's Steam Input layout. Run the same install command again to update the AppImage.
 3. In the Moonlight menus, use the **D-pad** to move, **A** to select and **B** to go back or dismiss a dialog. Select or create a Moonlight profile, pair with the PC and choose a game. For a first session, use 1920×1080 at 60 FPS, SDR, and the automatic or H.264 codec setting.
-4. Once the stream opens, hold **left View + left grip** for half a second to switch between pointer and gamepad mode. In gamepad mode, the XR player sends the two Frame controllers to the host as one Xbox controller. [Player controls](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.3.4/docs/USER_GUIDE.md#gamepad-mode)
+4. Once the stream opens, hold **left View + left grip** for half a second to switch between pointer and gamepad mode. In gamepad mode, the XR player sends the two Frame controllers to the host as one Xbox controller. [Player controls](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.4.0/docs/USER_GUIDE.md#gamepad-mode)
 
 Grab the screen's move handle to position it or a corner to resize it. The launcher's **UI scale** setting controls its menus. The gamepad disconnect shortcut is **Start + Select + L1 + R1**. Host settings determine whether the game keeps running after disconnection.
 
@@ -104,13 +104,13 @@ In **Steam Frame XR settings → 3D video**, enable 3D to try local conversion. 
 
 In the headset, turn on **Remember per app** to keep a screen layout for each game on a PC. The Qt launcher uses the numeric game ID for the layout and the server's game title for custom button bindings.
 
-The launcher reads `bindings.ini` and `macros.ini` from `~/.config/moonlight-xr/` (or `$XDG_CONFIG_HOME/moonlight-xr/`). For profile-specific overrides, put either file under `profiles/<profile-id>/` in that directory. Each file overrides its shared counterpart independently. Edits take effect on the next stream. [Binding syntax](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.3.4/docs/BINDINGS.md)
+The launcher reads `bindings.ini` and `macros.ini` from `~/.config/moonlight-xr/` (or `$XDG_CONFIG_HOME/moonlight-xr/`). For profile-specific overrides, put either file under `profiles/<profile-id>/` in that directory. Each file overrides its shared counterpart independently. Edits take effect on the next stream. [Binding syntax](https://github.com/simplysanatori/moonlight-xr-steam-frame/blob/v1.4.0/docs/BINDINGS.md)
 
 ## Build and verification
 
-The **Build Steam Frame ARM64** workflow compiles the launcher and the player. The player uses Moonlight XR for Frame v1.3.4 with a small patch for starting games from Qt. It accepts the selected host-issued game ID directly, including games beyond the first 96 entries. If a different game has started on the PC, the player returns to the launcher so you can choose whether to close it. The runtime assets come from the checksum-verified ARM64 release. [Player release and corresponding source](https://github.com/simplysanatori/moonlight-xr-steam-frame/releases/tag/v1.3.4)
+The **Build Steam Frame ARM64** workflow compiles the launcher and the player. The player uses Moonlight XR for Frame v1.4.0 with local patches for Qt handoff, rendering, input and streaming. It accepts the selected host-issued game ID directly, including games beyond the first 96 entries. If a different game has started on the PC, the player returns to the launcher so you can choose whether to close it. The runtime assets come from the checksum-verified ARM64 release. [Player release and corresponding source](https://github.com/simplysanatori/moonlight-xr-steam-frame/releases/tag/v1.4.0)
 
-The package includes a `SOURCES` file identifying its inputs. To reproduce it on Linux ARM64, install the packages listed in the workflow and run `bash scripts/build-steam-frame.sh`. The output is under `build/steam-frame/`.
+This build leaves the upstream reporting endpoint unset, so headset reports can only be saved locally. The package includes a `SOURCES` file identifying its inputs. To reproduce it on Linux ARM64, install the packages listed in the workflow and run `bash scripts/build-steam-frame.sh`. The output is under `build/steam-frame/`.
 
 The one-line installer selects a tested build by its release URL and SHA-256. To promote a new build, publish its verified AppImage and checksum in a dedicated `steam-frame-<commit>` GitHub prerelease, then update the URL and digest in `scripts/install-steam-frame.sh`. Existing users receive that build when they rerun the install command.
 

@@ -1,6 +1,46 @@
+diff --git a/app/main.c b/app/main.c
+index 7d99c2b..5c98eac 100644
+--- a/app/main.c
++++ b/app/main.c
+@@ -1700,7 +1700,8 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+     // Qt can opt into the selected path's bitrate without allowing the
+     // standalone INI codec to override the launcher. Resolve again on reconnect.
+     const Settings* linkRates = g_args.qtLinkRates ? &g_settings : streamOverrides;
+-    g_job.cfg.bitrate = xrStreamBitrate(linkRates, mlxr_net_kind_for_address(n->address[pc]), g_args.bitrate, w, h, fps,
++    const int linkKind = mlxr_net_kind_for_address(n->address[pc]);
++    g_job.cfg.bitrate = xrStreamBitrate(linkRates, linkKind, g_args.bitrate, w, h, fps,
+                                         bitrateWhy, sizeof(bitrateWhy));
+     if (g_args.qtPyroWave && !pyroWave) {
+         const int cap = settings_default_bitrate_kbps(w, h, fps);
+@@ -1789,6 +1790,8 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+         return -1;
+     }
+     if (!reconnect) evmouse_pin(); // native (lane laser-mouse): a stream starts with the mouse pinned
++    qtDiagnostic("path", linkKind + 1); // unknown, Wi-Fi, adapter, wired, USB
++    qtDiagnostic("bitrate", g_job.cfg.bitrate);
+     atomic_store(&g_streaming, 1);
+     xr_app_set_streaming(1);
+     g_streamFps = lp.fps; // Native (lane rate-match)
+diff --git a/stream/session.c b/stream/session.c
+index 4b60360..5c59aa5 100644
+--- a/stream/session.c
++++ b/stream/session.c
+@@ -355,6 +355,9 @@ static int drSetup(int videoFormat, int width, int height, int redrawRate, void*
+     (void)flags;
+     // Common-c may fall back to H.264 even if the caller requested HEVC alone.
+     if (!(videoFormat & ((const STREAM_CONFIGURATION*)ctx)->supportedVideoFormats)) return STREAM_CODEC_MISMATCH;
++    qtDiagnostic("width", width);
++    qtDiagnostic("height", height);
++    qtDiagnostic("fps", redrawRate);
+ #ifdef MLXR_HAVE_PYROWAVE
+     if (videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
+         const char* revision = LiGetHostPyroWaveBitstreamId();
+diff --git a/xr/mlxr_log.h b/xr/mlxr_log.h
+index d314f15..f6b0a85 100644
 --- a/xr/mlxr_log.h
 +++ b/xr/mlxr_log.h
-@@ -7,2 +7,12 @@
+@@ -6,3 +6,13 @@ void mlxr_logf(char level, const char* fmt, ...) __attribute__((format(printf, 2
+ #define MLOG_I(...) mlxr_logf('I', __VA_ARGS__)
  #define MLOG_W(...) mlxr_logf('W', __VA_ARGS__)
  #define MLOG_E(...) mlxr_logf('E', __VA_ARGS__)
 +
@@ -13,59 +53,44 @@
 +    fprintf(stdout, "MLXR_DIAG %s %d\n", field, value);
 +    fflush(stdout);
 +}
+diff --git a/xr/xr_assist.c b/xr/xr_assist.c
+index dd1d8cb..9155394 100644
+--- a/xr/xr_assist.c
++++ b/xr/xr_assist.c
+@@ -6,6 +6,7 @@
+ // xr/core/xr_access.c's. GPLv3.
+ #include "xr_renderer.h"
+ #include "xr_native.h"
++#include "mlxr_log.h"
+ #include <math.h>
+ 
+ // How long the eyes are watched for, focused, before the log says none came
+@@ -144,6 +145,7 @@ float xrAssistDotScale(const XrCtx* ctx) {
+ void xrGazeWatch(XrCtx* ctx, int64_t nowNs, int focused, int actionActive) {
+     if (ctx->gazeValid == 1 && !ctx->gazeSeen) {
+         ctx->gazeSeen = 1;
++        qtDiagnostic("gaze", 1);
+         LOGEV("eye gaze: the first tracked gaze pose arrived (location flags 0x%x, action active %d, "
+               "supportsEyeGazeInteraction %d)", ctx->gazeFlags, actionActive, ctx->gazeSupportFlag);
+         ctx->gazeReported = 1;
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index 13f68f3..a519d3d 100644
 --- a/xr/xr_session.c
 +++ b/xr/xr_session.c
-@@ -1670,4 +1670,5 @@
+@@ -1831,6 +1831,7 @@ static void gpuSwitchesAtStart(const XrExtensionProperties* exts, uint32_t n, co
+         }
      }
      const char* off = getenv("DISABLE_VULKAN_FDM_INJECTION_LAYER");
 +    qtDiagnostic("fdm", !layerThere ? 0 : off && *off ? 1 : 2);
      atomic_store(&g_fdmOffByEnv, byEnv);
      atomic_store(&g_fdmOffApplied, off != NULL && off[0] != 0);
-@@ -1843,4 +1844,6 @@
+     LOGEV("gpu144: Valve fdm_injection layer %s%s (by %s; MLXR_FDM_LAYER=%s); XR_FB_foveation %s, "
+@@ -2004,6 +2005,8 @@ static int initInstance(XrCtx* ctx, const Settings* s) {
+             && ncv > 0) {
          ctx->recommendedEyeWidth = (int)cv[0].recommendedImageRectWidth;
          ctx->recommendedEyeHeight = (int)cv[0].recommendedImageRectHeight;
 +        qtDiagnostic("eye_width", ctx->recommendedEyeWidth);
 +        qtDiagnostic("eye_height", ctx->recommendedEyeHeight);
          ctx->maxEyeWidth = (int)cv[0].maxImageRectWidth;
          ctx->maxEyeHeight = (int)cv[0].maxImageRectHeight;
---- a/xr/xr_assist.c
-+++ b/xr/xr_assist.c
-@@ -7,4 +7,5 @@
- #include "xr_renderer.h"
- #include "xr_native.h"
-+#include "mlxr_log.h"
- #include <math.h>
-
-@@ -145,4 +146,5 @@
-     if (ctx->gazeValid == 1 && !ctx->gazeSeen) {
-         ctx->gazeSeen = 1;
-+        qtDiagnostic("gaze", 1);
-         LOGEV("eye gaze: the first tracked gaze pose arrived (location flags 0x%x, action active %d, "
-               "supportsEyeGazeInteraction %d)", ctx->gazeFlags, actionActive, ctx->gazeSupportFlag);
---- a/app/main.c
-+++ b/app/main.c
-@@ -1500,5 +1500,6 @@
-     // standalone INI codec to override the launcher. Resolve again on reconnect.
-     const Settings* linkRates = g_args.qtLinkRates ? &g_settings : streamOverrides;
--    g_job.cfg.bitrate = xrStreamBitrate(linkRates, mlxr_net_kind_for_address(n->address[pc]), g_args.bitrate, w, h, fps,
-+    const int linkKind = mlxr_net_kind_for_address(n->address[pc]);
-+    g_job.cfg.bitrate = xrStreamBitrate(linkRates, linkKind, g_args.bitrate, w, h, fps,
-                                         bitrateWhy, sizeof(bitrateWhy));
-     if (g_args.qtPyroWave && !pyroWave) {
-@@ -1579,4 +1580,6 @@
-         return -1;
      }
-+    qtDiagnostic("path", linkKind + 1); // unknown, Wi-Fi, adapter, wired, USB
-+    qtDiagnostic("bitrate", g_job.cfg.bitrate);
-     atomic_store(&g_streaming, 1);
-     xr_app_set_streaming(1);
---- a/stream/session.c
-+++ b/stream/session.c
-@@ -299,4 +299,7 @@
-     // Common-c may fall back to H.264 even if the caller requested HEVC alone.
-     if (!(videoFormat & ((const STREAM_CONFIGURATION*)ctx)->supportedVideoFormats)) return STREAM_CODEC_MISMATCH;
-+    qtDiagnostic("width", width);
-+    qtDiagnostic("height", height);
-+    qtDiagnostic("fps", redrawRate);
- #ifdef MLXR_HAVE_PYROWAVE
-     if (videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
