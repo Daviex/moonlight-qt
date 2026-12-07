@@ -96,7 +96,7 @@ By default, removing the headset releases held input and mutes sound while keepi
 
 The launcher passes the selected profile's pairing identity, pinned server certificate, game ID, and effective resolution, frame rate, bitrate, codec and audio setting to the player. A per-game override takes precedence over the profile default. Screen position and size are saved separately for each profile.
 
-The player supports H.264 and 8-bit HEVC in SDR. Selecting HEVC explicitly requires HEVC support on the host. Accepted stream dimensions are 64 to 16384 pixels per side, with a minimum bitrate of 500 kbps. Host requests are capped at 144 FPS and 500 Mbps. The headset's OpenXR runtime controls presentation.
+Automatic offers H.264 and HEVC. With player 1.4.0 it can also offer AV1 when hardware decoding is available and gaze sharing is off. Selecting HEVC explicitly requires HEVC support on the host. Keep the Qt HDR and YUV 4:4:4 options off. The native player's 10-bit and HDR controls are separate. Accepted stream dimensions are 64 to 16384 pixels per side, with a minimum bitrate of 500 kbps. Host requests are capped at 144 FPS and 500 Mbps. The headset's OpenXR runtime controls presentation.
 
 In **Steam Frame XR settings → 3D video**, enable 3D to try local conversion. It starts off. ZipDepth Light is preselected. ZipDepth Full and MiDaS are alternatives. Depth maps per second controls inference independently of stream FPS. Reduce it or disable 3D if the headset gets warm. For a stereo source on the PC, choose side-by-side or top-bottom instead. Models and licenses ship under `app/assets/depth`. The player build verifies the linked XNNPACK delegate.
 

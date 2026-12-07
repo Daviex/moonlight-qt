@@ -1,8 +1,8 @@
 diff --git a/app/main.c b/app/main.c
-index eaf238c..9fe1bb7 100644
+index e6d61df..4133602 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -2034,7 +2034,7 @@ static int rateRematch(void) {
+@@ -2039,7 +2039,7 @@ static int rateRematch(void) {
  
  // The stream ended by itself (the host closed it, or the network dropped and the retries are over, or
  // were never going to help): the way out it always had
@@ -11,7 +11,7 @@ index eaf238c..9fe1bb7 100644
      if (mlxr_crash_slept_seconds() > atomic_load(&g_sleptAtLaunch)) {
          atomic_store(&g_streamSlept, 1);
          MLOG_I("the stream ended after the headset slept");
-@@ -2049,7 +2049,10 @@ static void streamEnded(Net* n) {
+@@ -2054,7 +2054,10 @@ static void streamEnded(Net* n) {
      pthread_mutex_unlock(&g_lock);
      int endedSay = g_endedSay;
      g_endedSay = 0;
@@ -23,7 +23,7 @@ index eaf238c..9fe1bb7 100644
          endForCaller(EXIT_STREAM_ENDED, "%s", endedSay ? MLXR_HOSTAPP_TEXT_ENDED
                                                         : "The stream ended: the host closed the session or the connection was lost");
  }
-@@ -2317,11 +2320,11 @@ static void* worker(void* arg) {
+@@ -2322,11 +2325,11 @@ static void* worker(void* arg) {
              if (ev == MLXR_RC_EV_SCHEDULED) {
                  teardownForRetry(n, MLXR_HOSTAPP_WHY_DROP);
              }

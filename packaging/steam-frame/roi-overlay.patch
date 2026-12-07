@@ -223,7 +223,7 @@ index 74c7784..2411efe 100644
  #define COG_SUPERSAMPLE_CELLS 3
  // Off, then the stats window's styles: Full, Compact, Minimal, Device (stats_style full, hud, lite, device)
 diff --git a/xr/xr_native.h b/xr/xr_native.h
-index e697140..bd72cdb 100644
+index e697140..3f952fd 100644
 --- a/xr/xr_native.h
 +++ b/xr/xr_native.h
 @@ -40,6 +40,7 @@

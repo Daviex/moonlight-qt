@@ -1,8 +1,8 @@
 diff --git a/app/main.c b/app/main.c
-index 9fe1bb7..da4bb85 100644
+index 4133602..acd1d9a 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -2886,6 +2886,24 @@ int main(int argc, char** argv) {
+@@ -2891,6 +2891,24 @@ int main(int argc, char** argv) {
  #endif
      }
      openLog();

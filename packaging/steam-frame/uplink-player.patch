@@ -1,5 +1,5 @@
 diff --git a/app/main.c b/app/main.c
-index 5c98eac..eaf238c 100644
+index 3f0f822..e6d61df 100644
 --- a/app/main.c
 +++ b/app/main.c
 @@ -282,7 +282,11 @@ static void updateKeyboard(void) {

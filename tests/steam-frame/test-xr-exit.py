@@ -17,7 +17,14 @@ done = main.index("}", poll) + 1
 test = r"""
 #include <assert.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include "reconnect.h"
+static atomic_int g_sleptAtLaunch, g_streamSlept;
+static int g_leaveWhy, slept;
+#define mlxr_crash_slept_seconds() slept
+#define MLOG_I(...) ((void)0)
+#define MLXR_HOSTAPP_WHY_RATE 1
+#define MLXR_HOSTAPP_TEXT_ENDED_RATE "ended after rate change"
 typedef struct { int streamPc, streamApp; } Net;
 static struct { int exitToCaller, file; } g_args = {1, 0};
 static struct { char notice[128]; } g_launch;
@@ -62,6 +69,11 @@ int main(void) {
         } else assert(!retry);
         assert(result == (reason == 0 ? EXIT_OK : EXIT_STREAM_ENDED));
     }
+    assert(!atomic_load(&g_streamSlept));
+    slept = 3;
+    reason = 0;
+    tick(1);
+    assert(atomic_load(&g_streamSlept) && result == EXIT_OK);
 }
 """
 with tempfile.TemporaryDirectory() as tmp:

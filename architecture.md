@@ -130,6 +130,11 @@ application and owns network streaming, decoding, audio, input and OpenXR
 presentation. The launcher's desktop SDL decoder checks, Pacer, and VRR
 telemetry do not measure that session. The player reports the first picture
 with `MLXR_STREAMING` and returns control to Qt on exit.
+Player 1.4.0 offers hardware AV1 in Automatic when the headset reports
+support. A profile requesting gaze maps keeps Automatic on H.264 and HEVC
+because the host implements maps for those codecs. Explicit Qt HEVC excludes
+H.264 fallback. The native 10-bit dither and gaze markers use separate flags
+in the Vulkan warp pass.
 An explicit common-c termination code of zero returns success to Qt. An
 unspecified failure starts at -1 so it cannot be mistaken for a clean exit.
 Non-retryable errors and exhausted reconnect attempts retain the error dialog.

@@ -47,7 +47,7 @@ index d88b090..6a270bb 100644
  void launcher_stream_started(Launcher* l);
  void launcher_stream_failed(Launcher* l, const char* why);
 diff --git a/app/main.c b/app/main.c
-index 6f643d1..ea86aa5 100644
+index 6f643d1..46bb6fa 100644
 --- a/app/main.c
 +++ b/app/main.c
 @@ -203,7 +203,7 @@ static struct {
@@ -99,7 +99,7 @@ index 6f643d1..ea86aa5 100644
                                          bitrateWhy, sizeof(bitrateWhy));
      stream_set_bitrate_source(bitrateWhy);
      g_job.cfg.packetSize = 1392;
-@@ -1665,12 +1680,11 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1665,12 +1680,16 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          g_job.cfg.packetSize = g_args.packetSize;
          g_job.cfg.streamingRemotely = STREAM_CFG_LOCAL;
      }
@@ -110,11 +110,16 @@ index 6f643d1..ea86aa5 100644
      // decoding is off (the bundled FFmpeg has no AV1 decoder) and the headset's decoder lists AV1 (SteamOS 0.5.10+)
      int hwAv1 = !g_args.swDecode && mlxr_vdec_supports(MLXR_CODEC_AV1);
 -    g_job.cfg.supportedVideoFormats = stream_offer_formats(g_settings.codec, g_args.h264Only, g_args.hevcOnly, g_args.swDecode, hwAv1);
-+    g_job.cfg.supportedVideoFormats = stream_offer_formats(streamOverrides ? streamOverrides->codec : 0, h264Only, hevcOnly, g_args.swDecode, hwAv1);
++    // The paired host applies gaze maps to H.264 and HEVC only. The Qt
++    // HEVC choice is strict, unlike the standalone player's preference.
++    const char* roi = g_args.qtHandoff ? getenv("MLXR_ALLOW_ROI") : NULL;
++    g_job.cfg.supportedVideoFormats = g_args.qtHandoff && hevcOnly ? VIDEO_FORMAT_H265 :
++        stream_offer_formats(streamOverrides ? streamOverrides->codec : 0, h264Only, hevcOnly,
++                             g_args.swDecode, hwAv1 && !(roi && !strcmp(roi, "1")));
      g_job.cfg.supportedVideoFormats = stream_offer_ten_bit(g_job.cfg.supportedVideoFormats, tenBitMode); // native (lane hdr10)
      int av1Offer = (g_job.cfg.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) != 0;
      if (!h264Only && !hevcOnly && !av1Offer)
-@@ -1690,7 +1704,7 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1690,7 +1709,7 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      stream_set_hw_decode(!g_args.swDecode);
      n->streamPc = pc;
      n->streamApp = appId;
@@ -123,7 +128,7 @@ index 6f643d1..ea86aa5 100644
      // Native (lane aspect-ratio): what the lists grey out, said in the log when a Custom size or --mode asks for it
      int sizeLimit = settings_resolution_limit(w, h, h264Only);
      if (sizeLimit == SETTINGS_SIZE_H264_WIDTH)
-@@ -1714,13 +1728,15 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1714,13 +1733,15 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      pthread_mutex_lock(&g_netLock);
      mlxr_udp_read(&g_udpPrev);
      pthread_mutex_unlock(&g_netLock);
@@ -141,7 +146,7 @@ index 6f643d1..ea86aa5 100644
          return -1;
      }
      if (!reconnect) evmouse_pin(); // native (lane laser-mouse): a stream starts with the mouse pinned
-@@ -1737,6 +1753,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1737,6 +1758,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          for (int i = 0; i < g_launch.appCount; i++)
              if (g_launch.apps[i].id == appId) snprintf(appName, sizeof(appName), "%s", g_launch.apps[i].name);
          pthread_mutex_unlock(&g_lock);
@@ -152,7 +157,7 @@ index 6f643d1..ea86aa5 100644
          if (!appName[0] && g_args.app) {
              char* end = NULL;
              strtol(g_args.app, &end, 10);
-@@ -2055,6 +2075,16 @@ static void autostart(Net* n) {
+@@ -2055,6 +2080,16 @@ static void autostart(Net* n) {
          if (g_args.exitToCaller) endForCaller(EXIT_HOST_UNREACHABLE, "%s is unreachable (is the PC on?)", n->hosts.v[pc].name);
          return;
      }
@@ -169,7 +174,7 @@ index 6f643d1..ea86aa5 100644
      LaunchApp apps[LAUNCH_MAX_APPS];
      int na = fetchApps(n, pc, apps, LAUNCH_MAX_APPS);
      const char* want = g_args.app ? g_args.app : "Desktop";
-@@ -2675,6 +2705,8 @@ int main(int argc, char** argv) {
+@@ -2675,6 +2710,8 @@ int main(int argc, char** argv) {
          }
          else if (!strcmp(argv[i], "--spike-vr") && i + 1 < argc) g_args.spikeVr = atof(argv[++i]);
          else if (!strcmp(argv[i], "--spike-resize")) g_args.spikeResize = 1;

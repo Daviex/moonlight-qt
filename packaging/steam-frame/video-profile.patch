@@ -1,5 +1,5 @@
 diff --git a/app/main.c b/app/main.c
-index 388b692..7d99c2b 100644
+index 590b2f5..9399a92 100644
 --- a/app/main.c
 +++ b/app/main.c
 @@ -210,6 +210,7 @@ static struct {
@@ -22,7 +22,7 @@ index 388b692..7d99c2b 100644
                                          bitrateWhy, sizeof(bitrateWhy));
      if (g_args.qtPyroWave && !pyroWave) {
          const int cap = settings_default_bitrate_kbps(w, h, fps);
-@@ -2754,6 +2758,7 @@ int main(int argc, char** argv) {
+@@ -2759,6 +2763,7 @@ int main(int argc, char** argv) {
  #ifdef MLXR_HAVE_PYROWAVE
          else if (!strcmp(argv[i], "--qt-pyrowave")) g_args.qtPyroWave = 1;
  #endif

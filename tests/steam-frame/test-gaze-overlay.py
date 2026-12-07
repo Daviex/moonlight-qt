@@ -22,8 +22,20 @@ static void testGaze(void) {
     Target t;
     videoMake(&flat, W, H, fillGrey);
     targetMake(&t, W, H, UNORM);
-    for (int nv = 0; nv <= nv12Ok; ++nv) {
-        MlxrWarpParams w = warpDefaults(nv ? &flat.nv : &flat.yuv);
+    // Expand the same grey frame to the two-plane 10-bit path introduced in 1.4.
+    Video10 ten = {W, H, malloc((size_t)W * H * 2), malloc((size_t)W * H)};
+    for (size_t i = 0; i < (size_t)W * H; ++i) ten.Y[i] = flat.Y[i] * 4;
+    for (size_t i = 0; i < (size_t)W * H / 4; ++i) {
+        ten.C[2 * i] = flat.U[i] * 4;
+        ten.C[2 * i + 1] = flat.V[i] * 4;
+    }
+    if (video10Upload(&ten, 0, 0)) {
+        check(0, "P010 upload");
+        return;
+    }
+    for (int kind = 0; kind < 3; ++kind) {
+        if (kind == 1 && !nv12Ok) continue;
+        MlxrWarpParams w = warpDefaults(kind == 2 ? &ten.v : kind ? &flat.nv : &flat.yuv);
         uint8_t* base = runWarp(&t, &w);
         w.gazeDot = 1;
         w.gazeU = .25f;
@@ -55,9 +67,10 @@ static void testGaze(void) {
         free(a);
         free(base);
     }
+    video10Free(&ten);
     videoFree(&flat);
     targetFree(&t);
-    if (!nv12Ok) printf("NV12 unavailable, tested planar YUV only\n");
+    if (!nv12Ok) printf("NV12 unavailable, tested planar YUV and P010\n");
 }
 """
 
@@ -73,14 +86,17 @@ def main():
     core = src / "xr" / "core"
     # Reuse the pinned player's test driver and image readback, without editing its checkout.
     driver = (tests / "test_shaders.c").read_text(encoding="utf-8")
-    start, entry = "static void testSharpen(void)", '{"sharpen", testSharpen},'
-    if driver.count(start) != 1 or driver.count(entry) != 1:
+    start, table = "static void testSharpen(void)", "void (*fn)(void);\n    } tests[] = "
+    if driver.count(start) != 1 or driver.count(table) != 1:
         raise RuntimeError("Player shader fixture changed; refresh the gaze test hooks")
-    driver = driver.replace(start, CHECKS + start).replace(entry, entry + '{"gaze", testGaze},')
-    for name in ("warp.frag.inc", "warp.nv12.frag.inc"):
+    # Only register the two groups we run. Other groups pull in the player's
+    # POSIX settings storage, which cannot be compiled by a native Windows CC.
+    prefix, rest = driver.replace(start, CHECKS + start).split(table)
+    driver = prefix + table + '{{"gaze", testGaze}, {"warp_identity", testWarpIdentity}};' + rest.split(";", 1)[1]
+    for name in ("warp.frag.inc", "warp.nv12.frag.inc", "warp.p010.frag.inc"):
         if not (shaders / name).is_file():
             raise RuntimeError(f"Build the player first. Missing {shaders / name}")
-    includes = [src / "shaders", shaders, tests, core, src / "ui" / "third_party",
+    includes = [src / "shaders", shaders, tests, core, src / "ui", src / "ui" / "third_party",
                 src / "third_party" / "OpenXR-SDK" / "include", *args.include]
     with tempfile.TemporaryDirectory() as directory:
         test = Path(directory) / "test.c"
