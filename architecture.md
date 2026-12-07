@@ -143,6 +143,12 @@ the picture panel compares the chosen foveation mode to the session's initial
 mode. Its notice asks for a reconnect only when the two differ. The Valve
 layer is selected before OpenXR instance creation. Its availability alone
 does not prove density-map injection or eye tracking on a given render pass.
+On SteamOS 0.5.11, the Steam shortcut lists the Vulkan layer but the loader
+skips its device hook without Valve's opt-in. When enabled the player sets
+`FDM_DEBUG=enable` before loading XR, preserving explicit diagnostic flags.
+Off clears that opt-in in the child process. No host gaze sharing is needed.
+Check Vulkan device creation and density attachments independently of the
+OpenXR layer list, particularly when updating the runtime.
 Per-game controller settings overlay the staged INI only for this launch.
 The original profile values are restored when merging player changes back.
 The Device overlay uses the existing headset battery and thermal samples.

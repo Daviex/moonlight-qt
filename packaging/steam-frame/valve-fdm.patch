@@ -1,0 +1,40 @@
+--- a/app/main.c
++++ b/app/main.c
+@@ -2177,6 +2177,24 @@
+     int lr = settings_load(&g_settings, NULL, &info);
+     xrStreamPrefsSetRfiIdrMs(g_settings.rfi_idr_ms); // Native (lane wave1-burst): the stream session reads it at its start
+     openLog();
++    // SteamOS 0.5.11 can expose the OpenXR layer while skipping its Vulkan
++    // device hook. The Valve layer reads its opt-in at process initialization.
++    // Keep this local to the player, before any XR or Vulkan calls.
++    const char* fdmDisable = getenv("DISABLE_VULKAN_FDM_INJECTION_LAYER");
++    const char* fdmFlags = getenv("FDM_DEBUG");
++    int fdmOff = (fdmDisable && *fdmDisable && !getenv("MLXR_FDM_OFF_BY_SETTING")) ||
++                 settings_fdm_layer_off(&g_settings, getenv("MLXR_FDM_LAYER"), NULL);
++    if (fdmOff) {
++        // Steam may set enable on the shortcut. Never inherit it for Off.
++        unsetenv("FDM_DEBUG");
++    } else if (!fdmFlags || !*fdmFlags) {
++        if (setenv("FDM_DEBUG", "enable", 1) != 0)
++            MLOG_W("Could not request Valve Vulkan foveation");
++    }
++    const char* layers = getenv("VK_INSTANCE_LAYERS");
++    MLOG_I("Valve Vulkan foveation: %s, Steam layer %s",
++           fdmOff ? "off" : getenv("FDM_DEBUG") ? "requested" : "unavailable",
++           layers && strstr(layers, "VK_LAYER_VALVE_fdm_injection") ? "listed" : "not listed");
+     char cfgPath[512];
+     settings_default_path(cfgPath, sizeof(cfgPath));
+     MLOG_I("== moonlight-xr starting; config %s: %s (%d set, %d unknown, %d unreadable)", cfgPath,
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -1672,8 +1672,8 @@
+     atomic_store(&g_fdmOffByEnv, byEnv);
+     atomic_store(&g_fdmOffApplied, off != NULL && off[0] != 0);
+     LOGEV("gpu144: Valve fdm_injection layer %s%s (by %s; MLXR_FDM_LAYER=%s); XR_FB_foveation %s, "
+-          "XR_FB_foveation_vulkan %s (not used: the layer already foveates our eye-height passes)",
+-          layerThere ? "installed" : "not found", layerThere ? (off && *off ? ", turned off" : ", on") : "",
++          "XR_FB_foveation_vulkan %s (not used; Vulkan injection is separate)",
++          layerThere ? "installed" : "not found", layerThere ? (off && *off ? ", turned off" : ", requested") : "",
+           fdmWhy, fdm ? fdm : "unset", offered(exts, n, "XR_FB_foveation") ? "offered" : "absent",
+           offered(exts, n, "XR_FB_foveation_vulkan") ? "offered" : "absent");
+     LOGEV("gpu144: switches MLXR_CURVE_ONEPASS=%d (room, glow, picture and models in one rendering per eye), "
