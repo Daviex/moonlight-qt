@@ -60,6 +60,21 @@ If Steam reports a FUSE mount error, enter `APPIMAGE_EXTRACT_AND_RUN=1 %command%
 
 During a stream use **gear → Picture → Stats → Device** to see the Frame battery, charging state and CPU/GPU temperatures. Choose **Off** to hide the overlay. In the XR profile, enable **Show overlay** and choose **Frame battery and temperatures** under **Overlay content** to start with it visible.
 
+For a 2D stream, open **gear → Picture → Gaze overlay**. The same control
+appears in the launcher under **Picture → Show gaze and encoder diagnostics**.
+It starts off and is independent of the Stats overlay and gaze sharing.
+
+* The cyan dot marks the currently tracked point on the video. Look inside
+  the screen while the player has focus. It can work entirely on the headset.
+* The green ring outlines the region reported by a compatible Vibepollo
+  encoder. It follows the most recent confirmation, so it can trail the dot.
+  The percentage counts completed frames with an active quality map.
+  The ring disappears when feedback expires or the map is inactive.
+* For host feedback, enable **Vibepollo · experimental → Share gaze region
+  for video encoding** and reconnect to a compatible NVENC H.264 or HEVC host.
+  The device must allow gaze encoding. Older hosts can still stream without
+  reporting a region. Neither marker measures Valve's local rendering density.
+
 To hide the diagram that lights up when pressing buttons on a physical Steam Controller, open **Steam Frame XR settings → Frame controllers → Physical gamepad button display** and select **Off**. Start a new stream to apply the profile setting. Automatic hides it after four seconds without input. This does not affect gamepad input or the tracked controller models.
 
 **Streaming quality** offers Fast (75% of the resolved bitrate), Balanced (100%) and Quality (125%). The preset also selects pacing unless explicitly overridden. Enable headset FPS matching only when the PC can supply that rate. Enable per-connection rates to override the preset on Wi-Fi, the wireless adapter, USB or Ethernet. A zero rate inherits the preset.

@@ -1529,6 +1529,13 @@
 </context>
 <context>
     <name>SteamFrameSettingsDialog</name>
+    <message><source>Show gaze and encoder diagnostics</source><translation>Mostra diagnostica dello sguardo e della codifica</translation></message>
+    <message><source>Vibepollo · experimental</source><translation>Vibepollo · sperimentale</translation></message>
+    <message><source>Share gaze region for video encoding</source><translation>Condividi la zona osservata per la codifica video</translation></message>
+    <message><source>Send microphone to PC</source><translation>Invia audio del microfono al PC</translation></message>
+    <message><source>Sharing requires a compatible PC, encryption, focus and a worn headset. Changes apply next stream. The diagnostic overlay in Picture does not enable sharing. Encoder feedback requires gaze sharing and a compatible Vibepollo version.</source><translation>La condivisione richiede un PC compatibile, una connessione cifrata, il visore indossato e il player in primo piano. Le modifiche si applicano dal prossimo streaming. La diagnostica in Immagine non attiva la condivisione. Per vedere i dati di codifica servono la condivisione dello sguardo e una versione compatibile di Vibepollo.</translation></message>
+    <message><source>Picture</source><translation>Immagine</translation></message>
+    <message><source>Foveated rendering</source><translation>Rendering foveato</translation></message>
     <message><source>Supersampling works only on a flat 2D screen when at least 1.3 video pixels fit into each display pixel across the screen. Reduce the screen size or move it farther away. The XR panel shows when it is active. Foveated rendering takes effect on the next stream.</source><translation>Il supersampling funziona solo su uno schermo 2D piatto quando in larghezza ogni pixel del display corrisponde ad almeno 1,3 pixel del video. Riduci lo schermo o allontanalo. Il pannello XR indica quando è attivo. La foveazione si applica dal prossimo streaming.</translation></message>
     <message><source>Saved for the next stream.</source><translation>Modifiche salvate per il prossimo streaming.</translation></message>
     <message><source>Streaming quality</source><translation>Qualità dello streaming</translation></message>

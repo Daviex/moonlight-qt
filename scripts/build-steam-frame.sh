@@ -107,7 +107,7 @@ printf 'common_c_commit=%s\npyrowave_build_sha256=%s\npyrowave_player_sha256=%s\
 
 printf 'headset_resume_patch_sha256=%s\n' "$(sha256sum packaging/steam-frame/headset-resume.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
 printf 'video_profile_patch_sha256=%s\n' "$(sha256sum packaging/steam-frame/video-profile.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
-for item in xr-diagnostics.patch device-hud.patch link-stats.patch clean-exit.patch next-stream.patch valve-fdm.patch supersample-status.patch uplink-common.patch uplink-player.patch xr-uplink.c xr-uplink-state.c xr-uplink.h; do
+for item in xr-diagnostics.patch device-hud.patch link-stats.patch clean-exit.patch next-stream.patch valve-fdm.patch supersample-status.patch roi-overlay.patch uplink-common.patch uplink-player.patch xr-uplink.c xr-uplink-state.c xr-uplink.h; do
     printf '%s_sha256=%s\n' "$item" "$(sha256sum "packaging/steam-frame/$item" | cut -d' ' -f1)" >> "$bundle/SOURCES"
 done
 tarball=Moonlight-$CI_VERSION-linux-arm64.tar.gz

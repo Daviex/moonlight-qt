@@ -170,6 +170,7 @@ NavigableDialog {
                 choice("display/supersampling", qsTr("Supersampling"), "normal", ["off", "normal", "quality"], qualityLabels),
                 choice("display/foveated", qsTr("Foveated rendering"), "auto", ["auto", "on", "off"],
                        [qsTr("Automatic"), qsTr("On"), qsTr("Off")]),
+                toggle("display/gaze_overlay", qsTr("Show gaze and encoder diagnostics"), false),
                 number("vr/picture_brightness", qsTr("Brightness"), 0, -50, 50, 1),
                 number("vr/picture_contrast", qsTr("Contrast (%)"), 100, 50, 150, 5),
                 number("vr/picture_gamma", qsTr("Gamma (%)"), 100, 50, 200, 5),
@@ -181,7 +182,7 @@ NavigableDialog {
         },
         {
             title: qsTr("Vibepollo · experimental"),
-            help: qsTr("Applies to compatible paired PCs in this profile. While focused and wearing the headset, share the area you look at in 2D video or send microphone audio to the PC. Both require an encrypted connection and host support. Changes apply next stream."),
+            help: qsTr("Sharing requires a compatible PC, encryption, focus and a worn headset. Changes apply next stream. The diagnostic overlay in Picture does not enable sharing. Encoder feedback requires gaze sharing and a compatible Vibepollo version."),
             rows: [
                 toggle("launcher/gaze_roi", qsTr("Share gaze region for video encoding"), false),
                 toggle("launcher/mic_opus", qsTr("Send microphone to PC"), false)

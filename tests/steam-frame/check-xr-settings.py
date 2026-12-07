@@ -28,6 +28,8 @@ for kind, path, default, rest in rows:
         initial, values = launcher.pop(path)
         assert default == initial, (path, default, initial)
         if values is not None:
+            if path == "launcher/pacing" and "pacingValues" in rest:
+                rest = re.search(r'property var pacingValues:\s*(\[[^\]]+\])', dialog.read_text(encoding="utf8"))[1]
             assert kind == "choice" and json.loads(re.search(r'\[[^\]]+\]', rest)[0]) == values, path
         else:
             assert kind == "toggle", path
