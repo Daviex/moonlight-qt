@@ -130,6 +130,15 @@ application and owns network streaming, decoding, audio, input and OpenXR
 presentation. The launcher's desktop SDL decoder checks, Pacer, and VRR
 telemetry do not measure that session. The player reports the first picture
 with `MLXR_STREAMING` and returns control to Qt on exit.
+At that first picture only, the opt-in profile key
+`steamFrameXR/launcher/pause_wifi_scans` opens an asynchronous local socket
+owned by the player's QProcess. The optional systemd service temporarily
+clears the active wlan0 network's simple bgscan policy through wpa_supplicant
+D-Bus. Socket closure, player exit or a network change ends the lease.
+A root-only recovery record in /run survives service crashes until restoration
+or replacement of the network object. This is independent of route selection
+and never gates video startup. Other sources of Wi-Fi scans remain possible.
+
 At the first OpenXR VISIBLE transition, the player waits 800 ms for Steam
 to dock the launcher. If the headset is worn and the scene has never had
 focus, Qt can dismiss the startup dashboard once via the bundled

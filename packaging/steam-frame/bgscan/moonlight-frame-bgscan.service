@@ -1,0 +1,30 @@
+[Unit]
+Description=Moonlight Steam Frame Wi-Fi scan guard
+Requires=moonlight-frame-bgscan.socket
+After=moonlight-frame-bgscan.socket dbus.service wpa_supplicant.service
+
+[Service]
+Type=exec
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I -B /etc/moonlight-frame-bgscan/guard.py
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+RuntimeDirectory=moonlight-frame-bgscan
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes

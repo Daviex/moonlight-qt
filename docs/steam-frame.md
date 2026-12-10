@@ -102,6 +102,22 @@ Automatic offers H.264 and HEVC. With player 1.4.0 it can also offer AV1 when ha
 
 In **Steam Frame XR settings → 3D video**, enable 3D to try local conversion. It starts off. ZipDepth Light is preselected. ZipDepth Full and MiDaS are alternatives. Depth maps per second controls inference independently of stream FPS. Reduce it or disable 3D if the headset gets warm. For a stereo source on the PC, choose side-by-side or top-bottom instead. Models and licenses ship under `app/assets/depth`. The player build verifies the linked XNNPACK delegate.
 
+## Pause periodic Wi-Fi scans during streaming
+
+If you play in one spot on a mesh network, try **Steam Frame XR settings → Connection and diagnostics → Pause background Wi-Fi scans during streaming**. It starts off for each profile. Moving between rooms with it enabled may delay switching to a stronger access point. The option applies to the next stream and is independent of the selected connection path.
+
+Install the optional service once on the headset from a trusted checkout of this branch. For a standalone install, copy `scripts/install-steam-frame-bgscan.sh` and all three files from `packaging/steam-frame/bgscan/` into the same directory and run the following command there.
+
+```sh
+sudo bash ./install-steam-frame-bgscan.sh
+```
+
+Reopen XR settings and enable the option. Moonlight runs as your normal user. Only the local `steamos` account and root can access the socket. Any process running as that user can request a pause. The service accepts a fixed request with no network or command arguments. It operates on the current `wlan0` connection with a supported `wpa_supplicant` simple background scan policy. It leaves saved Wi-Fi profiles untouched. If unavailable, streaming continues normally.
+
+After the first picture, check `journalctl -b -u moonlight-frame-bgscan.service` for `Paused background Wi-Fi scans`. After disconnecting, look for `Restored background Wi-Fi scans`. The service also releases the pause if the launcher exits unexpectedly. It leaves newer changes to the policy alone. Manual scans, other applications and firmware can still trigger scans. Compare similar sessions lasting several scan periods before judging the effect on packet loss.
+
+To remove the service, end the stream and run `sudo bash ./install-steam-frame-bgscan.sh --uninstall` from the same directory. Removing the AppImage alone leaves the optional service installed.
+
 ## Game layouts and button bindings
 
 In the headset, turn on **Remember per app** to keep a screen layout for each game on a PC. The Qt launcher uses the numeric game ID for the layout and the server's game title for custom button bindings.

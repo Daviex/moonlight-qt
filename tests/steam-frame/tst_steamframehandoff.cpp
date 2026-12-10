@@ -5,6 +5,8 @@
 #include "settings/steamframesettings.h"
 #include "streaming/steamframehandoff.h"
 
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -328,6 +330,63 @@ private slots:
         QCOMPARE(editor.getValue("vr/pad_card", "auto").toString(), QString("off"));
         QVERIFY(editor.resetValue("vr/pad_card"));
         QCOMPARE(editor.getValue("vr/pad_card", "auto").toString(), QString("auto"));
+    }
+
+    void wifiScanLease_data() {
+        QTest::addColumn<bool>("enabled");
+        QTest::addColumn<QByteArray>("reply");
+        QTest::newRow("default-off") << false << QByteArray();
+        QTest::newRow("paused") << true << QByteArray("paused\n");
+        QTest::newRow("unchanged") << true << QByteArray("unchanged\n");
+        QTest::newRow("unavailable") << true << QByteArray("unavailable\n");
+        QTest::newRow("oversized") << true << QByteArray(64, 'x');
+    }
+
+    void wifiScanLease() {
+        QFETCH(bool, enabled);
+        QFETCH(QByteArray, reply);
+        profile = QString("wifi-") + QTest::currentDataTag();
+        QLocalServer service;
+        QVERIFY(service.listen(store.filePath("wifi.sock")));
+        SteamFrameSettings editor;
+        if (enabled) QVERIFY(editor.setValue("launcher/pause_wifi_scans", true));
+        QProcess child;
+        QString error;
+        QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+        // A later edit must affect only the next stream.
+        QVERIFY(editor.setValue("launcher/pause_wifi_scans", !enabled));
+        SteamFrameHandoff::pauseWifiScans(child, service.fullServerName());
+        QVERIFY(!child.findChild<QLocalSocket*>());
+        child.start("/bin/cat", QStringList{});
+        QVERIFY(child.waitForStarted());
+        SteamFrameHandoff::pauseWifiScans(child, service.fullServerName());
+        if (!enabled) {
+            QVERIFY(!child.findChild<QLocalSocket*>());
+            QVERIFY(!service.hasPendingConnections());
+        }
+        else {
+            QTRY_VERIFY(service.hasPendingConnections());
+            auto* peer = service.nextPendingConnection();
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(peer->readAll(), QByteArray("pause\n"));
+            QCOMPARE(peer->write(reply.left(2)), 2);
+            peer->flush();
+            auto* socket = child.findChild<QLocalSocket*>();
+            QVERIFY(socket);
+            QTRY_COMPARE(socket->bytesAvailable(), 2);
+            QCOMPARE(peer->write(reply.mid(2)), reply.size() - 2);
+            if (reply == "paused\n") {
+                QTRY_COMPARE(socket->bytesAvailable(), 0);
+                QCOMPARE(peer->state(), QLocalSocket::ConnectedState);
+                child.closeWriteChannel();
+                QVERIFY(child.waitForFinished());
+            }
+            QTRY_COMPARE(peer->state(), QLocalSocket::UnconnectedState);
+        }
+        if (child.state() == QProcess::Running) {
+            child.closeWriteChannel();
+            QVERIFY(child.waitForFinished());
+        }
     }
 
     void xrVideoProfile() {

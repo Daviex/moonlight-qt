@@ -22,6 +22,7 @@ launcher = {
     "launcher/pacing": ('"preset"', ["preset", "latency", "balanced", "smoothness"]),
     "launcher/match_fps": ("false", None),
     "launcher/link_rates": ("false", None),
+    "launcher/pause_wifi_scans": ("false", None),
 }
 for kind, path, default, rest in rows:
     if path.startswith("launcher/"):

@@ -19,6 +19,7 @@ NavigableDialog {
     FontMetrics { id: metrics; font: dialog.font }
 
     function openFor(button) {
+        SteamFrameSettings.refreshWifiScanService()
         savedNotice.stop()
         opener = button
         errorMessage = ""
@@ -276,7 +277,8 @@ NavigableDialog {
                 choice("stream/network_path", qsTr("Connection"), "auto", ["auto", "home", "adapter", "usb"],
                        [qsTr("Automatic"), qsTr("Home network"), qsTr("6 GHz adapter"), qsTr("USB cable")]),
                 choice("stream/failover", qsTr("Automatic failover (experimental)"), "off", ["off", "on"],
-                       [qsTr("Off"), qsTr("On")], function() { return read("stream/network_path", "auto") === "auto" })
+                       [qsTr("Off"), qsTr("On")], function() { return read("stream/network_path", "auto") === "auto" }),
+                toggle("launcher/pause_wifi_scans", qsTr("Pause background Wi-Fi scans during streaming"), false)
             ]
         },
         {
@@ -351,8 +353,12 @@ NavigableDialog {
             }
         }
         Label {
+            objectName: "xrSectionHelp"
             Layout.fillWidth: true
-            text: dialog.errorMessage || dialog.currentSection.help
+            text: dialog.errorMessage || dialog.currentSection.help + (dialog.currentSection.diagnostics ? "\n" +
+                  (SteamFrameSettings.wifiScanServiceAvailable
+                   ? qsTr("Wi-Fi scan service available. Pausing scans may delay roaming between access points.")
+                   : qsTr("Wi-Fi scan service unavailable. Install it once with sudo to use this option.")) : "")
             wrapMode: Text.Wrap
             opacity: dialog.errorMessage ? 1 : 0.8
         }

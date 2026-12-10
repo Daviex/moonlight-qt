@@ -3,6 +3,8 @@ import QtQuick 2.12
 
 QtObject {
     property bool depthAvailable: false
+    property bool wifiScanServiceAvailable: false
+    function refreshWifiScanService() {}
     property var values: ({})
     signal settingsChanged()
     function getValue(key, fallback) {

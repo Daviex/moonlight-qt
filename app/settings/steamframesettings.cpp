@@ -2,6 +2,7 @@
 #include "streamingpreferences.h"
 #include "backend/profilemanager.h"
 
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QSettings>
 
@@ -49,6 +50,15 @@ struct Entry {
         return lines.join('\n');
     }
 };
+}
+
+void SteamFrameSettings::refreshWifiScanService()
+{
+    const bool available = QFileInfo::exists(QStringLiteral("/run/moonlight-frame-bgscan.sock"));
+    if (available != m_WifiScanServiceAvailable) {
+        m_WifiScanServiceAvailable = available;
+        emit wifiScanServiceAvailableChanged();
+    }
 }
 
 QVariantMap SteamFrameSettings::gameControls(const StreamingPreferences& prefs)

@@ -1,0 +1,12 @@
+[Unit]
+Description=Moonlight Steam Frame Wi-Fi scan guard socket
+
+[Socket]
+ListenStream=/run/moonlight-frame-bgscan.sock
+SocketUser=steamos
+SocketMode=0600
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

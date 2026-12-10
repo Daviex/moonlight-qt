@@ -14,6 +14,29 @@ Item {
         name: "GazeOverlay"
         when: windowShown
 
+        function test_pauseWifiScans() {
+            dialog.openFor(opener)
+            tryCompare(dialog, "opened", true)
+            var picker = findChild(dialog.contentItem, "xrSectionPicker")
+            picker.currentIndex = dialog.sections.findIndex(section => section.diagnostics)
+            var toggle = findChild(dialog.contentItem, "launcher/pause_wifi_scans")
+            verify(toggle !== null)
+            compare(toggle.checked, false)
+            var help = findChild(dialog.contentItem, "xrSectionHelp")
+            verify(help.text.includes("sudo"))
+            SteamFrameSettings.wifiScanServiceAvailable = true
+            verify(help.text.includes("roaming"))
+            toggle.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(toggle, "checked", true)
+            compare(SteamFrameSettings.getValue("launcher/pause_wifi_scans", false), true)
+            verify(findChild(dialog.contentItem, "xrNextStreamNotice").text.length > 0)
+            dialog.resetSection()
+            tryCompare(toggle, "checked", false)
+            SteamFrameSettings.wifiScanServiceAvailable = false
+            dialog.close()
+        }
+
         function test_independentConsent() {
             dialog.openFor(opener)
             tryCompare(dialog, "opened", true)

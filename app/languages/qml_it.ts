@@ -1529,6 +1529,11 @@
 </context>
 <context>
     <name>SteamFrameSettingsDialog</name>
+    <message><source>Connection and diagnostics</source><translation>Connessione e diagnostica</translation></message>
+    <message><source>Automatic picks one connection at a time. Failover can reconnect on another link if video loss persists. Only the last stream summary is saved here, without addresses or gaze coordinates.</source><translation>La modalità automatica usa una connessione alla volta. Se il video continua a interrompersi, il passaggio automatico può usare un’altra connessione. Qui viene salvato solo il riepilogo dell’ultima sessione, senza indirizzi o coordinate dello sguardo.</translation></message>
+    <message><source>Pause background Wi-Fi scans during streaming</source><translation>Sospendi le scansioni Wi-Fi in background durante lo streaming</translation></message>
+    <message><source>Wi-Fi scan service available. Pausing scans may delay roaming between access points.</source><translation>Servizio di scansione Wi-Fi disponibile. Sospendere le scansioni può ritardare il passaggio tra access point.</translation></message>
+    <message><source>Wi-Fi scan service unavailable. Install it once with sudo to use this option.</source><translation>Servizio di scansione Wi-Fi non disponibile. Per usare questa opzione, installalo una sola volta con sudo.</translation></message>
     <message><source>Show gaze and encoder diagnostics</source><translation>Mostra diagnostica dello sguardo e della codifica</translation></message>
     <message><source>Vibepollo · experimental</source><translation>Vibepollo · sperimentale</translation></message>
     <message><source>Share gaze region for video encoding</source><translation>Condividi la zona osservata per la codifica video</translation></message>

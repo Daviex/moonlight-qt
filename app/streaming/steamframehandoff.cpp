@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QTimer>
 #include <QRegularExpression>
@@ -222,6 +223,49 @@ void SteamFrameHandoff::configureLauncherGamepad()
     }
 }
 
+void SteamFrameHandoff::pauseWifiScans(QProcess& player, const QString& socketPath)
+{
+    if (!player.property("pauseWifiScans").toBool() || player.state() != QProcess::Running) return;
+
+    // The open connection leases the pause. The service restores roaming on
+    // EOF, including when the launcher dies without running Qt cleanup.
+    auto* socket = new QLocalSocket(&player);
+    socket->setReadBufferSize(32);
+    auto* timeout = new QTimer(socket);
+    timeout->setSingleShot(true);
+    QObject::connect(&player, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+                     socket, [socket, timeout] {
+        timeout->stop();
+        socket->abort();
+    });
+    QObject::connect(timeout, &QTimer::timeout, socket, [socket] {
+        qWarning() << "Steam Frame Wi-Fi scan service timed out";
+        socket->abort();
+    });
+    QObject::connect(socket, &QLocalSocket::connected, socket, [socket] {
+        socket->write("pause\n");
+    });
+    QObject::connect(socket, &QLocalSocket::errorOccurred, socket, [timeout](QLocalSocket::LocalSocketError error) {
+        timeout->stop();
+        qWarning() << "Steam Frame Wi-Fi scan service error:" << error;
+    });
+    QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, timeout] {
+        if (!socket->canReadLine() && socket->bytesAvailable() < socket->readBufferSize()) return;
+        timeout->stop();
+        const auto reply = socket->readAll();
+        if (reply == "paused\n") {
+            qInfo() << "Steam Frame background Wi-Fi scans paused";
+            return;
+        }
+        if (reply == "unchanged\n") qInfo() << "Steam Frame Wi-Fi scans unchanged";
+        else if (reply == "unavailable\n") qWarning() << "Steam Frame Wi-Fi scan control unavailable";
+        else qWarning() << "Invalid Steam Frame Wi-Fi scan service reply";
+        socket->abort();
+    });
+    timeout->start(10000);
+    socket->connectToServer(socketPath);
+}
+
 bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, const NvComputer& computer,
                                 const NvApp& app, const StreamingPreferences& prefs, QString& error)
 {
@@ -333,6 +377,7 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     process.setWorkingDirectory(bundle.absolutePath());
     process.setArguments(args);
     process.setProcessEnvironment(env);
+    process.setProperty("pauseWifiScans", settings.value("steamFrameXR/launcher/pause_wifi_scans", false).toBool());
     const QFileInfo log(dashboardLog());
     if (log.isFile() && log.isReadable() && qgetenv("MOONLIGHT_KEEP_STEAM_DASHBOARD") != "1")
         process.setProperty("startupDashboardOffset", log.size());

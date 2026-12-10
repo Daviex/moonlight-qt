@@ -2421,6 +2421,7 @@ void Session::readSteamFrameOutput()
         const auto line = m_SteamFramePlayer->readLine(MaxLine).trimmed();
         if (line == "MLXR_STREAMING" && !m_SteamFrameStreaming) {
             m_SteamFrameStreaming = true;
+            if (!m_SteamFrameInterrupted) SteamFrameHandoff::pauseWifiScans(*m_SteamFramePlayer);
             if (m_QtWindow && WMUtils::isGamescopeDesktop()) {
                 // In XWayland Gamescope skips a transparent surface but keeps its
                 // keyboard focus. Native Wayland windows have no opacity control.
