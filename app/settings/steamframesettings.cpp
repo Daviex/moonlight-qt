@@ -168,10 +168,15 @@ QVariant SteamFrameSettings::getValue(const QString& key, const QVariant& fallba
         m_IndexedIni = ini;
     }
     const auto found = m_Values.constFind(key.toLatin1());
-    if (found == m_Values.cend()) return fallback;
-    auto value = found.value();
+    const bool present = found != m_Values.cend();
+    auto value = present ? found.value() : QByteArray();
     if (value.size() >= 2 && value.startsWith('"') && value.endsWith('"'))
         value = value.mid(1, value.size() - 2);
+    // The player consults the legacy switch for Auto, even if the
+    // environment key is absent. Show the effective choice in this case.
+    if (key == "vr/environment" && (!present || value == "auto") &&
+        getValue("vr/passthrough", false).toBool()) return QStringLiteral("passthrough");
+    if (!present) return fallback;
     if (fallback.userType() == QMetaType::Bool) {
         if (value == "true" || value == "on" || value == "yes" || value == "1" || value == "y") return true;
         if (value == "false" || value == "off" || value == "no" || value == "0" || value == "n") return false;
@@ -202,6 +207,11 @@ bool SteamFrameSettings::resetValues(const QStringList& keys)
     for (const auto& key : keys) {
         if (!settingPath.match(key).hasMatch()) return false;
         if (!key.startsWith("launcher/")) native.insert(key.toLatin1());
+    }
+    if (native.contains("vr/environment")) native.insert("vr/passthrough");
+    if (native.contains("screen/width_cm")) {
+        native.insert("screen/size_cm");
+        native.insert("screen/size_shape");
     }
     QSettings settings;
     ProfileManager::beginProfileSettings(settings);
@@ -249,7 +259,12 @@ bool SteamFrameSettings::edit(const QString& key, const QByteArray& value)
     }
     const auto original = settings.value(configKey).toByteArray();
     const auto row = key.section('/', 1).toLatin1() + " = " + value;
-    const auto updated = Entry(original, key).replace(key, row);
+    auto updated = Entry(original, key).replace(key, row);
+    if (key == "vr/environment") {
+        // The native player also writes a legacy switch. Do not let a
+        // previous explicit Passthrough selection take priority over Auto.
+        updated = Entry(updated, "vr/passthrough").replace("vr/passthrough", {});
+    }
     if (original == updated) return true;
     settings.setValue(configKey, updated);
     settings.sync();

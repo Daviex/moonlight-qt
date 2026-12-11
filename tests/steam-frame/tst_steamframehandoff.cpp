@@ -116,6 +116,19 @@ private slots:
         QVERIFY(!editor.setValue("display/glow", false));
     }
 
+    void legacyPassthrough() {
+        profile = "legacy";
+        SteamFrameSettings editor;
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        settings.setValue(editor.configKey, QByteArray("[vr]\nenvironment = \"auto\"\npassthrough = true\npassthrough_glow_ok = true\n"));
+        QCOMPARE(editor.getValue("vr/environment", "auto").toString(), QString("passthrough"));
+        QVERIFY(editor.setValue("vr/environment", "auto"));
+        QCOMPARE(editor.getValue("vr/environment", "auto").toString(), QString("auto"));
+        QVERIFY(!editor.getValue("vr/passthrough", false).toBool());
+        QVERIFY(editor.getValue("vr/passthrough_glow_ok", false).toBool());
+    }
+
     void batchResetAndExternalWriteback() {
         profile = "batch-reset";
         SteamFrameSettings editor;
@@ -139,6 +152,32 @@ private slots:
         QCOMPARE(editor.getValue("launcher/pacing", "preset").toString(), QString("preset"));
         QVERIFY(editor.resetValues(keys));
         QCOMPARE(changes.count(), 1);
+    }
+
+    void forcedExitKeepsLastPublishedSettings() {
+        profile = "recover";
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        const QByteArray published("# Moonlight XR Native settings.\n[vr]\n[screen]\n[display]\ngaze_overlay = true\n");
+        const QByteArray saved("[screen]\nwidth_cm = 290\n");
+        for (const auto& data : {published, published.left(45), QByteArray()}) {
+            settings.setValue(SteamFrameSettings::configKey, saved);
+            QProcess child;
+            QString error;
+            QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+            const QDir state(child.processEnvironment().value("MLXR_CONFIG_DIR"));
+            QFile file(state.filePath("config.ini"));
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(data), qint64(data.size()));
+            file.close();
+            child.setWorkingDirectory(state.absolutePath());
+            child.start("/bin/sh", {"-c", "echo partial > config.ini.tmp; kill -KILL $$"},
+                        QIODevice::ReadOnly);
+            QVERIFY(child.waitForFinished());
+            QCOMPARE(child.exitStatus(), QProcess::CrashExit);
+            QVERIFY(!state.exists());
+            QCOMPARE(settings.value(SteamFrameSettings::configKey).toByteArray(), data == published ? published : saved);
+        }
     }
 
     void readPictureSection() {

@@ -22,7 +22,8 @@ contains(CONFIG, tests) {
     }
     linux:!android:contains(CONFIG, steam-frame-xr) {
         steamFrameHandoff.file = $$PWD/steam-frame/steam-frame.pro
-        SUBDIRS += steamFrameHandoff
+        steamFrameReset.file = $$PWD/steam-frame/settings-reset.pro
+        SUBDIRS += steamFrameHandoff steamFrameReset
     }
     SUBDIRS += profiles
     SUBDIRS += navigation

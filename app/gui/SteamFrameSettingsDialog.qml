@@ -87,7 +87,8 @@ NavigableDialog {
             var spec = rows[i]
             if (appliesNextStream(spec.key)) previous[spec.key] = read(spec.key, spec.fallback)
         }
-        if (!SteamFrameSettings.resetValues(rows.map(function(row) { return row.key }))) {
+        var keys = rows.map(function(row) { return row.key }).concat(currentSection.resetAlso || [])
+        if (!SteamFrameSettings.resetValues(keys)) {
             errorMessage = qsTr("Could not reset %1.").arg(currentSection.title)
             return
         }
@@ -136,6 +137,11 @@ NavigableDialog {
         {
             title: qsTr("Screen"),
             help: qsTr("These are the starting values for a new game. Saved game layouts and rooms can override placement."),
+            // The player stores the horizontal angle and the return position
+            // for Bring here alongside the visible placement controls.
+            resetAlso: ["screen/azimuth_deg", "screen/back_distance_cm", "screen/back_height_cm",
+                        "screen/back_azimuth_deg", "screen/back_tilt_deg", "screen/back_rotate_deg",
+                        "screen/back_curve", "screen/back_width_cm", "screen/back_size_cm"],
             rows: [
                 number("screen/width_cm", qsTr("Width (cm)"), 300, 80, 800, 5),
                 number("screen/distance_cm", qsTr("Distance (cm)"), 300, 20, 800, 5),

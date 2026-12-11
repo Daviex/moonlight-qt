@@ -178,6 +178,17 @@ Check Vulkan device creation and density attachments independently of the
 OpenXR layer list, particularly when updating the runtime.
 Per-game controller settings overlay the staged INI only for this launch.
 The original profile values are restored when merging player changes back.
+Qt resets one section in the active profile. It also clears the player's
+legacy passthrough switch and screen placement metadata with their respective
+sections. Saved per-game layouts remain independent. Screen → Forget in the
+player removes the current game's layout. A pending layout is flushed when
+the game changes or the presenter exits, including the last 750 ms of edits.
+After a forced player exit, Qt can recover the last atomically published
+native config.ini if the profile and original settings still match.
+The in-stream Picture reset covers the same ten values as Qt Picture,
+including the overlay style, gaze marks and foveation (Auto on reconnect).
+It leaves host gaze sharing, codec, Wi-Fi and CPU settings alone. The Qt
+handoff has no flat-window preference store, so its panel omits those rows.
 The Picture panel reports the last rendered frame's supersampling status from
 the submitted picture and its reduction ratio. Projected pictures and 3D
 bypass the flat supersampling pass. Sharpening has a separate projection path.

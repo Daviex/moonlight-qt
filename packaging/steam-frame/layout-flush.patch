@@ -1,0 +1,116 @@
+diff --git a/tests/m4/test_place.c b/tests/m4/test_place.c
+index 9c92960..e803fb5 100644
+--- a/tests/m4/test_place.c
++++ b/tests/m4/test_place.c
+@@ -436,8 +436,31 @@ static void perApp(void) {
+     now += 900000000LL;
+     CHECK(xrLayoutFrame(c, s, now) == 1 && s->layout_count == 2);
+
++    // Closing before the debounce expires must replace the old layout on disk.
++    s->screen_distance_cm = 420;
++    now += 100000000LL;
++    CHECK(xrLayoutFrame(c, s, now) == 0);
++    s->screen_distance_cm = 430;
++    now += 100000000LL;
++    CHECK(xrLayoutFrame(c, s, now) == 0);
++    CHECK(xrLayoutFlush(c, s) == 1);
++    CHECK(xrLayoutFlush(c, s) == 0);
++    char* text = settings_to_text(s);
++    CHECK(text != NULL);
++    Settings reopened;
++    settings_defaults(&reopened);
++    settings_from_text(&reopened, text, NULL);
++    free(text);
++    kept = settings_layout_find(&reopened, c->layoutHash);
++    CHECK(kept != NULL && kept->distance_cm == 430);
++
+     // Switched off: nothing is kept and nothing is put back
++    s->screen_distance_cm = 440;
++    now += 100000000LL;
++    CHECK(xrLayoutFrame(c, s, now) == 0);
+     s->per_app = 0;
++    CHECK(xrLayoutFlush(c, s) == 0);
++    CHECK(settings_layout_find(s, c->layoutHash)->distance_cm == 430);
+     int count = s->layout_count;
+     s->screen_distance_cm = 250;
+     now += 100000000LL;
+diff --git a/xr/xr_native.h b/xr/xr_native.h
+index 3f952fd..25f8b83 100644
+--- a/xr/xr_native.h
++++ b/xr/xr_native.h
+@@ -97,6 +97,9 @@ float xrCurveSetting(XrCtx* ctx);
+ // pulled, and the layout is kept per PC and app. Works on the settings the
+ // session saves. Returns 1 when they changed and want saving.
+ int xrLayoutFrame(XrCtx* ctx, Settings* s, int64_t nowNs);
++// Store a pending per-app layout before changing identity or ending the session.
++// Returns 1 if the caller needs to save the settings.
++int xrLayoutFlush(XrCtx* ctx, Settings* s);
+ // The PC and app now streaming, as the names the layout is keyed by (the
+ // worker thread calls this when a stream starts). NULL or empty app: none.
+ void xrSetStreamIdentity(const char* host, const char* app);
+diff --git a/xr/xr_place.c b/xr/xr_place.c
+index 23a0497..a75892a 100644
+--- a/xr/xr_place.c
++++ b/xr/xr_place.c
+@@ -345,6 +345,18 @@ static void layoutIntoContext(XrCtx* ctx, Settings* s) {
+     }
+ }
+
++int xrLayoutFlush(XrCtx* ctx, Settings* s) {
++    if (!ctx->layoutPending) return 0;
++    ctx->layoutPending = 0;
++    if (!ctx->layoutHash || !s->per_app) return 0;
++    AppLayout seen;
++    seenGet(ctx, &seen);
++    if (!settings_layout_store(s, ctx->layoutHash, &seen)) return 0;
++    LOGEV("layout kept for this app: %d cm away, %d cm wide, zoom %d%%", seen.distance_cm, seen.width_cm,
++          seen.zoom);
++    return 1;
++}
++
+ // A new stream's PC and app: what was kept for the last one is written first,
+ // then the layout kept for this one, if there is one, is put in force. An app
+ // with none starts from what is in force.
+@@ -359,13 +371,7 @@ static int identityFrame(XrCtx* ctx, Settings* s) {
+         return 0;
+     }
+     ctx->identityGen = gen;
+-    int changed = 0;
+-    if (ctx->layoutHash && ctx->layoutPending && s->per_app) {
+-        AppLayout was;
+-        seenGet(ctx, &was);
+-        changed |= settings_layout_store(s, ctx->layoutHash, &was);
+-    }
+-    ctx->layoutPending = 0;
++    int changed = xrLayoutFlush(ctx, s);
+     ctx->layoutHash = settings_app_hash(host, app);
+     const AppLayout* kept = s->per_app ? settings_layout_find(s, ctx->layoutHash) : NULL;
+     if (kept != NULL) {
+@@ -404,13 +410,7 @@ static int syncFrame(XrCtx* ctx, Settings* s, int64_t now) {
+         ctx->layoutDirtyNs = now;
+     }
+     if (ctx->layoutPending && now - ctx->layoutDirtyNs >= LAYOUT_DEBOUNCE_NS) {
+-        ctx->layoutPending = 0;
+-        seenGet(ctx, &seen);
+-        if (settings_layout_store(s, ctx->layoutHash, &seen)) {
+-            LOGEV("layout kept for this app: %d cm away, %d cm wide, zoom %d%%", seen.distance_cm, seen.width_cm,
+-                  seen.zoom);
+-            return 1;
+-        }
++        return xrLayoutFlush(ctx, s);
+     }
+     return 0;
+ }
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index a9d81c5..3da17ba 100644
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -3731,6 +3731,8 @@ int xr_app_run(const XrAppConfig* cfg) {
+     LOGEV("session ended after %llu frames", (unsigned long long)frames);
+
+ fail:;
++    // The last drag can end less than one debounce interval before disconnect.
++    if (xrLayoutFlush(ctx, cfg->settings)) saveSettings(&host, "final app layout");
+     xrProcStop();
+     // Native (lane flatvr-140): in a run that can switch, the device, the passes and the picture's source stay for
+     // the next presenter (xr_core_shutdown at the end of the process). Only this session's own things go.

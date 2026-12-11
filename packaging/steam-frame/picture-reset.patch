@@ -1,0 +1,188 @@
+diff --git a/app/main.c b/app/main.c
+index acd1d9a..56a2c8d 100644
+--- a/app/main.c
++++ b/app/main.c
+@@ -3033,5 +3033,6 @@ int main(int argc, char** argv) {
+     cfg.hooks.hostAction = hostActionHook;   // Native (lane wave4-apollo)
+     cfg.hooks.presenterShown = presenterShownHook; // native (lane flatvr-140)
+-    cfg.hooks.flatVrPrefs = flatVrPrefsHook;
++    // A Qt handoff is VR-only and has no persistent flatvr.ini.
++    cfg.hooks.flatVrPrefs = g_args.qtHandoff ? NULL : flatVrPrefsHook;
+     cfg.hooks.cpuCores = cpuCoresHook;   // native (1.4.0)
+     cfg.hooks.flatKey = flatKeyHook;   // native (1.4.0)
+diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
+index b57b980..7ac3f2a 100644
+--- a/tests/m4/test_prefs.c
++++ b/tests/m4/test_prefs.c
+@@ -210,5 +210,17 @@ static void surroundingsRows(void) {
+     CHECK(c->pictureUnits[0] == 20);
+     c->bgDim = 60;
++    Settings def;
++    settings_defaults(&def);
++    c->sharpenMode = s.sharpening = 2;
++    c->supersampleMode = s.supersampling = 0;
++    c->foveated = s.foveated = FOVEATED_ON;
++    c->overlayVisible = s.stats = 1;
++    c->statsStyle = s.stats_style = STATS_STYLE_DEVICE;
++    c->gazeOverlay = s.gaze_overlay = 1;
++    c->warpRedraw = 0;
+     pictureReset(c);
++    CHECK(c->sharpenMode == def.sharpening && c->supersampleMode == def.supersampling);
++    CHECK(c->foveated == FOVEATED_AUTO && c->warpRedraw && !c->gazeOverlay);
++    CHECK(!c->overlayVisible && c->statsStyle == def.stats_style);
+     CHECK(c->bgDim == 60 && c->pictureUnits[0] == 0);
+     c->bgDim = 0;
+@@ -218,4 +230,7 @@ static void surroundingsRows(void) {
+     s.picture_contrast = 130;
+     CHECK(xrStoreSetting(c, &s, SETTING_RESET_PICTURE, 0) == 1);
++    CHECK(s.sharpening == def.sharpening && s.supersampling == def.supersampling);
++    CHECK(s.foveated == FOVEATED_AUTO && !s.gaze_overlay && !s.stats && s.stats_style == def.stats_style);
++    CHECK(!xrStoreSetting(c, &s, SETTING_RESET_PICTURE, 0));
+     CHECK(s.picture_contrast == 100 && s.bg_dim == 60 && s.glow_spread == 85 && s.glow_level == 80);
+     s.picture_contrast = 130;
+@@ -782,4 +797,9 @@ static void flatVrRows(void) {
+     xrApplySettings(c, &s);
+     CHECK(s.flatvr_start == 0 && s.flatvr_window == 1);
++    c->noFlatPrefs = 1;
++    CHECK(!cogRowLive(c, COG_TAB_PICTURE, COG_PICTURE_ROW_START_IN));
++    CHECK(!cogRowLive(c, COG_TAB_PICTURE, COG_PICTURE_ROW_FLAT_WINDOW));
++    CHECK(cogRowLive(c, COG_TAB_PICTURE, COG_PICTURE_ROW_GAZE_OVERLAY));
++    c->noFlatPrefs = 0;
+     CHECK(cogOptionCells(COG_OPTION_START_IN) == 3 && cogOptionCells(COG_OPTION_FLAT_WINDOW) == 2);
+     CHECK(cogOptionValue(c, COG_OPTION_START_IN, 0) == 0 && cogOptionValue(c, COG_OPTION_FLAT_WINDOW, 0) == 1);
+diff --git a/ui/panels.h b/ui/panels.h
+index b4a6e9d..f6ffdcb 100644
+--- a/ui/panels.h
++++ b/ui/panels.h
+@@ -181,4 +181,5 @@ typedef struct {
+     const char* log_path;        // shown shortened; NULL means the log is off
+     int gun;                     // native (1.3.4): the light gun sets the pointer's rows (xr_lightgun.h)
++    int no_flat_prefs;
+     int cpu_all_already;         // native (1.4.0): the session gave every CPU, Use all CPU cores is hidden
+     // Native (M4): the 3D tab's reason when stereo_ok is 0 (NULL: upstream's "3D is off in
+diff --git a/ui/panels_common.c b/ui/panels_common.c
+index 6d409cf..4c99336 100644
+--- a/ui/panels_common.c
++++ b/ui/panels_common.c
+@@ -333,4 +333,5 @@ CogState ui_cog_state(const UiView* v) {
+         .stereoSource = v->stereo_source,
+         .gun = v->gun,
++        .noFlatPrefs = v->no_flat_prefs,
+         .cpuAllAlready = v->cpu_all_already,   // native (1.4.0)
+         .hdrOn = v->settings->hdr != 0,   // native (lane hdr10)
+diff --git a/xr/core/xr_layout.c b/xr/core/xr_layout.c
+index d3a4943..4fbc372 100644
+--- a/xr/core/xr_layout.c
++++ b/xr/core/xr_layout.c
+@@ -700,4 +700,6 @@ int cogRowWhy(const CogState* state, int tab, int row) {
+     if (tab == COG_TAB_PICTURE) {
+         // Native (1.4.0): Use all CPU cores, only where the session left out some of the CPUs
++        if (state->noFlatPrefs && (row == COG_PICTURE_ROW_START_IN || row == COG_PICTURE_ROW_FLAT_WINDOW))
++            return COG_DEAD_HIDDEN;
+         if (row == COG_PICTURE_ROW_CPU_CORES && state->cpuAllAlready) return COG_DEAD_HIDDEN;
+         // Native (lane hdr10): HDR is 10-bit too (10-bit video greyed, On); HDR brightness only with HDR
+diff --git a/xr/core/xr_layout.h b/xr/core/xr_layout.h
+index 7081367..c07369b 100644
+--- a/xr/core/xr_layout.h
++++ b/xr/core/xr_layout.h
+@@ -234,4 +234,5 @@ typedef struct CogState {
+     int stereoSource;   // STEREO_SOURCE_*
+     int gun;            // the light gun's policy sets the pointer
++    int noFlatPrefs;
+     int cpuAllAlready;  // native (1.4.0): the session gave the client every CPU (Use all CPU cores is hidden)
+     int hdrOn;          // native (lane hdr10): HDR is on (10-bit video greyed On; the PC's SDR brightness live)
+diff --git a/xr/xr_input.c b/xr/xr_input.c
+index 600f0de..5decaf4 100644
+--- a/xr/xr_input.c
++++ b/xr/xr_input.c
+@@ -3782,5 +3782,5 @@ static void updateCogPanel(XrCtx* ctx, InputFrame* f) {
+         }
+         else if (onReset && ctx->triggerEdge[h] && face == COG_TAB_PICTURE) {
+-            // All four colours at once, written by the same road
++            // One update for the same picture controls as the Qt launcher
+             pictureReset(ctx);
+             f->out[IN_SETTING] = (float)SETTING_RESET_PICTURE;
+diff --git a/xr/xr_panels.c b/xr/xr_panels.c
+index 8007a27..41a9907 100644
+--- a/xr/xr_panels.c
++++ b/xr/xr_panels.c
+@@ -761,4 +761,5 @@ static void buildView(XrCtx* ctx, const Settings* live, UiView* v) {
+                 | (xrPassthroughHidesGlow(ctx) ? UI_PT_HIDES_GLOW : 0u);   // native (1.3.4)
+     v->gun = ctx->lightgun.active;   // native (1.3.4): the light gun sets the pointer's rows
++    v->no_flat_prefs = ctx->noFlatPrefs;
+     v->cpu_all_already = ctx->cpuAllAlready;   // native (1.4.0)
+     v->pad = ctx->padLive;   // Native (lane wave3-cards): the pad card, and the first-run card's wording
+diff --git a/xr/xr_prefs.c b/xr/xr_prefs.c
+index ddabed1..bf4e61a 100644
+--- a/xr/xr_prefs.c
++++ b/xr/xr_prefs.c
+@@ -638,5 +638,16 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+     case SETTING_PICTURE_GAMMA: s->picture_gamma = value; break;
+     case SETTING_PICTURE_SATURATION: s->picture_saturation = value; break;
+-    case SETTING_RESET_PICTURE: settings_reset_picture(s); break;
++    case SETTING_RESET_PICTURE: {
++        Settings d;
++        settings_defaults(&d);
++        settings_reset_picture(s);
++        s->sharpening = d.sharpening;
++        s->supersampling = d.supersampling;
++        s->foveated = d.foveated;
++        s->gaze_overlay = d.gaze_overlay;
++        s->stats = d.stats;
++        s->stats_style = d.stats_style;
++        break;
++    }
+     case SETTING_RESET_ROOM: settings_reset_room(s); break;
+     case SETTING_BG_DIM: s->bg_dim = value; break;
+diff --git a/xr/xr_renderer.h b/xr/xr_renderer.h
+index 61ecf71..eb93317 100644
+--- a/xr/xr_renderer.h
++++ b/xr/xr_renderer.h
+@@ -875,4 +875,5 @@ typedef struct XrCtx {
+     int cpuAllCores;
+     int cpuAllAlready;
++    int noFlatPrefs;
+     // Native (lane vrrate): [display] vr_rate_restart as the Screen tab's Match rate in VR row has it
+     int vrRateRestart;
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index a9d81c5..4fd8874 100644
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -2852,4 +2852,5 @@ int xr_app_run(const XrAppConfig* cfg) {
+     ctx->cylinderSupported = 1;
+     ctx->flatAvailable = g_flatCapable; // native (lane flatvr-140): Switch to Flat on the exit prompt
++    ctx->noFlatPrefs = cfg->hooks.flatVrPrefs == NULL;
+     ctx->cpuAllAlready = g_cpuAllAlready; // native (1.4.0): hides the Picture tab's Use all CPU cores
+     // M6: the depth model's engine (when the depth library is built in) and
+diff --git a/xr/xr_ui.c b/xr/xr_ui.c
+index 9dd26c9..1857779 100644
+--- a/xr/xr_ui.c
++++ b/xr/xr_ui.c
+@@ -137,4 +137,5 @@ static CogState cogStateOf(XrCtx* ctx) {
+         .stereoSource = ctx->stereoSource,
+         .gun = ctx->lightgun.active,
++        .noFlatPrefs = ctx->noFlatPrefs,
+         .cpuAllAlready = ctx->cpuAllAlready,   // native (1.4.0)
+         .hdrOn = ctx->hdrOn,   // native (lane hdr10)
+@@ -1921,7 +1922,19 @@ void pictureSet(XrCtx* ctx, int row, int units) {
+ }
+
+-// The Picture tab's reset: all four back to the picture as streamed, which
+-// turns the grade off
++// Match Qt Picture. Keep codec, network, CPU and notification options
++// independent, even when the native panel places them under the same tab.
+ void pictureReset(XrCtx* ctx) {
++    Settings d;
++    settings_defaults(&d);
++    ctx->sharpenMode = d.sharpening;
++    ctx->supersampleMode = d.supersampling;
++    ctx->overlayVisible = d.stats;
++    ctx->statsStyle = d.stats_style;
++    ctx->gazeOverlay = d.gaze_overlay;
++    // Keep the normal next-stream reminder, but store Auto so the next
++    // release's default can be picked up.
++    cogApplyOption(ctx, COG_OPTION_FOVEATED, FOVEATED_AUTO_IS_ON);
++    ctx->foveated = d.foveated;
++    ctx->warpRedraw = 1;
+     for (int row = 0; row < PICTURE_VALUES; row++) {
+         pictureSet(ctx, row, pictureDefault(row));

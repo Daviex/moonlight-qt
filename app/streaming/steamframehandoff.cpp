@@ -113,15 +113,22 @@ bool copyControllerSettings(const QDir& session, const QString& profileId)
 }
 
 void savePlayerSettings(const QDir& dir, const QString& profileId, const QByteArray& previous,
-                        const QVariantMap& controls)
+                        const QVariantMap& controls, QProcess::ExitStatus status)
 {
     // The player keeps its screen size, position, and room preferences in config.ini.
     // Copy back only that file. Pairing keys belong to this launch and are removed together.
     if (ProfileManager::activeProfileId() != profileId) return;
     QFile file(dir.filePath("config.ini"));
+    if (!QFileInfo(file).isFile() || QFileInfo(file).isSymLink()) return;
     if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > 1024 * 1024) return;
     const auto player = file.readAll();
     if (file.error() != QFileDevice::NoError || player == SteamFrameSettings::withControls(previous, controls)) return;
+    // settings_save publishes config.ini with an atomic rename. On forced
+    // shutdown keep only a published native file, never an unfinished .tmp.
+    if (status == QProcess::CrashExit &&
+        (!player.startsWith("# Moonlight XR Native settings.\n") || !player.endsWith('\n') ||
+         !player.contains("\n[screen]\n") || !player.contains("\n[display]\n") ||
+         !player.contains("\n[vr]\n") || player.contains('\0'))) return;
     const auto updated = SteamFrameSettings::withControls(player, controls, &previous);
     if (updated == previous) return;
     QSettings settings;
@@ -390,7 +397,7 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
 #endif
     QObject::connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), &process,
                      [state, profileId, previous, controls](int, QProcess::ExitStatus status) {
-        if (status == QProcess::NormalExit) savePlayerSettings(QDir(state->path()), profileId, previous, controls);
+        savePlayerSettings(QDir(state->path()), profileId, previous, controls, status);
         state->remove();
     });
     QObject::connect(&process, &QProcess::errorOccurred, &process, [state](QProcess::ProcessError failure) {
