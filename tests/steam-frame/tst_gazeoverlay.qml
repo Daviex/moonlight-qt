@@ -8,45 +8,54 @@ import "../../app/gui" as Views
 Item {
     width: 1280
     height: 800
-    Button { id: opener }
-    Views.SteamFrameSettingsDialog { id: dialog }
+    Views.SteamFrameSettingsPane { id: dialog; height: parent.height; width: 1240 }
     TestCase {
         name: "GazeOverlay"
         when: windowShown
 
         function test_responsiveNavigation() {
-            dialog.openFor(opener)
-            tryCompare(dialog, "opened", true)
+            dialog.activate()
             var picker = findChild(dialog.contentItem, "xrSectionPicker")
             var categories = findChild(dialog.contentItem, "xrCategories")
             var compact = findChild(dialog.contentItem, "xrCompactPicker")
-            picker.currentIndex = 0
+            picker.currentIndex = 2
             verify(categories.visible && !compact.visible)
             dialog.width = 640
             tryCompare(compact, "visible", true)
             verify(!categories.visible)
             picker.forceActiveFocus()
             keyClick(Qt.Key_PageDown)
-            tryCompare(picker, "currentIndex", 1)
-            compare(categories.currentIndex, 1)
-            compare(compact.currentIndex, 1)
+            tryCompare(picker, "currentIndex", 3)
+            compare(categories.currentIndex, 3)
+            compare(compact.currentIndex, 3)
             keyClick(Qt.Key_Tab)
             tryCompare(findChild(dialog.contentItem, "vr/environment"), "activeFocus", true)
             keyClick(Qt.Key_PageUp)
-            tryCompare(picker, "currentIndex", 0)
+            tryCompare(picker, "currentIndex", 2)
             dialog.width = 1240
             tryCompare(categories, "visible", true)
             picker.forceActiveFocus()
             keyClick(Qt.Key_Down)
-            tryCompare(picker, "currentIndex", 1)
+            tryCompare(picker, "currentIndex", 3)
             keyClick(Qt.Key_Tab)
             tryCompare(findChild(dialog.contentItem, "vr/environment"), "activeFocus", true)
-            dialog.close()
+        }
+
+        function test_connectionBitrates() {
+            dialog.activate()
+            dialog.selectSection(dialog.sections.findIndex(section => section.streamingQuality))
+            var toggle = findChild(dialog.contentItem, "launcher/link_rates")
+            var wifi = findChild(dialog.contentItem, "stream/bitrate_wifi")
+            verify(!wifi.visible)
+            toggle.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(wifi, "visible", true)
+            dialog.resetSection()
+            tryCompare(wifi, "visible", false)
         }
 
         function test_pauseWifiScans() {
-            dialog.openFor(opener)
-            tryCompare(dialog, "opened", true)
+            dialog.activate()
             var picker = findChild(dialog.contentItem, "xrSectionPicker")
             picker.currentIndex = dialog.sections.findIndex(section => section.diagnostics)
             var toggle = findChild(dialog.contentItem, "launcher/pause_wifi_scans")
@@ -64,14 +73,12 @@ Item {
             dialog.resetSection()
             tryCompare(toggle, "checked", false)
             SteamFrameSettings.wifiScanServiceAvailable = false
-            dialog.close()
         }
 
         function test_independentConsent() {
-            dialog.openFor(opener)
-            tryCompare(dialog, "opened", true)
+            dialog.activate()
             var picker = findChild(dialog.contentItem, "xrSectionPicker")
-            picker.currentIndex = 2
+            picker.currentIndex = 4
             var toggle = findChild(dialog.contentItem, "display/gaze_overlay")
             verify(toggle !== null)
             compare(toggle.checked, false)
@@ -85,7 +92,6 @@ Item {
             dialog.resetSection()
             tryCompare(toggle, "checked", false)
             compare(SteamFrameSettings.getValue("launcher/gaze_roi", false), true)
-            dialog.close()
         }
     }
 }

@@ -2443,28 +2443,22 @@ ApplicationWindow {
         QVERIFY(root);
         root->requestActivate();
         QTRY_COMPARE(QGuiApplication::focusWindow(), root);
-        auto* button = root->findChild<QQuickItem*>("steamFrameSettingsButton");
-        QVERIFY(button && !button->isVisible());
-        QVERIFY(root->setProperty("frame", true));
-        QTRY_VERIFY(button->isVisible());
-        auto* categories = root->findChild<QQuickItem*>("settingsCategories");
         auto* settings = root->findChild<QQuickItem*>("settings");
+        auto* categories = root->findChild<QQuickItem*>("settingsCategories");
         QVERIFY(categories && settings);
-        QTRY_COMPARE(categories->property("count").toInt(), 7);
-        categories->forceActiveFocus();
-        QTest::keyClick(root, Qt::Key_Down);
-        QTRY_COMPARE(settings->property("category").toInt(), 6); // Skip desktop diagnostics
-        QTest::keyClick(root, Qt::Key_Up);
-        QTRY_COMPARE(settings->property("category").toInt(), 4);
-        QTRY_VERIFY(button->isVisible());
-        button->forceActiveFocus();
-        QTest::keyClick(root, Qt::Key_Return);
-        auto* dialog = root->findChild<QObject*>("steamFrameSettingsDialog");
-        QVERIFY(dialog);
-        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(!root->findChild<QObject*>("steamFrameSettingsPane"));
+        QVERIFY(root->setProperty("frame", true));
+        QTRY_VERIFY(!categories->isVisible());
         auto* picker = root->findChild<QQuickItem*>("xrSectionPicker");
         QVERIFY(picker);
-        QTRY_VERIFY(picker->hasActiveFocus());
+        QCOMPARE(picker->property("count").toInt(), 15);
+        QTRY_COMPARE(settings->property("category").toInt(), 0);
+        picker->forceActiveFocus();
+        QTest::keyClick(root, Qt::Key_PageDown);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
+        QVERIFY(visualItem(root->contentItem(), "launcher/pacing"));
+        QTest::keyClick(root, Qt::Key_PageDown);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 2);
         QTest::keyClick(root, Qt::Key_Tab);
         auto* width = visualItem(root->contentItem(), "screen/width_cm");
         QVERIFY(width);
@@ -2472,28 +2466,35 @@ ApplicationWindow {
         QTest::keyClick(root, Qt::Key_Right);
         QTRY_COMPARE(root->property("savedWidth").toInt(), 305);
         QTest::keyClick(root, Qt::Key_PageDown);
-        QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 3);
         QTest::keyClick(root, Qt::Key_Tab);
         QTest::keyClick(root, Qt::Key_Right);
         QTRY_COMPARE(root->property("environment").toString(), QString("passthrough"));
         QTest::keyClick(root, Qt::Key_PageUp);
-        QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 2);
         auto* reset = root->findChild<QQuickItem*>("xrResetSection");
         QVERIFY(reset);
         reset->forceActiveFocus();
         QTest::keyClick(root, Qt::Key_Space);
         QTRY_COMPARE(root->property("savedWidth").toInt(), -1);
         QCOMPARE(root->property("environment").toString(), QString("passthrough"));
-        for (int i = 1; i < picker->property("count").toInt(); ++i) {
+        for (int i = 3; i < picker->property("count").toInt(); ++i) {
             QTest::keyClick(root, Qt::Key_PageDown);
             QTRY_COMPARE(picker->property("currentIndex").toInt(), i);
             QTest::keyClick(root, Qt::Key_Tab);
             QVERIFY(!picker->hasActiveFocus());
+            if (i == 6 || i == 9) {
+                auto* firstPlayerSetting = visualItem(root->contentItem(), i == 6 ? "stream/virtual_surround" : "stream/doff_disconnect");
+                QVERIFY(firstPlayerSetting);
+                for (int step = 0; step < 10 && !firstPlayerSetting->hasActiveFocus(); ++step)
+                    QTest::keyClick(root, Qt::Key_Tab);
+                QVERIFY(firstPlayerSetting->hasActiveFocus());
+            }
         }
         QTest::keyClick(root, Qt::Key_Escape);
-        QTRY_VERIFY(button->hasActiveFocus());
+        QTRY_VERIFY(picker->hasActiveFocus());
         QVERIFY(settings->setProperty("gameMode", true));
-        QTRY_VERIFY(!button->isVisible());
+        QTRY_VERIFY(categories->isVisible());
         QTRY_COMPARE(categories->property("count").toInt(), 5);
         QTRY_COMPARE(settings->property("category").toInt(), 0);
     }

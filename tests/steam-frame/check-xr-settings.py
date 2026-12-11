@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-dialog = Path(__file__).resolve().parents[2] / "app/gui/SteamFrameSettingsDialog.qml"
+dialog = Path(__file__).resolve().parents[2] / "app/gui/SteamFrameSettingsPane.qml"
 table = subprocess.check_output(sys.argv[1:], text=True)
 native = {row[0]: row[1:] for row in (line.split() for line in table.splitlines())}
 rows = re.findall(r'^\s*(toggle|choice|number)\("([^"]+)", qsTr\("[^"]+"\),\s*([^,\)]+)([^\n]*(?:\n\s*\[[^\n]+)?)',

@@ -1,42 +1,61 @@
 import QtQuick 2.12
 import QtQuick.Controls 2.5
 import QtQuick.Layouts 1.3
+import QtQuick.Window 2.2
 import SdlGamepadKeyNavigation 1.0
 import SteamFrameSettings 1.0
 
-NavigableDialog {
-    id: dialog
-    objectName: "steamFrameSettingsDialog"
-    parent: Overlay.overlay
-    title: qsTr("Steam Frame XR")
+// Shared by the two launcher layouts. The caller supplies its existing Qt
+// controls in launcherSlot so native preferences and XR resets stay separate.
+Pane {
+    id: pane
+    objectName: "steamFrameSettingsPane"
     focus: true
     readonly property real unit: Math.max(14, metrics.height)
     readonly property bool wide: availableWidth >= 46 * unit && availableHeight >= 16 * unit
-    width: Math.min(54 * unit, parent ? parent.width / scale - 24 : 720)
-    height: Math.min(32 * unit, parent ? parent.height / scale - 24 : 640)
-    property Item opener
+    readonly property real popupScale: (Window.window && Window.window.uiScaleFactor) || 1
+    readonly property alias launcherSlot: launcherFields
+    readonly property bool selecting: sectionPicker.activeFocus
+    readonly property int launcherCategory: currentSection.launcher === undefined ? -1 : currentSection.launcher
+    readonly property int sectionIndex: sectionPicker.currentIndex
+    property bool consoleLayout: false
+    signal done()
+    signal enterLauncher()
+    padding: Math.min(20, Math.round(unit * 0.8))
+    background: Rectangle { color: "#12171f" }
     property int revision: 0
     property string errorMessage
     Timer { id: savedNotice; interval: 4000 }
-    FontMetrics { id: metrics; font: dialog.font }
+    FontMetrics { id: metrics; font: pane.font }
 
-    function openFor(button) {
+    function activate() {
         SteamFrameSettings.refreshWifiScanService()
         savedNotice.stop()
-        opener = button
         errorMessage = ""
         revision++
-        open()
+        focusSections()
     }
-    function openPacingFor(button) {
-        for (var i = 0; i < sections.length; ++i) {
-            if (sections[i].streamingQuality) {
-                sectionPicker.currentIndex = i
-                viewport.contentY = 0
-                break
+    function focusSections() {
+        sectionPicker.forceActiveFocus(Qt.TabFocusReason)
+    }
+    function selectSection(index) {
+        if (index >= 0 && index < sections.length) sectionPicker.currentIndex = index
+        focusSections()
+    }
+    function enterSection() {
+        if (consoleLayout && launcherCategory >= 0) enterLauncher()
+        else (wide ? categories : compactPicker).nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+    }
+    function focusAfterLauncher() {
+        // Audio and Session continue with player controls after the Qt form.
+        for (var i = 0; i < playerRows.count; ++i) {
+            var row = playerRows.itemAt(i)
+            if (row && row.visible && row.enabled && row.editor) {
+                row.editor.forceActiveFocus(Qt.TabFocusReason)
+                return
             }
         }
-        openFor(button)
+        doneButton.forceActiveFocus(Qt.TabFocusReason)
     }
 
     // Mirror SteamFrameHandoff's preset fallback without writing an override.
@@ -51,14 +70,26 @@ NavigableDialog {
     }
     readonly property var pacingValues: ["preset", "latency", "balanced", "smoothness"]
     readonly property var pacingLabels: [qsTr("Use preset"), qsTr("Lowest latency"), qsTr("Balanced"), qsTr("Smoothest video")]
-    onOpened: sectionPicker.forceActiveFocus(Qt.TabFocusReason)
-    onClosed: Qt.callLater(function() {
-        if (opener && opener.visible && opener.enabled) opener.forceActiveFocus(Qt.TabFocusReason)
-    })
-
+    function inForm(item) {
+        while (item && item !== pane) {
+            if (item === launcherFields) return true
+            item = item.parent
+        }
+        return false
+    }
+    function updateNavigation() {
+        if (activeFocus)
+            SdlGamepadKeyNavigation.setUiNavMode(!selecting && !(consoleLayout && inForm(Window.activeFocusItem)))
+    }
+    Window.onActiveFocusItemChanged: {
+        var item = Window.activeFocusItem
+        if (!activeFocus || !item) return
+        updateNavigation()
+        if (inForm(item)) Qt.callLater(reveal, item)
+    }
     Connections {
         target: SteamFrameSettings
-        function onSettingsChanged() { dialog.revision++ }
+        function onSettingsChanged() { pane.revision++ }
     }
 
     function read(key, fallback) {
@@ -82,6 +113,7 @@ NavigableDialog {
     function resetSection() {
         savedNotice.stop()
         var rows = currentSection.rows
+        if (!rows.length) return
         var previous = {}
         for (var i = 0; i < rows.length; ++i) {
             var spec = rows[i]
@@ -134,6 +166,29 @@ NavigableDialog {
 
     readonly property var qualityLabels: [qsTr("Off"), qsTr("Normal"), qsTr("Quality")]
     readonly property var sections: [
+        {
+            launcher: 0,
+            title: qsTr("Video"),
+            help: qsTr("Resolution, frame rate and base bitrate for this profile. Game overrides take priority."),
+            rows: []
+        },
+        {
+            streamingQuality: true,
+            title: qsTr("Streaming quality"),
+            help: qsTr("XR frame pacing is independent of desktop V-Sync. Lowest latency shows the newest frame immediately. Balanced and Smoothest video enable pacing.")
+                  + "\n" + qsTr("Fast uses 75% of the game bitrate and the lowest latency. Balanced keeps the game bitrate. Quality uses 125% and favors smooth video. A connection bitrate overrides the preset on the next stream."),
+            rows: [
+                choice("launcher/preset", qsTr("Preset"), "balanced", ["fast", "balanced", "quality"],
+                       [qsTr("Fast"), qsTr("Balanced"), qsTr("Quality")]),
+                toggle("launcher/match_fps", qsTr("Match FPS to headset refresh rate"), false),
+                choice("launcher/pacing", qsTr("XR frame pacing"), "preset", pacingValues, pacingLabels),
+                toggle("launcher/link_rates", qsTr("Set bitrate by connection"), false),
+                number("stream/bitrate_wifi", qsTr("Wi-Fi (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
+                number("stream/bitrate_adapter", qsTr("6 GHz adapter (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
+                number("stream/bitrate_usb", qsTr("USB cable (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
+                number("stream/bitrate_wired", qsTr("Ethernet (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000)
+            ]
+        },
         {
             title: qsTr("Screen"),
             help: qsTr("These are the starting values for a new game. Saved game layouts and rooms can override placement."),
@@ -190,39 +245,36 @@ NavigableDialog {
             ]
         },
         {
-            title: qsTr("Vibepollo · experimental"),
-            help: qsTr("Sharing requires a compatible PC, encryption, focus and a worn headset. Changes apply next stream. The diagnostic overlay in Picture does not enable sharing. Encoder feedback requires gaze sharing and a compatible Vibepollo version."),
+            title: qsTr("3D video"),
+            help: SteamFrameSettings.depthAvailable
+                  ? qsTr("ZipDepth converts a 2D stream in the headset. Side-by-side and top-bottom require a stereo picture from the PC.")
+                  : qsTr("This build can display side-by-side or top-bottom video from the PC. Local depth conversion is unavailable."),
             rows: [
-                toggle("launcher/gaze_roi", qsTr("Share gaze region for video encoding"), false),
-                toggle("launcher/mic_opus", qsTr("Send microphone to PC"), false)
+                choice("3d/stereo_source", qsTr("Video source"), "depth", ["depth", "sbs", "top-bottom"],
+                       [SteamFrameSettings.depthAvailable ? qsTr("Local depth model") : qsTr("Flat video"),
+                        qsTr("Side-by-side"), qsTr("Top-bottom")]),
+                toggle("3d/stereo", qsTr("Enable 3D"), false, function() {
+                    return read("3d/stereo_source", "depth") !== "depth" ||
+                           (SteamFrameSettings.depthAvailable && read("vr/depth_source", "zipdepth-int8") !== "off")
+                }),
+                toggle("3d/sbs_full", qsTr("Full resolution per eye"), false,
+                       function() { return read("3d/stereo_source", "depth") !== "depth" }),
+                choice("vr/depth_source", qsTr("Depth model"), "zipdepth-int8", ["zipdepth-int8", "zipdepth", "midas", "off"],
+                       [qsTr("ZipDepth Light"), qsTr("ZipDepth Full"), qsTr("MiDaS"), qsTr("Off")],
+                       function() { return SteamFrameSettings.depthAvailable && read("3d/stereo_source", "depth") === "depth" }),
+                number("debug/depth_rate", qsTr("Depth maps per second"), 20, 5, 45, 1, localDepthEnabled),
+                number("3d/separation", qsTr("Depth (0.1% of width)"), -1, -1, 15, 1, localDepthEnabled, qsTr("Default")),
+                number("3d/eye_balance", qsTr("Eye balance (%)"), 0, -100, 100, 5, localDepthEnabled),
+                number("3d/convergence", qsTr("Convergence (%)"), -1, -1, 100, 1, null, qsTr("Default")),
+                toggle("debug/eye_swap", qsTr("Swap left and right eyes"), false)
             ]
         },
         {
-            title: qsTr("Session"),
-            help: qsTr("Removing the headset mutes audio and releases held buttons. The stream stays connected by default and resumes when you put the headset back on. Set a timeout to save battery."),
+            launcher: 1,
+            title: qsTr("Audio"),
+            help: qsTr("Choose the PC audio channels and how sound is played in the headset."),
             rows: [
-                number("stream/doff_disconnect", qsTr("Headset removed (seconds)"), 0, 0, 3600, 15, null, qsTr("Never")),
-                number("stream/idle_disconnect", qsTr("No input (minutes)"), 0, 0, 1440, 1, null, qsTr("Never"))
-            ]
-        },
-        {
-            title: qsTr("Audio and tracking"),
-            help: qsTr("Virtual surround places speakers around the screen. Hand and eye tracking depend on the headset runtime and permissions."),
-            rows: [
-                toggle("stream/virtual_surround", qsTr("Virtual surround"), false),
-                toggle("vr/hand_tracking", qsTr("Hand tracking and pinch clicks"), false),
-                toggle("vr/gaze", qsTr("Point with eyes when controllers rest"), false),
-                choice("vr/pointer_source", qsTr("Pointer"), "controller", ["controller", "head", "gaze"],
-                       [qsTr("Controller"), qsTr("Head"), qsTr("Eyes (experimental)")]),
-                choice("vr/head_dwell_ms", qsTr("Dwell click delay"), 0, [0, 600, 900, 1200, 1500],
-                       [qsTr("Off"), qsTr("600 ms"), qsTr("900 ms"), qsTr("1200 ms"), qsTr("1500 ms")],
-                       function() { return read("vr/pointer_source", "controller") !== "controller" }),
-                choice("vr/assist_dwell_style", qsTr("Dwell action"), "simple", ["simple", "radial"],
-                       [qsTr("Click"), qsTr("Radial menu")],
-                       function() { return read("vr/head_dwell_ms", 0) > 0 && read("vr/pointer_source", "controller") !== "controller" }),
-                toggle("vr/opentrack", qsTr("Send head pose to opentrack on the host"), false),
-                number("vr/opentrack_port", qsTr("opentrack UDP port"), 4242, 1, 65535, 1,
-                       function() { return read("vr/opentrack", false) })
+                toggle("stream/virtual_surround", qsTr("Virtual surround"), false)
             ]
         },
         {
@@ -253,28 +305,31 @@ NavigableDialog {
             ]
         },
         {
-            title: qsTr("3D video"),
-            help: SteamFrameSettings.depthAvailable
-                  ? qsTr("ZipDepth converts a 2D stream in the headset. Side-by-side and top-bottom require a stereo picture from the PC.")
-                  : qsTr("This build can display side-by-side or top-bottom video from the PC. Local depth conversion is unavailable."),
+            title: qsTr("Tracking"),
+            help: qsTr("Hand and eye tracking depend on the headset runtime and permissions."),
             rows: [
-                choice("3d/stereo_source", qsTr("Video source"), "depth", ["depth", "sbs", "top-bottom"],
-                       [SteamFrameSettings.depthAvailable ? qsTr("Local depth model") : qsTr("Flat video"),
-                        qsTr("Side-by-side"), qsTr("Top-bottom")]),
-                toggle("3d/stereo", qsTr("Enable 3D"), false, function() {
-                    return read("3d/stereo_source", "depth") !== "depth" ||
-                           (SteamFrameSettings.depthAvailable && read("vr/depth_source", "zipdepth-int8") !== "off")
-                }),
-                toggle("3d/sbs_full", qsTr("Full resolution per eye"), false,
-                       function() { return read("3d/stereo_source", "depth") !== "depth" }),
-                choice("vr/depth_source", qsTr("Depth model"), "zipdepth-int8", ["zipdepth-int8", "zipdepth", "midas", "off"],
-                       [qsTr("ZipDepth Light"), qsTr("ZipDepth Full"), qsTr("MiDaS"), qsTr("Off")],
-                       function() { return SteamFrameSettings.depthAvailable && read("3d/stereo_source", "depth") === "depth" }),
-                number("debug/depth_rate", qsTr("Depth maps per second"), 20, 5, 45, 1, localDepthEnabled),
-                number("3d/separation", qsTr("Depth (0.1% of width)"), -1, -1, 15, 1, localDepthEnabled, qsTr("Default")),
-                number("3d/eye_balance", qsTr("Eye balance (%)"), 0, -100, 100, 5, localDepthEnabled),
-                number("3d/convergence", qsTr("Convergence (%)"), -1, -1, 100, 1, null, qsTr("Default")),
-                toggle("debug/eye_swap", qsTr("Swap left and right eyes"), false)
+                toggle("vr/hand_tracking", qsTr("Hand tracking and pinch clicks"), false),
+                toggle("vr/gaze", qsTr("Point with eyes when controllers rest"), false),
+                choice("vr/pointer_source", qsTr("Pointer"), "controller", ["controller", "head", "gaze"],
+                       [qsTr("Controller"), qsTr("Head"), qsTr("Eyes (experimental)")]),
+                choice("vr/head_dwell_ms", qsTr("Dwell click delay"), 0, [0, 600, 900, 1200, 1500],
+                       [qsTr("Off"), qsTr("600 ms"), qsTr("900 ms"), qsTr("1200 ms"), qsTr("1500 ms")],
+                       function() { return read("vr/pointer_source", "controller") !== "controller" }),
+                choice("vr/assist_dwell_style", qsTr("Dwell action"), "simple", ["simple", "radial"],
+                       [qsTr("Click"), qsTr("Radial menu")],
+                       function() { return read("vr/head_dwell_ms", 0) > 0 && read("vr/pointer_source", "controller") !== "controller" }),
+                toggle("vr/opentrack", qsTr("Send head pose to opentrack on the host"), false),
+                number("vr/opentrack_port", qsTr("opentrack UDP port"), 4242, 1, 65535, 1,
+                       function() { return read("vr/opentrack", false) })
+            ]
+        },
+        {
+            launcher: 3,
+            title: qsTr("Session"),
+            help: qsTr("Removing the headset mutes audio and releases held buttons. The stream stays connected by default and resumes when you put the headset back on. Set a timeout to save battery."),
+            rows: [
+                number("stream/doff_disconnect", qsTr("Headset removed (seconds)"), 0, 0, 3600, 15, null, qsTr("Never")),
+                number("stream/idle_disconnect", qsTr("No input (minutes)"), 0, 0, 1440, 1, null, qsTr("Never"))
             ]
         },
         {
@@ -290,23 +345,27 @@ NavigableDialog {
             ]
         },
         {
-            streamingQuality: true,
-            title: qsTr("Streaming quality"),
-            help: qsTr("XR frame pacing is independent of desktop V-Sync. Lowest latency shows the newest frame immediately. Balanced and Smoothest video enable pacing.")
-                  + "\n" + qsTr("Fast uses 75% of the game bitrate and the lowest latency. Balanced keeps the game bitrate. Quality uses 125% and favors smooth video. A connection bitrate overrides the preset on the next stream."),
+            title: qsTr("Vibepollo · experimental"),
+            help: qsTr("Sharing requires a compatible PC, encryption, focus and a worn headset. Changes apply next stream. The diagnostic overlay in Picture does not enable sharing. Encoder feedback requires gaze sharing and a compatible Vibepollo version."),
             rows: [
-                choice("launcher/preset", qsTr("Preset"), "balanced", ["fast", "balanced", "quality"],
-                       [qsTr("Fast"), qsTr("Balanced"), qsTr("Quality")]),
-                toggle("launcher/match_fps", qsTr("Match FPS to headset refresh rate"), false),
-                choice("launcher/pacing", qsTr("XR frame pacing"), "preset", pacingValues, pacingLabels),
-                toggle("launcher/link_rates", qsTr("Set bitrate by connection"), false),
-                number("stream/bitrate_wifi", qsTr("Wi-Fi (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
-                number("stream/bitrate_adapter", qsTr("6 GHz adapter (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
-                number("stream/bitrate_usb", qsTr("USB cable (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000),
-                number("stream/bitrate_wired", qsTr("Ethernet (Mbps)"), 0, 0, 500000, 5000, linkRatesEnabled, qsTr("Use preset"), 1000)
+                toggle("launcher/gaze_roi", qsTr("Share gaze region for video encoding"), false),
+                toggle("launcher/mic_opus", qsTr("Send microphone to PC"), false)
             ]
+        },
+        {
+            launcher: 4,
+            title: qsTr("Interface"),
+            help: qsTr("These options affect Moonlight menus. Adjust in-game controls under Frame controllers."),
+            rows: []
+        },
+        {
+            launcher: 6,
+            title: qsTr("Advanced"),
+            help: qsTr("Decoder selection, PC discovery and connection checks."),
+            rows: []
         }
-    ]
+    ].concat(consoleLayout ? [{ launcher: 7, title: qsTr("About"), help: "", rows: [] }] : [])
+
     function localDepthEnabled() {
         return SteamFrameSettings.depthAvailable && read("3d/stereo_source", "depth") === "depth" &&
                read("vr/depth_source", "zipdepth-int8") !== "off"
@@ -315,21 +374,29 @@ NavigableDialog {
     readonly property var currentSection: sections[Math.max(0, sectionPicker.currentIndex)]
 
     function reveal(row) {
-        if (row.y < viewport.contentY || row.height > viewport.height) viewport.contentY = row.y
-        else if (row.y + row.height > viewport.contentY + viewport.height)
-            viewport.contentY = row.y + row.height - viewport.height
+        if (!row || !row.visible || !viewport || !fields) return
+        var y = row.mapToItem(fields, 0, 0).y
+        var next = viewport.contentY
+        if (y < next || row.height > viewport.height) next = y
+        else if (y + row.height > next + viewport.height) next = y + row.height - viewport.height
+        viewport.contentY = Math.max(0, Math.min(next, viewport.contentHeight - viewport.height))
     }
-
     function changeSection(offset) {
-        sectionPicker.currentIndex = (sectionPicker.currentIndex + sections.length + offset) % sections.length
-        sectionPicker.forceActiveFocus(Qt.TabFocusReason)
+        selectSection((sectionIndex + sections.length + offset) % sections.length)
     }
 
     component Selector: ComboBox {
-        popup.scale: dialog.scale
+        id: selector
+        popup.scale: pane.popupScale
         popup.transformOrigin: Item.TopLeft
+        // The popup lives on the unscaled window overlay. Keep long category
+        // lists scrollable when the launcher is enlarged.
+        popup.height: Math.min(popup.contentItem.implicitHeight + popup.topPadding + popup.bottomPadding,
+                               Math.max(0, selector.Window.height - Math.max(0, popup.topMargin) -
+                                        Math.max(0, popup.bottomMargin)) / pane.popupScale)
+        popup.background: Rectangle { color: "#242f3c"; radius: 5; border.color: "#586879" }
         popup.onAboutToShow: SdlGamepadKeyNavigation.setUiNavMode(false)
-        popup.onAboutToHide: SdlGamepadKeyNavigation.setUiNavMode(true)
+        popup.onAboutToHide: Qt.callLater(pane.updateNavigation)
         Keys.onLeftPressed: function(event) {
             event.accepted = !popup.visible
             if (event.accepted) decrementCurrentIndex()
@@ -341,27 +408,30 @@ NavigableDialog {
     }
 
     contentItem: ColumnLayout {
-        spacing: 8
+        spacing: 10
         Keys.onPressed: function(event) {
             if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
-                dialog.changeSection(event.key === Qt.Key_PageUp ? -1 : 1)
+                pane.changeSection(event.key === Qt.Key_PageUp ? -1 : 1)
+                event.accepted = true
+            } else if ((event.key === Qt.Key_Escape || event.key === Qt.Key_Back) && !pane.selecting) {
+                pane.focusSections()
                 event.accepted = true
             }
         }
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: dialog.wide ? 2 : 1
-            columnSpacing: dialog.unit
+            columns: pane.wide ? 2 : 1
+            columnSpacing: pane.unit
             rowSpacing: 8
             FocusScope {
                 id: sectionPicker
                 objectName: "xrSectionPicker"
-                Layout.fillWidth: !dialog.wide
-                Layout.fillHeight: dialog.wide
-                Layout.preferredWidth: dialog.wide ? 13 * dialog.unit : 0
-                Layout.preferredHeight: dialog.wide ? 0 : compactPicker.implicitHeight
-                readonly property int count: dialog.sections.length
+                Layout.fillWidth: !pane.wide
+                Layout.fillHeight: pane.wide
+                Layout.preferredWidth: pane.wide ? Math.min(16 * pane.unit, pane.availableWidth * 0.29) : 0
+                Layout.preferredHeight: pane.wide ? 0 : compactPicker.implicitHeight
+                readonly property int count: pane.sections.length
                 property int currentIndex: 0
                 onCurrentIndexChanged: {
                     savedNotice.stop()
@@ -370,11 +440,11 @@ NavigableDialog {
                 Selector {
                     id: compactPicker
                     objectName: "xrCompactPicker"
-                    visible: !dialog.wide
+                    visible: !pane.wide
                     focus: visible
                     anchors.fill: parent
                     Accessible.name: qsTr("Settings section")
-                    model: dialog.sections
+                    model: pane.sections
                     textRole: "title"
                     currentIndex: sectionPicker.currentIndex
                     onActivated: sectionPicker.currentIndex = currentIndex
@@ -382,7 +452,7 @@ NavigableDialog {
                 ListView {
                     id: categories
                     objectName: "xrCategories"
-                    visible: dialog.wide
+                    visible: pane.wide
                     focus: visible
                     activeFocusOnTab: true
                     anchors.fill: parent
@@ -391,32 +461,34 @@ NavigableDialog {
                     boundsBehavior: Flickable.StopAtBounds
                     keyNavigationEnabled: false
                     Accessible.name: qsTr("Settings section")
-                    model: dialog.sections
+                    model: pane.sections
                     currentIndex: sectionPicker.currentIndex
-                    Keys.onUpPressed: dialog.changeSection(-1)
-                    Keys.onDownPressed: dialog.changeSection(1)
-                    Keys.onLeftPressed: dialog.changeSection(-1)
-                    Keys.onRightPressed: dialog.changeSection(1)
-                    Keys.onReturnPressed: nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+                    Keys.onUpPressed: pane.changeSection(-1)
+                    Keys.onDownPressed: pane.changeSection(1)
+                    Keys.onRightPressed: pane.enterSection()
+                    Keys.onReturnPressed: pane.enterSection()
+                    Keys.onEnterPressed: pane.enterSection()
+                    Keys.onSpacePressed: pane.enterSection()
+                    Keys.onTabPressed: pane.enterSection()
                     ScrollBar.vertical: ScrollBar {}
                     delegate: ItemDelegate {
                         id: category
                         width: categories.width - 6
-                        height: Math.max(dialog.unit * 2.12, contentItem.implicitHeight + 12)
+                        height: Math.max(pane.unit * 2.22, contentItem.implicitHeight + 14)
                         focusPolicy: Qt.NoFocus
                         highlighted: ListView.isCurrentItem
                         text: modelData.title
-                        leftPadding: dialog.unit * 0.65
-                        rightPadding: dialog.unit * 0.35
+                        leftPadding: pane.unit * 0.65
+                        rightPadding: pane.unit * 0.35
                         background: Rectangle {
                             radius: 5
-                            color: category.highlighted ? Qt.alpha(dialog.palette.highlight, 0.18)
-                                                        : Qt.alpha(dialog.palette.text, category.hovered ? 0.09 : 0.035)
-                            border.color: categories.activeFocus && category.highlighted ? dialog.palette.highlight : "transparent"
+                            color: category.highlighted ? "#203c55"
+                                                        : category.hovered ? "#242f3c" : "#18202b"
+                            border.color: categories.activeFocus && category.highlighted ? "#8fcbff" : "transparent"
                             border.width: 2
                             Rectangle {
                                 visible: category.highlighted
-                                color: dialog.palette.highlight
+                                color: "#85caff"
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 4
                                 height: parent.height * 0.6
@@ -425,6 +497,7 @@ NavigableDialog {
                         }
                         contentItem: Label {
                             text: category.text
+                            color: category.highlighted ? "#ffffff" : "#c2cfde"
                             wrapMode: Text.Wrap
                             verticalAlignment: Text.AlignVCenter
                             font.weight: category.highlighted ? Font.DemiBold : Font.Normal
@@ -451,62 +524,86 @@ NavigableDialog {
                 }
                 Column {
                     id: fields
-                    width: viewport.width - scrollBar.implicitWidth - 5
+                    width: Math.max(0, viewport.width - scrollBar.implicitWidth - 5)
+                    spacing: 3
                     Label {
-                        visible: dialog.wide
+                        visible: pane.wide
                         width: fields.width
-                        text: dialog.currentSection.title
+                        text: pane.currentSection.title
                         wrapMode: Text.Wrap
-                        font.pixelSize: dialog.unit
+                        font.pixelSize: Math.round(pane.unit * 1.2)
+                        color: "#eef6ff"
                         font.weight: Font.DemiBold
                         bottomPadding: 6
                     }
                     Label {
                         objectName: "xrSectionHelp"
+                        visible: text.length > 0
+                        color: pane.errorMessage ? "#ffaeaf" : "#cedcea"
                         width: fields.width
-                        text: dialog.errorMessage || dialog.currentSection.help + (dialog.currentSection.diagnostics ? "\n" +
+                        text: pane.errorMessage || pane.currentSection.help + (pane.currentSection.diagnostics ? "\n" +
                               (SteamFrameSettings.wifiScanServiceAvailable
                                ? qsTr("Wi-Fi scan service available. Pausing scans may delay roaming between access points.")
                                : qsTr("Wi-Fi scan service unavailable. Install it once with sudo to use this option.")) : "")
                         wrapMode: Text.Wrap
-                        font.pixelSize: Math.max(14, Math.round(dialog.unit * 0.76))
-                        opacity: dialog.errorMessage ? 1 : 0.8
-                        bottomPadding: dialog.unit * 0.55
+                        font.pixelSize: Math.max(14, Math.round(pane.unit * 0.76))
+                        opacity: pane.errorMessage ? 1 : 0.8
+                        bottomPadding: pane.unit * 0.55
+                    }
+                    Column {
+                        id: launcherFields
+                        objectName: "launcherFields"
+                        width: fields.width
+                        spacing: 12
+                        visible: pane.launcherCategory >= 0
+                        onWidthChanged: if (pane.inForm(Window.activeFocusItem)) Qt.callLater(pane.reveal, Window.activeFocusItem)
+                    }
+                    Label {
+                        visible: pane.currentSection.streamingQuality === true
+                        text: qsTr("Effective frame pacing · %1").arg(pane.effectivePacingLabel)
+                        color: "#94cdff"
+                        width: fields.width
+                        wrapMode: Text.Wrap
+                        bottomPadding: 8
                     }
                     Repeater {
-                        model: dialog.currentSection.rows
+                        id: playerRows
+                        model: pane.currentSection.rows
                         delegate: RowLayout {
                             id: row
+                            readonly property alias editor: field.item
                             width: fields.width
                             spacing: 10
                             Item {
                                 Layout.preferredWidth: 3
-                                Layout.preferredHeight: dialog.unit * 2.25
+                                Layout.preferredHeight: pane.unit * 2.25
                                 Rectangle {
                                     width: row.width
                                     height: 1
-                                    color: Qt.alpha(dialog.palette.text, 0.11)
+                                    color: Qt.alpha(pane.palette.text, 0.11)
                                 }
                                 Rectangle {
                                     width: 3
                                     height: parent.height * 0.65
                                     anchors.verticalCenter: parent.verticalCenter
-                                    color: dialog.palette.highlight
+                                    color: "#85caff"
                                     visible: field.activeFocus
                                 }
                             }
                             readonly property var spec: modelData
-                            readonly property var saved: dialog.read(spec.key, spec.fallback)
+                            readonly property var saved: pane.read(spec.key, spec.fallback)
                             enabled: !spec.available || spec.available()
+                            visible: enabled || spec.key.indexOf("stream/bitrate_") !== 0
                             Label {
                                 Layout.fillWidth: true
                                 text: row.spec.label
+                                color: "#e5edf6"
                                 wrapMode: Text.Wrap
                                 font.bold: field.activeFocus
                             }
                             Loader {
                                 id: field
-                                onActiveFocusChanged: if (activeFocus) dialog.reveal(row)
+                                onActiveFocusChanged: if (activeFocus) pane.reveal(row)
                                 Layout.preferredWidth: row.width * 0.47
                                 sourceComponent: row.spec.values ? dropdown : typeof row.spec.fallback === "boolean" ? flag : numeric
                                 Component {
@@ -515,7 +612,7 @@ NavigableDialog {
                                         objectName: row.spec.key
                                         Accessible.name: row.spec.label
                                         checked: row.saved
-                                        onToggled: dialog.write(row.spec, checked)
+                                        onToggled: pane.write(row.spec, checked)
                                     }
                                 }
                                 Component {
@@ -525,7 +622,7 @@ NavigableDialog {
                                         Accessible.name: row.spec.label
                                         model: row.spec.labels
                                         currentIndex: row.spec.values.indexOf(row.saved)
-                                        onActivated: dialog.write(row.spec, row.spec.values[currentIndex])
+                                        onActivated: pane.write(row.spec, row.spec.values[currentIndex])
                                     }
                                 }
                                 Component {
@@ -543,9 +640,9 @@ NavigableDialog {
                                             if (row.spec.divisor) return (value / row.spec.divisor).toLocaleString(locale, "f", value % row.spec.divisor ? 3 : 0)
                                             return value.toLocaleString(locale, "f", 0)
                                         }
-                                        onValueModified: dialog.write(row.spec, value)
-                                        Keys.onLeftPressed: dialog.write(row.spec, Math.max(from, value - stepSize))
-                                        Keys.onRightPressed: dialog.write(row.spec, Math.min(to, value + stepSize))
+                                        onValueModified: pane.write(row.spec, value)
+                                        Keys.onLeftPressed: pane.write(row.spec, Math.max(from, value - stepSize))
+                                        Keys.onRightPressed: pane.write(row.spec, Math.min(to, value + stepSize))
                                     }
                                 }
                             }
@@ -555,29 +652,30 @@ NavigableDialog {
                         id: summary
                         width: fields.width
                         activeFocusOnTab: visible
-                        onActiveFocusChanged: if (activeFocus) dialog.reveal(summary)
+                        onActiveFocusChanged: if (activeFocus) pane.reveal(summary)
                         objectName: "xrLastStreamSummary"
-                        visible: !!dialog.currentSection.diagnostics
-                        padding: dialog.unit * 0.55
+                        visible: !!pane.currentSection.diagnostics
+                        padding: pane.unit * 0.55
                         background: Rectangle {
                             radius: 5
-                            color: Qt.alpha(dialog.palette.highlight, 0.09)
-                            border.color: summary.activeFocus ? dialog.palette.highlight : "transparent"
+                            color: Qt.alpha(pane.palette.highlight, 0.09)
+                            border.color: summary.activeFocus ? pane.palette.highlight : "transparent"
                         }
-                        text: visible ? dialog.lastStreamSummary() : ""
+                        text: visible ? pane.lastStreamSummary() : ""
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                     }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(dialog.palette.text, 0.16) }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(pane.palette.text, 0.16) }
         RowLayout {
             Layout.fillWidth: true
             Button {
                 objectName: "xrResetSection"
-                text: qsTr("Reset section")
-                onClicked: dialog.resetSection()
+                visible: pane.currentSection.rows.length > 0
+                text: pane.launcherCategory >= 0 ? qsTr("Reset XR options") : qsTr("Reset section")
+                onClicked: pane.resetSection()
             }
             Label {
                 objectName: "xrNextStreamNotice"
@@ -590,9 +688,11 @@ NavigableDialog {
                 Accessible.ignored: !savedNotice.running
             }
             Button {
+                id: doneButton
                 text: qsTr("Done")
                 highlighted: true
-                onClicked: dialog.accept()
+                objectName: "frameSettingsDone"
+                onClicked: pane.done()
             }
         }
     }

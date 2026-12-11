@@ -161,8 +161,8 @@ still ends the stream and Qt raises its Gamescope window on player exit.
 The launcher scales the effective game bitrate by the selected preset before
 launch. When explicitly enabled a nonzero link bitrate wins after route
 selection. The optional FPS match and pacing modes run in the native player.
-On Steam Frame both Qt settings views open the profile's XR pacing control
-instead of the desktop checkbox. Lowest latency takes the latest frame,
+On Steam Frame both Qt settings views expose the profile's XR frame pacing
+under Streaming quality. Lowest latency takes the latest frame,
 Balanced uses low-latency pacing and Smoothest video uses smooth pacing.
 Use preset resolves through Fast, Balanced or Quality in that order.
 Qt confirms changed startup options in the settings footer. During a stream
@@ -242,9 +242,14 @@ The AppImage launcher converts SteamVR's local controller meshes into a
 per-user cache and passes the directory in `MLXR_FRAME_MODELS_DIR`. The
 player looks there for a complete left and right pair when Frame is selected.
 This controls the visible controller meshes independently of input events.
-The Qt XR settings dialog edits individual fields in the active profile's
-`steamFrameXR/configIni`. It preserves native per-game sections. On a normal
-exit the player can replace that snapshot only if the original is unchanged.
+On Steam Frame both launcher layouts load `SteamFrameSettingsPane.qml` for
+profile settings. The pane hosts the existing Qt controls alongside XR rows
+in a single category list. The Qt controls retain their original preference
+bindings. XR rows edit individual fields in the active profile's
+`steamFrameXR/configIni` or its launcher options. In Audio and Session,
+reset affects only the XR rows. Per-game overrides keep their separate view.
+The editor preserves native per-game sections. On a normal exit the player
+can replace the INI snapshot only if the original is unchanged.
 The editor indexes the current INI bytes once for reads. Section resets
 validate every key before changing settings, then sync once and notify the
 view once. Switching profiles or receiving new player settings invalidates

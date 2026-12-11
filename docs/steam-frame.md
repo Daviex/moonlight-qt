@@ -38,9 +38,11 @@ On one Frame (Turnip Adreno 750), two 90-frame compute runs with direct readback
 
 Grab the screen's move handle to position it or a corner to resize it. The launcher's **UI scale** setting controls its menus. The gamepad disconnect shortcut is **Start + Select + L1 + R1**. Host settings determine whether the game keeps running after disconnection.
 
-In builds from this branch, open **Settings → UI → Steam Frame XR settings** before starting a game. Both interfaces save changes to the active profile. Choose screen geometry, environment, picture adjustments and disconnect timers. A room or a saved game layout can override the starting placement. Reset applies only to the selected section. The installer continues to fetch the pinned release until a new package is published.
+In builds from this branch, open **Settings** before starting a game. Moonlight and XR options share one page for the active profile. Choose resolution, frame rate and base bitrate under **Video**. Set the virtual screen size and placement under **Screen**. A room or saved game layout can override that placement. The installer continues to fetch the pinned release until a new package is published.
 
-**Audio and tracking** can place stereo, 5.1 or 7.1 speakers around the virtual screen using the player's binaural renderer. The Qt audio setting selects the channel count. Hand tracking and gaze require runtime support and permission. Head pointing with dwell clicks also works without gaze. Enable opentrack only when you want to send head pose to a receiver on your host.
+Under **Audio**, select stereo, 5.1 or 7.1 channels. Enable **Virtual surround** to place speakers around the virtual screen using the player's binaural renderer.
+
+Under **Tracking**, choose how to point and click. Hand tracking and gaze require runtime support and permission. Head pointing with dwell clicks also works without gaze. Enable opentrack only when you want to send head pose to a receiver on your host.
 
 **Frame controllers** changes the gamepad shortcut, grips, face buttons, rumble, mouse and keyboard. Gyroscope forwarding is optional and requires host support for PlayStation motion input. Switch gamepad mode off and on to pick up a new gyro source.
 
@@ -58,7 +60,7 @@ Download the AppImage and its `.sha256` file from the Steam Frame release, or un
 
 If Steam reports a FUSE mount error, enter `APPIMAGE_EXTRACT_AND_RUN=1 %command%` in the shortcut's **Launch Options**. The runtime extracts the AppImage for that launch. The `.tar.gz` distribution also remains available for manual installations. Extract it and add `Moonlight-Steam-Frame/launch.sh` to Steam. [AppImage runtime options](https://docs.appimage.org/user-guide/troubleshooting/fuse.html#extract-and-run-type-2-appimages)
 
-During a stream use **gear → Picture → Stats → Device** to see the Frame battery, charging state and CPU/GPU temperatures. Choose **Off** to hide the overlay. In the XR profile, enable **Show overlay** and choose **Frame battery and temperatures** under **Overlay content** to start with it visible.
+During a stream use **gear → Picture → Stats → Device** to see the Frame battery, charging state and CPU/GPU temperatures. Choose **Off** to hide the overlay. In **Settings → Picture**, enable **Show overlay** and choose **Frame battery and temperatures** under **Overlay content** to start with it visible.
 
 For a 2D stream, open **gear → Picture → Gaze overlay**. The same control
 appears in the launcher under **Picture → Show gaze and encoder diagnostics**.
@@ -75,9 +77,9 @@ It starts off and is independent of the Stats overlay and gaze sharing.
   The device must allow gaze encoding. Older hosts can still stream without
   reporting a region. Neither marker measures Valve's local rendering density.
 
-To hide the diagram that lights up when pressing buttons on a physical Steam Controller, open **Steam Frame XR settings → Frame controllers → Physical gamepad button display** and select **Off**. Start a new stream to apply the profile setting. Automatic hides it after four seconds without input. This does not affect gamepad input or the tracked controller models.
+To hide the diagram that lights up when pressing buttons on a physical Steam Controller, open **Settings → Frame controllers → Physical gamepad button display** and select **Off**. Start a new stream to apply the profile setting. Automatic hides it after four seconds without input. This does not affect gamepad input or the tracked controller models.
 
-**Streaming quality** offers Fast (75% of the resolved bitrate), Balanced (100%) and Quality (125%). The preset also selects pacing unless explicitly overridden. Enable headset FPS matching only when the PC can supply that rate. Enable per-connection rates to override the preset on Wi-Fi, the wireless adapter, USB or Ethernet. A zero rate inherits the preset.
+**Settings → Streaming quality** offers Fast (75% of the resolved bitrate), Balanced (100%) and Quality (125%). Choose **XR frame pacing → Use preset** to follow the preset or select a specific mode. **Effective frame pacing** shows which mode will apply. Enable headset FPS matching only when the PC can supply that rate. Enable per-connection rates to override the preset on Wi-Fi, the wireless adapter, USB or Ethernet. A zero rate inherits the preset.
 
 Use the PC check in the game list to inspect advertised capabilities before connecting. Per-game input settings include rumble strength and distribution, grips, gyro source and activation. Values left at the profile default continue to follow the profile.
 
@@ -94,7 +96,7 @@ Run the interop test in tests/steam-frame/test-xr-interop.py with the Vibepollo 
 
 When Steam automatically opens its dashboard during the switch to XR, Moonlight tries to dismiss it once while you are wearing the headset. Menus opened after the game gains focus stay open. If Steam does not report the automatic transition, choose **Resume** as usual. To keep the startup dashboard, set `MOONLIGHT_KEEP_STEAM_DASHBOARD=1` in the launch environment.
 
-By default, removing the headset releases held input and mutes sound while keeping the connection open. Put the headset back on to continue. This uses battery and network bandwidth. Under **Steam Frame XR settings → Session**, set **Headset removed** to a positive number of seconds to disconnect instead. Existing explicit timeouts are respected. After a disconnect use **Resume** in the launcher if the host still has the game open. System sleep or a lost network connection can still interrupt the stream.
+By default, removing the headset releases held input and mutes sound while keeping the connection open. Put the headset back on to continue. This uses battery and network bandwidth. Under **Settings → Session**, set **Headset removed** to a positive number of seconds to disconnect instead. Existing explicit timeouts are respected. After a disconnect use **Resume** in the launcher if the host still has the game open. System sleep or a lost network connection can still interrupt the stream.
 
 To close Moonlight with the controller pointer, select **Exit** in the top right of the launcher and confirm. The button is also available on the profile screen. During a stream, choose **Disconnect** to return to the launcher without asking the PC to close the game. **Quit App** asks the host to end the game.
 
@@ -104,14 +106,20 @@ On Steam Frame, **Settings** hides controls for the desktop player, including de
 
 Automatic offers H.264 and HEVC. With player 1.4.0 it can also offer AV1 when hardware decoding is available and gaze sharing is off. Selecting HEVC explicitly requires HEVC support on the host. Keep the Qt HDR and YUV 4:4:4 options off. The native player's 10-bit and HDR controls are separate. Accepted stream dimensions are 64 to 16384 pixels per side, with a minimum bitrate of 500 kbps. Host requests are capped at 144 FPS and 500 Mbps. The headset's OpenXR runtime controls presentation.
 
-In **Steam Frame XR settings → 3D video**, enable 3D to try local conversion. It starts off. ZipDepth Light is preselected. ZipDepth Full and MiDaS are alternatives. Depth maps per second controls inference independently of stream FPS. Reduce it or disable 3D if the headset gets warm. For a stereo source on the PC, choose side-by-side or top-bottom instead. Models and licenses ship under `app/assets/depth`. The player build verifies the linked XNNPACK delegate.
+In **Settings → 3D video**, enable 3D to try local conversion. It starts off. ZipDepth Light is preselected. ZipDepth Full and MiDaS are alternatives. Depth maps per second controls inference independently of stream FPS. Reduce it or disable 3D if the headset gets warm. For a stereo source on the PC, choose side-by-side or top-bottom instead. Models and licenses ship under `app/assets/depth`. The player build verifies the linked XNNPACK delegate.
 
-## Navigating XR settings
+## Navigating settings on Steam Frame
 
-Open **Steam Frame XR settings** in the launcher. Wide windows show the
+Open **Settings** in the launcher. Wide windows show the
 sections down the left side. Compact windows use the selector at the top.
 Use Page Up and Page Down to switch sections and Tab to enter the controls.
-**Reset section** resets only the current section and keeps saved game layouts.
+Use **Interface** for the menu language, UI scale and launcher button layout.
+Choose **Done** to return to the launcher.
+
+**Reset section** restores the current XR section and keeps saved game layouts.
+In **Audio** and **Session**, **Reset XR options** restores only the XR controls.
+For example, resetting virtual surround keeps your selected audio channels.
+Per-game overrides remain in each game's settings.
 The last stream summary appears below the controls in **Connection and diagnostics**.
 
 During a stream, close the gear menu, point at the Stats panel and hold the
@@ -119,7 +127,7 @@ side grip to move it. Release to place it. Recentering returns it to the screen.
 
 ## Pause periodic Wi-Fi scans during streaming
 
-If you play in one spot on a mesh network, try **Steam Frame XR settings → Connection and diagnostics → Pause background Wi-Fi scans during streaming**. It starts off for each profile. Moving between rooms with it enabled may delay switching to a stronger access point. The option applies to the next stream and is independent of the selected connection path.
+If you play in one spot on a mesh network, try **Settings → Connection and diagnostics → Pause background Wi-Fi scans during streaming**. It starts off for each profile. Moving between rooms with it enabled may delay switching to a stronger access point. The option applies to the next stream and is independent of the selected connection path.
 
 Install the optional service once on the headset from a trusted checkout of this branch. For a standalone install, copy `scripts/install-steam-frame-bgscan.sh` and all three files from `packaging/steam-frame/bgscan/` into the same directory and run the following command there.
 
@@ -127,7 +135,7 @@ Install the optional service once on the headset from a trusted checkout of this
 sudo bash ./install-steam-frame-bgscan.sh
 ```
 
-Reopen XR settings and enable the option. Moonlight runs as your normal user. Only the local `steamos` account and root can access the socket. Any process running as that user can request a pause. The service accepts a fixed request with no network or command arguments. It operates on the current `wlan0` connection with a supported `wpa_supplicant` simple background scan policy. It leaves saved Wi-Fi profiles untouched. If unavailable, streaming continues normally.
+Reopen **Settings → Connection and diagnostics** and enable the option. Moonlight runs as your normal user. Only the local `steamos` account and root can access the socket. Any process running as that user can request a pause. The service accepts a fixed request with no network or command arguments. It operates on the current `wlan0` connection with a supported `wpa_supplicant` simple background scan policy. It leaves saved Wi-Fi profiles untouched. If unavailable, streaming continues normally.
 
 After the first picture, check `journalctl -b -u moonlight-frame-bgscan.service` for `Paused background Wi-Fi scans`. After disconnecting, look for `Restored background Wi-Fi scans`. The service also releases the pause if the launcher exits unexpectedly. It leaves newer changes to the policy alone. Manual scans, other applications and firmware can still trigger scans. Compare similar sessions lasting several scan periods before judging the effect on packet loss.
 

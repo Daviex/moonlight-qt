@@ -23,18 +23,35 @@ FocusScope {
     readonly property bool frameLauncher: SystemProperties.steamFrameSession === true
     property var frameControlOptions: []
     property bool manageLifecycle: true
+    readonly property var framePane: xrSettings.item
     Loader {
         id: xrSettings
-        active: SystemProperties.steamFrameSession && !settingsShell.gameMode
-        source: "SteamFrameSettingsDialog.qml"
+        anchors.fill: parent
+        active: settingsShell.frameLauncher && !settingsShell.gameMode
+        focus: active
+        source: "SteamFrameSettingsPane.qml"
+        onLoaded: {
+            item.consoleLayout = true
+            settingsShell.category = item.launcherCategory
+            item.activate()
+        }
+        Connections {
+            target: xrSettings.item
+            function onLauncherCategoryChanged() {
+                if (xrSettings.item) settingsShell.category = xrSettings.item.launcherCategory
+            }
+            function onDone() { window.showHome() }
+            function onEnterLauncher() { settingsShell.focusContent() }
+        }
     }
     property int category: 0
     // Keep stable category IDs for search, remembered focus and direct links.
     readonly property var categoryIds: !frameLauncher ? [0, 1, 2, 3, 4, 5, 6, 7] :
                                        gameMode ? [0, 1, 2, 3, 6] : [0, 1, 2, 3, 4, 6, 7]
-    onCategoryIdsChanged: if (categoryIds.indexOf(category) < 0) category = 0
+    onCategoryIdsChanged: if (!framePane && categoryIds.indexOf(category) < 0) category = 0
+    onFramePaneChanged: if (!framePane && categoryIds.indexOf(category) < 0) category = 0
     readonly property real uiScale: Style.windowScale(Window.window)
-    readonly property bool categoryMenuFocused: categoryList.activeFocus
+    readonly property bool categoryMenuFocused: framePane ? framePane.selecting : categoryList.activeFocus
     readonly property string primaryVerb: categoryMenuFocused ? qsTr("Open") : activeRow && activeRow.disabledSettingProxy === true ? qsTr("Help") : activeRow && activeRow.settingsAction === true ? qsTr("Select") : qsTr("Change")
     readonly property bool optionsAvailable: !categoryMenuFocused && !!activeRow && !!activeRow.settingsHelp
     readonly property bool helpDialogOnly: optionsAvailable && activeRow.helpDialogOnly === true
@@ -51,7 +68,7 @@ FocusScope {
     property var categoryNames: [qsTr("Video"), qsTr("Audio"), qsTr("Input & Controllers"), qsTr("Host"), qsTr("Interface"), qsTr("Diagnostics"), qsTr("Advanced"), qsTr("About")]
     property Item hoverRow
     function choosePresentation() {
-        desktopPreferences = Style.useDesktopSettings(SystemProperties, SdlGamepadKeyNavigation)
+        desktopPreferences = !framePane && Style.useDesktopSettings(SystemProperties, SdlGamepadKeyNavigation)
     }
     function buildSearchCatalog() {
         // Sample the live controls in one pass before painting. Category is
@@ -157,6 +174,7 @@ FocusScope {
     }
     function ensureRowVisible(row) {
         if (!row || !row.visible) return
+        if (framePane) { framePane.reveal(row); return }
         var pos = row.mapToItem(settingsPage.contentItem, 0, 0)
         var margin = Style.px(8, settingsShell.Window.window)
         var next = settingsPage.contentY
@@ -166,8 +184,17 @@ FocusScope {
         settingsPage.contentY = Math.max(0, Math.min(next, Math.max(0, settingsPage.contentHeight - settingsPage.height)))
     }
     function focusRow(row) { row.forceActiveFocus(); rowFocused(row) }
-    function focusCategories() { categoryList.forceActiveFocus(); SdlGamepadKeyNavigation.setUiNavMode(false) }
-    function primaryAction() { if (categoryMenuFocused) focusContent(); else if (activeRow) activateRow(activeRow) }
+    function focusCategories() {
+        if (framePane) framePane.focusSections()
+        else categoryList.forceActiveFocus()
+        SdlGamepadKeyNavigation.setUiNavMode(false)
+    }
+    function primaryAction() {
+        if (categoryMenuFocused && framePane) framePane.enterSection()
+        else if (categoryMenuFocused) focusContent()
+        else if (activeRow && (!framePane || activeRow.activeFocus)) activateRow(activeRow)
+        else if (framePane && typeof window !== "undefined") window.activateFocused()
+    }
     function backAction() { focusCategories() }
     function activateRow(row) {
         if (!row) return
@@ -247,7 +274,9 @@ FocusScope {
             else focusCategories()
             return true
         }
-        focusRow(items[Math.max(0, Math.min(items.length - 1, index + delta))])
+        if (framePane && index + delta >= items.length) framePane.focusAfterLauncher()
+        else if (framePane && index + delta < 0) focusCategories()
+        else focusRow(items[Math.max(0, Math.min(items.length - 1, index + delta))])
         return true
     }
     function activate() { choosePresentation(); focusCategories() }
@@ -384,6 +413,7 @@ FocusScope {
     }
     ListView {
         id: categoryList
+        visible: !settingsShell.framePane
         objectName: "settingsCategories"
         anchors.left: parent.left; anchors.leftMargin: settingsShell.desktopPreferences ? form.x + 10 : Style.px(64, settingsShell.Window.window)
         anchors.top: parent.top; anchors.topMargin: settingsShell.desktopPreferences ? formHeader.y + formHeader.height + 14 : Style.px(24, settingsShell.Window.window)
@@ -429,8 +459,9 @@ FocusScope {
     // Qt 6.2 does not deliver hover to a handler attached to Flickable's
     // scrolling content beneath controls. Observe the viewport itself.
     Item {
-        anchors.fill: settingsPage
-        visible: settingsPage.visible
+        x: settingsPage.x; y: settingsPage.y
+        width: settingsPage.width; height: settingsPage.height
+        visible: !settingsShell.framePane && settingsPage.visible
         z: 1
         HoverHandler {
             function updateHoverRow() {
@@ -459,15 +490,16 @@ FocusScope {
     }
     Flickable {
     id: settingsPage
-    visible: !settingsShell.searching || settingsShell.indexing
+    parent: settingsShell.framePane ? settingsShell.framePane.launcherSlot : settingsShell
+    visible: settingsShell.framePane ? settingsShell.category >= 0 : !settingsShell.searching || settingsShell.indexing
+    interactive: !settingsShell.framePane
+    height: settingsShell.framePane ? contentHeight : Math.max(0, (settingsShell.desktopPreferences ? settingsShell.height - form.y - 12 : helpPanel.y) - y)
     onWidthChanged: Qt.callLater(settingsShell.reflowAndReveal)
     onHeightChanged: Qt.callLater(settingsShell.reflowAndReveal)
     onContentHeightChanged: Qt.callLater(settingsShell.desktopPreferences ? settingsShell.reflowAndReveal : settingsShell.reflowRows)
-    anchors.left: categoryList.right; anchors.leftMargin: settingsShell.desktopPreferences ? 28 : Style.px(40, settingsShell.Window.window)
-    width: settingsShell.desktopPreferences ? form.x + form.width - x - 20 : Math.min(Style.px(760, settingsShell.Window.window), settingsShell.width - x - Style.px(64, settingsShell.Window.window))
-    anchors.top: parent.top; anchors.topMargin: settingsShell.desktopPreferences ? formHeader.y + formHeader.height + 18 : Style.px(24, settingsShell.Window.window)
-    anchors.bottom: settingsShell.desktopPreferences ? parent.bottom : helpPanel.top
-    anchors.bottomMargin: settingsShell.desktopPreferences ? form.y + 12 : 0
+    x: settingsShell.framePane ? 0 : categoryList.x + categoryList.width + (settingsShell.desktopPreferences ? 28 : Style.px(40, settingsShell.Window.window))
+    y: settingsShell.framePane ? 0 : settingsShell.desktopPreferences ? formHeader.y + formHeader.height + 18 : Style.px(24, settingsShell.Window.window)
+    width: settingsShell.framePane ? parent.width : settingsShell.desktopPreferences ? form.x + form.width - x - 20 : Math.min(Style.px(760, settingsShell.Window.window), settingsShell.width - x - Style.px(64, settingsShell.Window.window))
     clip: true
     Keys.onTabPressed: function(event) { event.accepted = settingsShell.navigateSettings(event.modifiers & Qt.ShiftModifier ? -1 : 1) }
     Keys.onBacktabPressed: function(event) { event.accepted = settingsShell.navigateSettings(-1) }
@@ -477,9 +509,9 @@ FocusScope {
     Keys.onMenuPressed: settingsShell.optionsAction()
     Keys.onEscapePressed: function(event) {
         if (typeof window !== "undefined" && typeof window.popupHasFocus === "function" && window.popupHasFocus()) { event.accepted = false; return }
-        categoryList.forceActiveFocus()
+        settingsShell.focusCategories()
     }
-    Keys.onBackPressed: categoryList.forceActiveFocus()
+    Keys.onBackPressed: settingsShell.focusCategories()
     objectName: "settingsContent"
 
     signal languageChanged()
@@ -1523,15 +1555,6 @@ FocusScope {
                                       qsTr("Off follows host timestamps with VRR and hands each frame to the compositor as soon as it is ready on fixed refresh.")
                     }
 
-                    ConsoleButton {
-                        id: xrPacingButton
-                        objectName: "xrPacingButton"
-                        visible: !!xrSettings.item
-                        text: xrSettings.item ? qsTr("XR frame pacing · %1").arg(xrSettings.item.effectivePacingLabel) : ""
-                        textAlignment: Text.AlignLeft
-                        onClicked: xrSettings.item.openPacingFor(xrPacingButton)
-                    }
-
                     ConsoleCheckBox {
                         width: parent.width
                         hoverEnabled: true
@@ -1884,15 +1907,6 @@ FocusScope {
             Column {
                 anchors.fill: parent
                 spacing: 0
-
-                ConsoleButton {
-                    id: xrButton
-                    objectName: "steamFrameSettingsButton"
-                    visible: xrSettings.active
-                    text: qsTr("Steam Frame XR settings")
-                    textAlignment: Text.AlignLeft
-                    onClicked: xrSettings.item.openFor(xrButton)
-                }
 
                 ConsoleButton {
                     objectName: "uiFullscreenButton"
@@ -2372,7 +2386,7 @@ FocusScope {
 
         ConsoleSettingsSection {
             id: gamepadSettingsGroupBox
-            readonly property int settingsCategory: 2
+            readonly property int settingsCategory: settingsShell.framePane ? 4 : 2
             visible: settingsShell.indexing || settingsShell.category === settingsCategory
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: Style.px(0, settingsShell.Window.window)
@@ -3083,7 +3097,7 @@ FocusScope {
     }
     Rectangle {
         id: helpPanel
-        visible: !settingsShell.desktopPreferences
+        visible: !settingsShell.framePane && !settingsShell.desktopPreferences
         x: settingsPage.x; width: settingsPage.width
         height: Style.px(112, settingsShell.Window.window)
         anchors.bottom: parent.bottom

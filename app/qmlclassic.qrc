@@ -5,7 +5,7 @@
         <file alias="gui/PcView.qml">gui/classic/PcView.qml</file>
         <file alias="gui/AppView.qml">gui/classic/AppView.qml</file>
         <file alias="gui/SettingsView.qml">gui/classic/SettingsView.qml</file>
-        <file>gui/SteamFrameSettingsDialog.qml</file>
+        <file>gui/SteamFrameSettingsPane.qml</file>
         <file>gui/GameSettingsView.qml</file>
         <file alias="gui/CalibrationButton.qml">gui/classic/CalibrationButton.qml</file>
         <file>gui/CalibrationHostSelection.qml</file>

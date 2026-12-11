@@ -698,8 +698,7 @@
     <message><source>Swap A/B and X/Y in Moonlight menus</source><translation>Scambia A/B e X/Y nei menu di Moonlight</translation></message>
     <message><source>Turn off HDR here to stream with the XR player.</source><translation>Disattiva HDR per avviare lo streaming su Steam Frame.</translation></message>
     <message><source>Turn off YUV 4:4:4 here to stream with the XR player.</source><translation>Disattiva YUV 4:4:4 per avviare lo streaming su Steam Frame.</translation></message>
-    <message><source>XR frame pacing · %1</source><translation>Ritmo frame XR · %1</translation></message>
-    <message><source>Steam Frame XR settings</source><translation>Impostazioni Steam Frame XR</translation></message>
+    <message><source>Menu controls</source><translation>Comandi dei menu</translation></message>
     <message>
         <location filename="../gui/SettingsView.qml" line="13"/>
         <source>Settings</source>
@@ -1548,7 +1547,168 @@
     </message>
 </context>
 <context>
-    <name>SteamFrameSettingsDialog</name>
+    <name>SteamFrameSettingsPane</name>
+    <message><source>Could not save this setting.</source><translation>Impossibile salvare questa impostazione.</translation></message>
+    <message><source>Could not reset %1.</source><translation>Impossibile ripristinare %1.</translation></message>
+    <message><source>No completed XR stream recorded in this profile yet.</source><translation>Questo profilo non ha ancora completato uno streaming XR.</translation></message>
+    <message><source>Unknown</source><translation>Sconosciuto</translation></message>
+    <message><source>Wi-Fi</source><translation>Wi-Fi</translation></message>
+    <message><source>6 GHz adapter</source><translation>Adattatore a 6 GHz</translation></message>
+    <message><source>Ethernet</source><translation>Ethernet</translation></message>
+    <message><source>USB cable</source><translation>Cavo USB</translation></message>
+    <message><source>Unavailable</source><translation>Non disponibile</translation></message>
+    <message><source>Off</source><translation>Disattivato</translation></message>
+    <message><source>Enabled</source><translation>Attivato</translation></message>
+    <message><source>Last stream · %1×%2 at %3 FPS · %4</source><translation>Ultimo streaming · %1×%2 a %3 FPS · %4</translation></message>
+    <message><source> · %1 Mbps</source><translation> · %1 Mbps</translation></message>
+    <message><source>OpenXR recommendation per eye · %1×%2</source><translation>Risoluzione consigliata da OpenXR per occhio · %1×%2</translation></message>
+    <message><source>Valve foveation layer · %1</source><translation>Layer di foveazione Valve · %1</translation></message>
+    <message><source>Eye tracking signal received</source><translation>Segnale di tracciamento oculare ricevuto</translation></message>
+    <message><source>No eye tracking signal recorded</source><translation>Nessun segnale di tracciamento oculare registrato</translation></message>
+    <message><source>Gaze region</source><translation>Zona osservata</translation></message>
+    <message><source>Microphone</source><translation>Microfono</translation></message>
+    <message><source>Gaze region and microphone</source><translation>Zona osservata e microfono</translation></message>
+    <message><source>Negotiated with PC · %1</source><translation>Funzioni concordate con il PC · %1</translation></message>
+    <message><source>Mean network RTT · %1 ms</source><translation>RTT medio della rete · %1 ms</translation></message>
+    <message><source>Decoder input to predicted display · %1 ms (mean)</source><translation>Dall’ingresso nel decoder alla visualizzazione prevista · %1 ms in media</translation></message>
+    <message><source>Unrecoverable FEC reports · %1 · Frames discarded during RFI recovery · %2</source><translation>Segnalazioni di perdite non recuperabili con FEC · %1 · Frame scartati durante il recupero RFI · %2</translation></message>
+    <message><source>Normal</source><translation>Normale</translation></message>
+    <message><source>Video</source><translation>Video</translation></message>
+    <message><source>Resolution, frame rate and base bitrate for this profile. Game overrides take priority.</source><translation>Risoluzione, frequenza dei fotogrammi e bitrate di base per questo profilo. Le impostazioni del singolo gioco hanno la precedenza.</translation></message>
+    <message><source>Match FPS to headset refresh rate</source><translation>Adatta gli FPS alla frequenza di aggiornamento del visore</translation></message>
+    <message><source>Set bitrate by connection</source><translation>Imposta il bitrate per tipo di connessione</translation></message>
+    <message><source>Wi-Fi (Mbps)</source><translation>Wi-Fi (Mbps)</translation></message>
+    <message><source>6 GHz adapter (Mbps)</source><translation>Adattatore a 6 GHz (Mbps)</translation></message>
+    <message><source>USB cable (Mbps)</source><translation>Cavo USB (Mbps)</translation></message>
+    <message><source>Ethernet (Mbps)</source><translation>Ethernet (Mbps)</translation></message>
+    <message><source>Screen</source><translation>Schermo</translation></message>
+    <message><source>These are the starting values for a new game. Saved game layouts and rooms can override placement.</source><translation>Questi sono i valori iniziali per i nuovi giochi. Le stanze e le disposizioni salvate per i singoli giochi possono modificare la posizione dello schermo.</translation></message>
+    <message><source>Width (cm)</source><translation>Larghezza (cm)</translation></message>
+    <message><source>Distance (cm)</source><translation>Distanza (cm)</translation></message>
+    <message><source>Height offset (cm)</source><translation>Spostamento verticale (cm)</translation></message>
+    <message><source>Tilt (°)</source><translation>Inclinazione (°)</translation></message>
+    <message><source>Rotation (°)</source><translation>Rotazione (°)</translation></message>
+    <message><source>Curvature (%)</source><translation>Curvatura (%)</translation></message>
+    <message><source>Lock screen to head</source><translation>Mantieni lo schermo fisso rispetto alla testa</translation></message>
+    <message><source>Follow head movements</source><translation>Segui i movimenti della testa</translation></message>
+    <message><source>Keep apparent size when moving</source><translation>Mantieni le dimensioni apparenti durante lo spostamento</translation></message>
+    <message><source>Remember layout per game</source><translation>Ricorda la disposizione per ogni gioco</translation></message>
+    <message><source>Environment</source><translation>Ambiente</translation></message>
+    <message><source>Choose the surroundings for your next session. You can also switch rooms from the bar below the video.</source><translation>Scegli l’ambiente per la prossima sessione. Puoi cambiare stanza anche dalla barra sotto il video.</translation></message>
+    <message><source>Automatic</source><translation>Automatico</translation></message>
+    <message><source>Passthrough</source><translation>Passthrough</translation></message>
+    <message><source>Black void</source><translation>Sfondo nero</translation></message>
+    <message><source>Home Theater</source><translation>Home Theater</translation></message>
+    <message><source>Grand Cinema</source><translation>Grand Cinema</translation></message>
+    <message><source>Synthwave</source><translation>Synthwave</translation></message>
+    <message><source>Room resolution</source><translation>Risoluzione della stanza</translation></message>
+    <message><source>Low</source><translation>Bassa</translation></message>
+    <message><source>Standard</source><translation>Standard</translation></message>
+    <message><source>High</source><translation>Alta</translation></message>
+    <message><source>Ultra (experimental)</source><translation>Ultra (sperimentale)</translation></message>
+    <message><source>Background dimming (%)</source><translation>Oscuramento dello sfondo (%)</translation></message>
+    <message><source>Light the room from the screen</source><translation>Illumina la stanza con la luce dello schermo</translation></message>
+    <message><source>Screen glow outside rooms</source><translation>Alone dello schermo fuori dalle stanze</translation></message>
+    <message><source>Glow intensity (%)</source><translation>Intensità dell’alone (%)</translation></message>
+    <message><source>Sharpening</source><translation>Nitidezza</translation></message>
+    <message><source>Supersampling</source><translation>Supersampling</translation></message>
+    <message><source>On</source><translation>Attivato</translation></message>
+    <message><source>Brightness</source><translation>Luminosità</translation></message>
+    <message><source>Contrast (%)</source><translation>Contrasto (%)</translation></message>
+    <message><source>Gamma (%)</source><translation>Gamma (%)</translation></message>
+    <message><source>Saturation (%)</source><translation>Saturazione (%)</translation></message>
+    <message><source>Show overlay</source><translation>Mostra sovrimpressione</translation></message>
+    <message><source>Overlay content</source><translation>Contenuto della sovrimpressione</translation></message>
+    <message><source>Full</source><translation>Completo</translation></message>
+    <message><source>Compact</source><translation>Compatto</translation></message>
+    <message><source>Minimal</source><translation>Minimo</translation></message>
+    <message><source>Frame battery and temperatures</source><translation>Batteria e temperature del Frame</translation></message>
+    <message><source>3D video</source><translation>Video 3D</translation></message>
+    <message><source>ZipDepth converts a 2D stream in the headset. Side-by-side and top-bottom require a stereo picture from the PC.</source><translation>ZipDepth converte lo streaming 2D in 3D sul visore. Le modalità affiancata e sovrapposta richiedono un’immagine stereoscopica dal PC.</translation></message>
+    <message><source>This build can display side-by-side or top-bottom video from the PC. Local depth conversion is unavailable.</source><translation>Questa versione può mostrare video dal PC con immagini affiancate o sovrapposte. La conversione 3D sul visore non è disponibile.</translation></message>
+    <message><source>Video source</source><translation>Sorgente video</translation></message>
+    <message><source>Local depth model</source><translation>Modello di profondità locale</translation></message>
+    <message><source>Flat video</source><translation>Video 2D</translation></message>
+    <message><source>Side-by-side</source><translation>Immagini affiancate</translation></message>
+    <message><source>Top-bottom</source><translation>Immagini sovrapposte</translation></message>
+    <message><source>Enable 3D</source><translation>Abilita 3D</translation></message>
+    <message><source>Full resolution per eye</source><translation>Risoluzione piena per occhio</translation></message>
+    <message><source>Depth model</source><translation>Modello di profondità</translation></message>
+    <message><source>ZipDepth Light</source><translation>ZipDepth Light</translation></message>
+    <message><source>ZipDepth Full</source><translation>ZipDepth Full</translation></message>
+    <message><source>MiDaS</source><translation>MiDaS</translation></message>
+    <message><source>Depth maps per second</source><translation>Mappe di profondità al secondo</translation></message>
+    <message><source>Depth (0.1% of width)</source><translation>Profondità (0,1% della larghezza)</translation></message>
+    <message><source>Default</source><translation>Predefinito</translation></message>
+    <message><source>Eye balance (%)</source><translation>Bilanciamento tra gli occhi (%)</translation></message>
+    <message><source>Convergence (%)</source><translation>Convergenza (%)</translation></message>
+    <message><source>Swap left and right eyes</source><translation>Scambia occhio sinistro e destro</translation></message>
+    <message><source>Audio</source><translation>Audio</translation></message>
+    <message><source>Choose the PC audio channels and how sound is played in the headset.</source><translation>Scegli i canali audio del PC e come riprodurre il suono nel visore.</translation></message>
+    <message><source>Virtual surround</source><translation>Surround virtuale</translation></message>
+    <message><source>Frame controllers</source><translation>Controller del Frame</translation></message>
+    <message><source>Each stream starts in pointer mode. Use the shortcut to switch to gamepad mode and back to the XR controls.</source><translation>Ogni streaming inizia in modalità puntatore. Usa la combinazione di tasti per passare alla modalità gamepad e tornare ai comandi XR.</translation></message>
+    <message><source>Physical gamepad button display</source><translation>Mostra i tasti del gamepad fisico</translation></message>
+    <message><source>While in use</source><translation>Durante l’uso</translation></message>
+    <message><source>Gamepad shortcut</source><translation>Combinazione per la modalità gamepad</translation></message>
+    <message><source>Left View + left grip</source><translation>View sinistro + impugnatura sinistra</translation></message>
+    <message><source>Both stick clicks</source><translation>Premi entrambi gli stick</translation></message>
+    <message><source>Both triggers + grips</source><translation>Entrambi i grilletti e le impugnature</translation></message>
+    <message><source>Grip buttons</source><translation>Tasti sulle impugnature</translation></message>
+    <message><source>Bumpers</source><translation>Tasti dorsali</translation></message>
+    <message><source>Disabled</source><translation>Disattivati</translation></message>
+    <message><source>Stick clicks</source><translation>Pressione degli stick</translation></message>
+    <message><source>Swap A/B and X/Y</source><translation>Scambia A/B e X/Y</translation></message>
+    <message><source>Use View as Guide</source><translation>Usa View come tasto Guida</translation></message>
+    <message><source>Gamepad gyroscope</source><translation>Giroscopio del gamepad</translation></message>
+    <message><source>Controller</source><translation>Controller</translation></message>
+    <message><source>Head</source><translation>Testa</translation></message>
+    <message><source>Send gyroscope data</source><translation>Invia i dati del giroscopio</translation></message>
+    <message><source>Always</source><translation>Sempre</translation></message>
+    <message><source>Touch right stick</source><translation>Al tocco dello stick destro</translation></message>
+    <message><source>Rumble strength (%)</source><translation>Intensità della vibrazione (%)</translation></message>
+    <message><source>Rumble distribution</source><translation>Distribuzione della vibrazione</translation></message>
+    <message><source>Both hands</source><translation>Entrambe le mani</translation></message>
+    <message><source>Low left, high right</source><translation>Basse frequenze a sinistra, alte a destra</translation></message>
+    <message><source>Mouse movement</source><translation>Movimento del mouse</translation></message>
+    <message><source>Absolute</source><translation>Assoluto</translation></message>
+    <message><source>Relative</source><translation>Relativo</translation></message>
+    <message><source>Keyboard size</source><translation>Dimensioni della tastiera</translation></message>
+    <message><source>Keyboard layout</source><translation>Layout della tastiera</translation></message>
+    <message><source>Tracking</source><translation>Tracciamento</translation></message>
+    <message><source>Hand and eye tracking depend on the headset runtime and permissions.</source><translation>Il tracciamento delle mani e degli occhi dipende dal software del visore e dalle autorizzazioni concesse.</translation></message>
+    <message><source>Hand tracking and pinch clicks</source><translation>Traccia le mani e fai clic unendo pollice e indice</translation></message>
+    <message><source>Point with eyes when controllers rest</source><translation>Punta con lo sguardo quando i controller sono fermi</translation></message>
+    <message><source>Pointer</source><translation>Puntatore</translation></message>
+    <message><source>Eyes (experimental)</source><translation>Occhi (sperimentale)</translation></message>
+    <message><source>Dwell click delay</source><translation>Ritardo del clic automatico</translation></message>
+    <message><source>600 ms</source><translation>600 ms</translation></message>
+    <message><source>900 ms</source><translation>900 ms</translation></message>
+    <message><source>1200 ms</source><translation>1200 ms</translation></message>
+    <message><source>1500 ms</source><translation>1500 ms</translation></message>
+    <message><source>Dwell action</source><translation>Azione a puntatore fermo</translation></message>
+    <message><source>Click</source><translation>Clic</translation></message>
+    <message><source>Radial menu</source><translation>Menu radiale</translation></message>
+    <message><source>Send head pose to opentrack on the host</source><translation>Invia posizione e orientamento della testa a opentrack sul PC</translation></message>
+    <message><source>opentrack UDP port</source><translation>Porta UDP di opentrack</translation></message>
+    <message><source>Session</source><translation>Sessione</translation></message>
+    <message><source>Removing the headset mutes audio and releases held buttons. The stream stays connected by default and resumes when you put the headset back on. Set a timeout to save battery.</source><translation>Quando togli il visore, l’audio si disattiva e i pulsanti premuti vengono rilasciati. Per impostazione predefinita la connessione resta attiva e lo streaming riprende quando rimetti il visore. Imposta un tempo di disconnessione per risparmiare batteria.</translation></message>
+    <message><source>Headset removed (seconds)</source><translation>Visore rimosso (secondi)</translation></message>
+    <message><source>Never</source><translation>Mai</translation></message>
+    <message><source>No input (minutes)</source><translation>Nessun comando (minuti)</translation></message>
+    <message><source>Connection</source><translation>Connessione</translation></message>
+    <message><source>Home network</source><translation>Rete domestica</translation></message>
+    <message><source>Automatic failover (experimental)</source><translation>Cambio automatico di connessione (sperimentale)</translation></message>
+    <message><source>Interface</source><translation>Interfaccia</translation></message>
+    <message><source>These options affect Moonlight menus. Adjust in-game controls under Frame controllers.</source><translation>Queste opzioni riguardano i menu di Moonlight. Per i comandi di gioco, apri Controller del Frame.</translation></message>
+    <message><source>Advanced</source><translation>Avanzate</translation></message>
+    <message><source>Decoder selection, PC discovery and connection checks.</source><translation>Selezione del decoder, ricerca dei PC e verifica della connessione.</translation></message>
+    <message><source>About</source><translation>Informazioni</translation></message>
+    <message><source>Settings section</source><translation>Sezione delle impostazioni</translation></message>
+    <message><source>Effective frame pacing · %1</source><translation>Ritmo frame effettivo · %1</translation></message>
+    <message><source>Reset XR options</source><translation>Ripristina opzioni XR</translation></message>
+    <message><source>Reset section</source><translation>Ripristina sezione</translation></message>
+    <message><source>Done</source><translation>Fine</translation></message>
     <message><source>Connection and diagnostics</source><translation>Connessione e diagnostica</translation></message>
     <message><source>Automatic picks one connection at a time. Failover can reconnect on another link if video loss persists. Only the last stream summary is saved here, without addresses or gaze coordinates.</source><translation>La modalità automatica usa una connessione alla volta. Se il video continua a interrompersi, il passaggio automatico può usare un’altra connessione. Qui viene salvato solo il riepilogo dell’ultima sessione, senza indirizzi o coordinate dello sguardo.</translation></message>
     <message><source>Pause background Wi-Fi scans during streaming</source><translation>Sospendi le scansioni Wi-Fi in background durante lo streaming</translation></message>

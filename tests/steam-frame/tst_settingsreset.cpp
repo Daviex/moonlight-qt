@@ -77,14 +77,14 @@ private slots:
             import QtQuick.Controls 2.5
             ApplicationWindow {
                 width: 1280; height: 800; visible: true
-                SteamFrameSettingsDialog { id: dialog }
-                function showEditor() { dialog.openFor(null) }
+                SteamFrameSettingsPane { id: dialog; anchors.fill: parent }
+                function showEditor() { dialog.visible = true; dialog.activate() }
             }
         )", QUrl::fromLocalFile(GUI_PATH "/SettingsReset.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
         auto window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
         QVERIFY(window);
-        auto dialog = window->findChild<QObject*>("steamFrameSettingsDialog");
+        auto dialog = window->findChild<QObject*>("steamFrameSettingsPane");
         QVERIFY(dialog);
         auto content = dialog->property("contentItem").value<QQuickItem*>();
         QVERIFY(content);
@@ -92,7 +92,7 @@ private slots:
         auto reset = control(content, "xrResetSection");
         QVERIFY(picker && reset);
         QVERIFY(QMetaObject::invokeMethod(window, "showEditor"));
-        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY(dialog->property("visible").toBool());
 
         // Use the live model so every new row participates, including rows
         // disabled on this machine or conditional on another setting.
@@ -101,7 +101,7 @@ private slots:
         QStringList hiddenScreen = {"screen/size_cm", "screen/size_shape"};
         for (const auto& section : sections) {
             const auto rows = section.toMap().value("rows").toList();
-            QVERIFY(!rows.isEmpty());
+            QVERIFY(!rows.isEmpty() || section.toMap().contains("launcher"));
             for (const auto& spec : rows) {
                 const auto row = spec.toMap();
                 const auto key = row.value("key").toString();
@@ -135,6 +135,10 @@ private slots:
         for (int i = 0; i < sections.size(); ++i) {
             const auto rows = sections[i].toMap().value("rows").toList();
             QVERIFY(picker->setProperty("currentIndex", i));
+            if (rows.isEmpty()) {
+                QVERIFY(!reset->isVisible());
+                continue;
+            }
             checkControls(content, rows, changed);
             QVERIFY(reset->isEnabled() && reset->isVisible());
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
@@ -158,14 +162,14 @@ private slots:
             // A fresh reader must see only this section change. Switching
             // away and back also checks bindings on the existing dialog.
             for (const auto& id : {QString("second"), QString("first")}) {
-                QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+                QVERIFY(dialog->setProperty("visible", false));
                 QTRY_VERIFY(!dialog->property("visible").toBool());
                 profile = id;
                 const auto& values = profile == "first" ? expected : changed;
                 for (auto it = values.cbegin(); it != values.cend(); ++it)
                     QVERIFY2(fresh.getValue(it.key(), defaults[it.key()]) == it.value(), qPrintable(it.key()));
                 QVERIFY(QMetaObject::invokeMethod(window, "showEditor"));
-                QTRY_VERIFY(dialog->property("opened").toBool());
+                QTRY_VERIFY(dialog->property("visible").toBool());
                 checkControls(content, rows, values);
             }
         }

@@ -648,28 +648,67 @@ private slots:
         QTRY_VERIFY(!busy());
         auto* settings = page();
         QCOMPARE(settings->objectName(), QString("Settings"));
-        QTRY_VERIFY(evaluate("xrPacingButton.visible && xrButton.visible", settings).toBool());
+        QTRY_VERIFY(evaluate("framePane && framePane.visible && basicSettingsGroupBox.visible", settings).toBool());
+        QVERIFY(!settings->findChild<QObject*>("steamFrameSettingsButton"));
+        QCOMPARE(evaluate("framePane.sections.length", settings).toInt(), 14);
+        QVERIFY(!evaluate("audioSettingsGroupBox.visible || uiSettingsGroupBox.visible", settings).toBool());
         QVERIFY(evaluate("!vsyncCheck.visible && !fpsComboBox.belowRefresh && !gr10Detector.running", settings).toBool());
         QVERIFY(evaluate("!inputSettingsGroupBox.visible && !steamControllerCheck.visible && !steamControllerMotionCheck.visible", settings).toBool());
         QVERIFY(evaluate("!showPerformanceOverlay.visible && !quitAppAfter.visible", settings).toBool());
-        QVERIFY(evaluate("swapFaceButtonsCheck.visible && uiScaleComboBox.visible && audioComboBox.visible", settings).toBool());
         QCOMPARE(evaluate("decoderComboBox.count", settings).toInt(), 2);
         QVERIFY(evaluate("enableHdr.visible && enableYUV444.visible", settings).toBool());
         evaluate("enableHdr.checked = false; enableHdr.toggled(); enableYUV444.checked = false; enableYUV444.toggled()", settings);
         QTRY_VERIFY(evaluate("!enableHdr.visible && !enableYUV444.visible", settings).toBool());
         QVERIFY(!base()->enableHdr && !base()->enableYUV444);
         QVERIFY(base()->enableVrr && base()->steamControllerDriver);
-        for (const int width : {1280, 900}) {
+        evaluate("framePane.selectSection(1)", settings);
+        QTRY_VERIFY(evaluate("framePane.currentSection.streamingQuality && !basicSettingsGroupBox.visible", settings).toBool());
+        evaluate("framePane.selectSection(6)", settings);
+        QTRY_VERIFY(evaluate("audioComboBox.visible && !uiSettingsGroupBox.visible", settings).toBool());
+        const auto hostAudio = base()->playAudioOnHost;
+        evaluate("framePane.resetSection()", settings);
+        QCOMPARE(base()->playAudioOnHost, hostAudio);
+        evaluate("framePane.selectSection(12)", settings);
+        QTRY_VERIFY(evaluate("swapFaceButtonsCheck.visible && uiScaleComboBox.visible && !audioComboBox.visible", settings).toBool());
+        evaluate("framePane.selectSection(0)", settings);
+        for (const int width : {1280, 680}) {
             m_Window->resize(width, 800);
-            QTRY_COMPARE(settings->property("singleColumn").toBool(), width < 1100);
-            QTRY_VERIFY(evaluate("uiSettingsGroupBox.height > 0 && uiSettingsGroupBox.width > 0", settings).toBool());
+            QTRY_COMPARE(evaluate("framePane.wide", settings).toBool(), width >= 1100);
+            QTRY_VERIFY(evaluate("basicSettingsGroupBox.height > 0 && basicSettingsGroupBox.width > 0", settings).toBool());
             const auto screenshots = qEnvironmentVariable("MOONLIGHT_UI_SCALE_SCREENSHOTS");
             if (!screenshots.isEmpty()) {
                 QVERIFY(QDir().mkpath(screenshots));
                 QTest::qWait(180);
-                QVERIFY(m_Window->grabWindow().save(QDir(screenshots).filePath(QString("frame-%1.png").arg(width))));
+                for (const int section : {0, 1, 2, 6, 12}) {
+                    evaluate(QString("framePane.selectSection(%1)").arg(section), settings);
+                    QTest::qWait(120);
+                    QVERIFY(m_Window->grabWindow().save(QDir(screenshots).filePath(QString("frame-%1-%2.png").arg(width).arg(section))));
+                }
+                evaluate("framePane.selectSection(0)", settings);
             }
         }
+        m_Window->resize(1280, 720);
+        base()->setUiScale(200);
+        auto* compact = settings->findChild<QQuickItem*>("xrCompactPicker");
+        QVERIFY(compact);
+        QTRY_VERIFY(compact->isVisible());
+        auto* popup = compact->property("popup").value<QObject*>();
+        QVERIFY(popup && QMetaObject::invokeMethod(popup, "open"));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        const auto popupHeight = popup->property("height").toReal() * popup->property("scale").toReal();
+        QVERIFY(popupHeight > 0 && popupHeight <= m_Window->height());
+        QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        base()->setUiScale(100);
+        evaluate("framePane.selectSection(12)", settings);
+        const bool originalSwap = base()->swapFaceButtons;
+        evaluate("swapFaceButtonsCheck.checked = !swapFaceButtonsCheck.checked; swapFaceButtonsCheck.toggled()", settings);
+        QCOMPARE(base()->swapFaceButtons, !originalSwap);
+        auto* done = settings->findChild<QQuickItem*>("frameSettingsDone");
+        QVERIFY(done && done->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(done, "clicked"));
+        QTRY_VERIFY(!busy() && page()->objectName() != "Settings");
+        QCOMPARE(base()->swapFaceButtons, !originalSwap);
     }
 
     void qmlFrameControlChoices() {

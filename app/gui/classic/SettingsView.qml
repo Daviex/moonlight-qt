@@ -38,21 +38,33 @@ Flickable {
     readonly property bool frameLauncher: SystemProperties.steamFrameSession === true
     property var frameControlOptions: []
     property bool manageLifecycle: true
+    readonly property var framePane: xrSettings.item
+    function showGroup(category) { return !framePane || framePane.launcherCategory === category }
     Loader {
         id: xrSettings
-        active: SystemProperties.steamFrameSession && !settingsPage.gameMode
-        source: "SteamFrameSettingsDialog.qml"
+        parent: settingsPage
+        anchors.fill: parent
+        active: settingsPage.frameLauncher && !settingsPage.gameMode
+        focus: active
+        source: "SteamFrameSettingsPane.qml"
+        onLoaded: item.activate()
+        Connections {
+            target: xrSettings.item
+            function onDone() { window.goBack() }
+        }
     }
-    readonly property bool singleColumn: width < 1100
+    readonly property bool singleColumn: !!framePane || width < 1100
+    interactive: !framePane
 
     signal languageChanged()
 
     boundsBehavior: Flickable.OvershootBounds
 
     contentWidth: width
-    contentHeight: singleColumn ? settingsColumn1.height + settingsColumn2.height : Math.max(settingsColumn1.height, settingsColumn2.height)
+    contentHeight: framePane ? height : singleColumn ? settingsColumn1.height + settingsColumn2.height : Math.max(settingsColumn1.height, settingsColumn2.height)
 
     ScrollBar.vertical: ScrollBar {
+        visible: !settingsPage.framePane
         anchors {
             left: parent.right
             leftMargin: -10
@@ -84,6 +96,7 @@ Flickable {
     onContentHeightChanged: Qt.callLater(ensureFocusedControlVisible)
 
     function ensureFocusedControlVisible() {
+        if (framePane) return
         var item = Window.activeFocusItem
         if (item) {
             // Ignore non-child elements like the toolbar buttons
@@ -111,6 +124,7 @@ Flickable {
     }
 
     function activate() {
+        if (framePane) { framePane.focusSections(); return }
         // This enables Tab and BackTab based navigation rather than arrow keys.
         // It is required to shift focus between controls on the settings page.
         SdlGamepadKeyNavigation.setUiNavMode(true)
@@ -138,16 +152,18 @@ Flickable {
     }
 
     Column {
-        padding: 10
+        padding: settingsPage.framePane ? 0 : 10
         id: settingsColumn1
-        width: settingsPage.singleColumn ? settingsPage.width : settingsPage.width / 2
+        parent: settingsPage.framePane ? settingsPage.framePane.launcherSlot : settingsPage.contentItem
+        width: settingsPage.framePane ? parent.width : settingsPage.singleColumn ? settingsPage.width : settingsPage.width / 2
         spacing: 15
 
         GroupBox {
             id: basicSettingsGroupBox
+            visible: settingsPage.showGroup(0)
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + (settingsPage.frameLauncher ? qsTr("Video") : qsTr("Basic Settings")) + "</font>"
+            title: settingsPage.framePane ? "" : "<font color=\"skyblue\">" + (settingsPage.frameLauncher ? qsTr("Video") : qsTr("Basic Settings")) + "</font>"
             font.pointSize: 12
 
             Column {
@@ -1852,14 +1868,6 @@ Flickable {
                                       qsTr("Off follows host timestamps with VRR and hands each frame to the compositor as soon as it is ready on fixed refresh.")
                     }
 
-                    Button {
-                        id: xrPacingButton
-                        objectName: "xrPacingButton"
-                        visible: !!xrSettings.item
-                        text: xrSettings.item ? qsTr("XR frame pacing · %1").arg(xrSettings.item.effectivePacingLabel) : ""
-                        onClicked: xrSettings.item.openPacingFor(xrPacingButton)
-                    }
-
                     CheckBox {
                         hoverEnabled: true
                         objectName: "belowRefreshPreset"
@@ -2052,9 +2060,10 @@ Flickable {
         GroupBox {
 
             id: audioSettingsGroupBox
+            visible: settingsPage.showGroup(1)
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Audio Settings") + "</font>"
+            title: settingsPage.framePane ? "" : "<font color=\"skyblue\">" + qsTr("Audio Settings") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -2145,9 +2154,10 @@ Flickable {
 
         GroupBox {
             id: hostSettingsGroupBox
+            visible: settingsPage.showGroup(3)
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Host Settings") + "</font>"
+            title: settingsPage.framePane ? "" : "<font color=\"skyblue\">" + qsTr("Host Settings") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -2186,24 +2196,15 @@ Flickable {
 
         GroupBox {
             id: uiSettingsGroupBox
-            parent: settingsPage.frameLauncher ? frameInterfaceSlot : settingsColumn1
-            visible: !settingsPage.frameLauncher || !gameMode
+            visible: (!settingsPage.frameLauncher || !gameMode) && settingsPage.showGroup(4)
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("UI Settings") + "</font>"
+            title: settingsPage.framePane ? "" : "<font color=\"skyblue\">" + qsTr("UI Settings") + "</font>"
             font.pointSize: 12
 
             Column {
                 anchors.fill: parent
                 spacing: 5
-
-                Button {
-                    id: xrButton
-                    objectName: "steamFrameSettingsButton"
-                    visible: xrSettings.active
-                    text: qsTr("Steam Frame XR settings")
-                    onClicked: xrSettings.item.openFor(xrButton)
-                }
 
                 Label {
                     width: parent.width
@@ -2399,10 +2400,7 @@ Flickable {
                 AutoResizingComboBox {
                     // ignore setting the index at first, and actually set it when the component is loaded
                     Component.onCompleted: {
-                        if (!visible) {
-                            // Do nothing if the control won't even be visible
-                            return
-                        }
+                        if (settingsPage.gameMode || !SystemProperties.hasDesktopEnvironment) return
 
                         var saved_uidisplaymode = preferences.uiDisplayMode
                         currentIndex = 0
@@ -2547,21 +2545,14 @@ Flickable {
     }
 
     Column {
-        padding: 10
-        rightPadding: 20
+        padding: settingsPage.framePane ? 0 : 10
+        rightPadding: settingsPage.framePane ? 0 : 20
         x: settingsPage.singleColumn ? 0 : settingsColumn1.width
-        y: settingsPage.singleColumn ? settingsColumn1.height : 0
+        y: settingsPage.framePane ? 0 : settingsPage.singleColumn ? settingsColumn1.height : 0
         id: settingsColumn2
-        width: settingsPage.singleColumn ? settingsPage.width : settingsPage.width / 2
+        parent: settingsPage.framePane ? settingsPage.framePane.launcherSlot : settingsPage.contentItem
+        width: settingsPage.framePane ? parent.width : settingsPage.singleColumn ? settingsPage.width : settingsPage.width / 2
         spacing: 15
-
-        // Keep stream settings on the left and launcher controls on the right.
-        // On narrow windows the same groups form one continuous column.
-        Column {
-            id: frameInterfaceSlot
-            visible: settingsPage.frameLauncher && !gameMode
-            width: parent.width - parent.leftPadding - parent.rightPadding
-        }
 
         GroupBox {
             id: inputSettingsGroupBox
@@ -2715,9 +2706,10 @@ Flickable {
 
         GroupBox {
             id: gamepadSettingsGroupBox
+            visible: settingsPage.showGroup(4)
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Gamepad Settings") + "</font>"
+            title: settingsPage.framePane ? qsTr("Menu controls") : "<font color=\"skyblue\">" + qsTr("Gamepad Settings") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -3164,9 +3156,10 @@ Flickable {
 
         GroupBox {
             id: advancedSettingsGroupBox
+            visible: settingsPage.showGroup(6)
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Advanced Settings") + "</font>"
+            title: settingsPage.framePane ? "" : "<font color=\"skyblue\">" + qsTr("Advanced Settings") + "</font>"
             font.pointSize: 12
 
             Column {
