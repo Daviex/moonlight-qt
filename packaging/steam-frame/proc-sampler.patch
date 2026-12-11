@@ -55,7 +55,7 @@ index adec46f..59e8c39 100644
      const char* prioEnv = getenv("MLXR_VIDEO_PRIORITY");
      g_videoPrio = mlxr_prio_mode_parse(prioEnv, MLXR_PRIO_NICE);
 diff --git a/xr/xr_session.c b/xr/xr_session.c
-index 075994c..5873396 100644
+index 075994c..864d018 100644
 --- a/xr/xr_session.c
 +++ b/xr/xr_session.c
 @@ -32,4 +32,5 @@
@@ -68,29 +68,23 @@ index 075994c..5873396 100644
      pthread_mutex_unlock(&g_reqLock);
 
 +    xrProcStart(gpuByDeviceLine);
-+    int procRequested = 0;
++    xrProcRequest(4900);
      double start = nowNs() / 1e9, lastStats = start;
      uint64_t frames = 0, framesWindow = 0, videoWindow = 0, videoFrames = 0;
-@@ -3564,5 +3567,11 @@ int xr_app_run(const XrAppConfig* cfg) {
-
-         double t = nowNs() / 1e9;
-+        // Prefetch the procfs walks once per window. Never wait for a late sample.
-+        if (!procRequested && t - lastStats >= 4.9 && t - lastStats < 5.0) {
-+            xrProcRequest();
-+            procRequested = 1;
-+        }
-         if (t - lastStats >= 5.0) {
-+            procRequested = 0;
-             char extra[512] = "";
-             if (cfg->hooks.stats) cfg->hooks.stats(cfg->hooks.user, extra, sizeof(extra));
-@@ -3588,5 +3597,5 @@ int xr_app_run(const XrAppConfig* cfg) {
+@@ -3588,5 +3591,5 @@ int xr_app_run(const XrAppConfig* cfg) {
              xrRoomTakeCounts(&roomDrawn, &roomStale);
              char byDevice[256];
 -            gpuByDeviceLine(byDevice, sizeof(byDevice), t - lastStats);
 +            xrProcGpu(byDevice, sizeof(byDevice));
              LOGEV("xr: timing: xrEndFrame %.2f ms avg (max %.2f) over %llu frames; room drawn on %d, kept an older "
                    "image on %d; GPU by device in this process: %s",
-@@ -3723,4 +3732,5 @@ int xr_app_run(const XrAppConfig* cfg) {
+@@ -3711,4 +3714,5 @@ int xr_app_run(const XrAppConfig* cfg) {
+             framesWindow = videoWindow = 0;
+             lastStats = t;
++            xrProcRequest(4900);
+         }
+     }
+@@ -3723,4 +3727,5 @@ int xr_app_run(const XrAppConfig* cfg) {
 
  fail:;
 +    xrProcStop();

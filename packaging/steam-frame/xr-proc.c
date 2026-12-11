@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Poll /proc away from xrWaitFrame. A late reading is less useful than an
 // explicit gap, especially when comparing receive drops to a loss burst.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "xr-proc.h"
 #include "netdiag.h"
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +18,7 @@ static pthread_t thread;
 static void (*gpuReader)(char*, size_t, double);
 static int running, quit, pending, ready;
 static unsigned generation;
+static struct timespec due;
 static char iface[16], gpu[256];
 static mlxr_rx_misc previous, sampled;
 static double sampledAt;
@@ -31,10 +36,16 @@ static void* pollCounters(void* unused) {
     while (!quit) {
         while (!pending && !quit) pthread_cond_wait(&wake, &lock);
         if (quit) break;
+        // Arm at the start of the window. An idle headset may have no render
+        // tick at all in the last 100 ms before the next diagnostics line.
+        const struct timespec deadline = due;
+        int rc = pthread_cond_clockwait(&wake, &lock, CLOCK_MONOTONIC, &deadline);
+        if (!rc) continue; // stop, rearm or a spurious wake
+        pending = 0;
+        if (rc != ETIMEDOUT) continue;
         unsigned request = generation;
         char device[sizeof(iface)];
         memcpy(device, iface, sizeof(device));
-        pending = 0;
         pthread_mutex_unlock(&lock);
 
         // Keep filesystem I/O and driver calls outside the lock.
@@ -70,15 +81,19 @@ void xrProcNetwork(const char* ifname) {
     mlxr_rx_misc_read("/proc", ifname, &baseline);
     pthread_mutex_lock(&lock);
     ++generation;
-    pending = ready = 0;
+    ready = 0; // keep the next scheduled poll, now with the new interface
     snprintf(iface, sizeof(iface), "%s", ifname);
     previous = baseline;
     pthread_mutex_unlock(&lock);
 }
 
-void xrProcRequest(void) {
+void xrProcRequest(unsigned delayMs) {
     if (!running) return;
     pthread_mutex_lock(&lock);
+    clock_gettime(CLOCK_MONOTONIC, &due);
+    due.tv_nsec += (delayMs % 1000) * 1000000L;
+    due.tv_sec += delayMs / 1000 + due.tv_nsec / 1000000000L;
+    due.tv_nsec %= 1000000000L;
     ++generation;
     ready = 0;
     pending = 1;

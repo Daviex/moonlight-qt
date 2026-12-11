@@ -190,8 +190,9 @@ to omit HDR tone mapping and wide-gamut conversion. The general pipeline
 remains the fallback and handles HDR, BT.2020 SDR and unknown color flags.
 This keeps the range, chroma, dither and gaze controls in the same shader.
 
-The five-second XR diagnostic window requests GPU client and receive-drop
-samples about 100 ms before it closes. A worker walks procfs outside the
+Each five-second XR diagnostic window arms a monotonic timer on the worker
+at the start. It samples GPU client and receive-drop counters after 4.9 s
+even if there is no render tick near the deadline. It walks procfs outside the
 presentation thread and publishes both results under a short lock. Late
 readings, samples older than 250 ms and results from a previous connection
 are discarded. A missing receive sample also invalidates the delta baseline.

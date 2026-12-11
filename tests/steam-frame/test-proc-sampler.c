@@ -43,7 +43,7 @@ int main(void) {
     xrProcRx(text, sizeof(text));
     assert(!strcmp(text, "wlan0 +1"));
     xrProcStart(readGpu);
-    xrProcRequest();
+    xrProcRequest(0);
     pthread_mutex_lock(&gate);
     while (!entered) pthread_cond_wait(&cv, &gate);
     // The presenter must finish even while the worker is blocked in a driver.
@@ -58,14 +58,14 @@ int main(void) {
     usleep(30000);
     xrProcGpu(text, sizeof(text));
     assert(!strcmp(text, "unavailable"));
+    xrProcRequest(40);
     xrProcNetwork("usb0");
-    xrProcRequest();
-    usleep(30000);
+    usleep(80000);
     xrProcGpu(text, sizeof(text));
     assert(!strcmp(text, "gpu"));
     xrProcRx(text, sizeof(text));
     assert(!strcmp(text, "usb0 +1"));
-    xrProcRequest();
+    xrProcRequest(0);
     usleep(300000);
     xrProcGpu(text, sizeof(text));
     assert(!strcmp(text, "unavailable"));
@@ -73,6 +73,8 @@ int main(void) {
     xrProcStart(readGpu);
     xrProcGpu(text, sizeof(text));
     assert(!strcmp(text, "unavailable"));
+    xrProcRequest(10000);
+    usleep(10000);
     xrProcStop();
-    puts("PASS: delayed GPU, network switch, late sample, restart, flat mode");
+    puts("PASS: delayed GPU, network switch, scheduled poll, late sample, restart, cancellation, flat mode");
 }

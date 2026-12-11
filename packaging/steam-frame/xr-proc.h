@@ -6,7 +6,7 @@
 // All other calls come from the single active presenter.
 void xrProcNetwork(const char* ifname);
 void xrProcStart(void (*readGpu)(char*, size_t, double));
-void xrProcRequest(void);
+void xrProcRequest(unsigned delayMs);
 void xrProcGpu(char* text, size_t size);
 void xrProcRx(char* text, size_t size);
 void xrProcStop(void);

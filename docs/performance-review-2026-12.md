@@ -10,7 +10,7 @@ Frame launcher, while its native player owns the Vulkan and OpenXR work.
 | --- | ---: | ---: | --- |
 | Frame, projected 1440p | 2.054 ms | 1.293 ms | GPU warp and mip generation |
 | Frame, flat 1440p | 4.182 ms | 3.262 ms | GPU warp and Quality supersampling to 1120×630 |
-| Frame, kernel diagnostics | 1,073 µs | 4.7 µs | Median time on the presenter for one five-second sample |
+| Frame, kernel diagnostics | 1,115 µs | 4.2 µs | Median time on the presenter for one five-second sample |
 | Qt, 1,000 sorted titles | 266.68 ms | 0.022 ms | Populating the visible model from an existing catalogue |
 | Qt, 1,000 titles in reverse order | 3.14 ms | 0.36 ms | Merging an unchanged host poll with local flags |
 | Qt, 250 saved game layouts | 0.82 ms | 0.16 ms | Reading ten picture settings from a warm profile |
@@ -34,9 +34,9 @@ the original mip chain against a single level.
 
 The diagnostic benchmark invoked the player's GPU-client and receive-counter
 readers on the headset with 200 synthetic open files and eight UDP sockets.
-Over 201 samples, p99 on the calling thread fell from 4,065 µs to 13 µs.
+Over 201 samples, p99 on the calling thread fell from 3,818 µs to 6.7 µs.
 The worker still performs the scans. It sampled 30 ms ahead in the benchmark
-and missed no deadlines. Production requests the sample about 100 ms ahead.
+and missed no deadlines. Production schedules the sample 100 ms ahead.
 The stream's loss recovery and the thermal guard keep their own timing.
 Run `tests/steam-frame/test-proc-sampler.c` with `xr-proc.c`, the player's
 backend headers and pthreads to exercise a blocked worker, reconnect,
