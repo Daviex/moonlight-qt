@@ -32,6 +32,8 @@ FocusScope {
         source: "SteamFrameSettingsPane.qml"
         onLoaded: {
             item.consoleLayout = true
+            item.helpAvailable = Qt.binding(function() { return settingsShell.optionsAvailable })
+            item.swapFaceButtons = Qt.binding(function() { return settingsShell.preferences.swapFaceButtons })
             settingsShell.category = item.launcherCategory
             item.activate()
         }

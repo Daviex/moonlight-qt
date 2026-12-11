@@ -112,7 +112,12 @@ In **Settings → 3D video**, enable 3D to try local conversion. It starts off. 
 
 Open **Settings** in the launcher. Wide windows show the
 sections down the left side. Compact windows use the selector at the top.
-Use Page Up and Page Down to switch sections and Tab to enter the controls.
+Use **LB / RB** to switch categories from anywhere on the page. In the
+category list, **↑ / ↓** moves the highlight and **A** enters the controls.
+Use **B** to return to the categories, then **B** again to leave Settings.
+The hints at the bottom follow the controller layout and the profile's A/B swap.
+With a keyboard, use Page Up / Page Down, Enter or Tab, and Escape.
+With the pointer, click a category or open the compact selector directly.
 Use **Interface** for the menu language, UI scale and launcher button layout.
 Choose **Done** to return to the launcher.
 

@@ -4,6 +4,7 @@ import QtQuick.Layouts 1.3
 import QtQuick.Window 2.2
 import SdlGamepadKeyNavigation 1.0
 import SteamFrameSettings 1.0
+import "ControllerLabels.js" as ControllerLabels
 
 // Shared by the two launcher layouts. The caller supplies its existing Qt
 // controls in launcherSlot so native preferences and XR resets stay separate.
@@ -19,6 +20,15 @@ Pane {
     readonly property int launcherCategory: currentSection.launcher === undefined ? -1 : currentSection.launcher
     readonly property int sectionIndex: sectionPicker.currentIndex
     property bool consoleLayout: false
+    property bool helpAvailable: false
+    property bool swapFaceButtons: false
+    readonly property bool keyboard: SdlGamepadKeyNavigation.inputMethod === "keyboard"
+    readonly property string confirmKey: keyboard ? (selecting ? qsTr("Enter") : qsTr("Space"))
+        : ControllerLabels.label("confirm", SdlGamepadKeyNavigation.controllerFamily, swapFaceButtons)
+    readonly property string backKey: keyboard ? "Esc"
+        : ControllerLabels.label("back", SdlGamepadKeyNavigation.controllerFamily, swapFaceButtons)
+    readonly property string sectionKeys: keyboard ? "PgUp / PgDn"
+        : ControllerLabels.label("sections", SdlGamepadKeyNavigation.controllerFamily, swapFaceButtons)
     signal done()
     signal enterLauncher()
     padding: Math.min(20, Math.round(unit * 0.8))
@@ -36,15 +46,38 @@ Pane {
         focusSections()
     }
     function focusSections() {
-        sectionPicker.forceActiveFocus(Qt.TabFocusReason)
+        var picker = wide ? categories : compactPicker
+        picker.forceActiveFocus(Qt.TabFocusReason)
+        updateNavigation()
     }
     function selectSection(index) {
         if (index >= 0 && index < sections.length) sectionPicker.currentIndex = index
         focusSections()
     }
     function enterSection() {
-        if (consoleLayout && launcherCategory >= 0) enterLauncher()
-        else (wide ? categories : compactPicker).nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+        if (launcherCategory < 0) focusAfterLauncher()
+        else if (consoleLayout) enterLauncher()
+        else launcherFields.nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+    }
+    function handleSectionKey(event) {
+        // SDL can still be sending Tab/Backtab while focus is returning from
+        // an editor. A direction should never confirm a category.
+        var controller = SdlGamepadKeyNavigation.inputMethod === "controller"
+        switch (event.key) {
+        case Qt.Key_Up: case Qt.Key_PageUp: changeSection(-1); break
+        case Qt.Key_Down: case Qt.Key_PageDown: changeSection(1); break
+        case Qt.Key_Tab: case Qt.Key_Backtab:
+            if (controller) changeSection(event.key === Qt.Key_Tab ? 1 : -1)
+            else if (event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier)) enterSection()
+            else return
+            break
+        case Qt.Key_Left: case Qt.Key_Right: break
+        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space:
+            if (!event.isAutoRepeat) enterSection()
+            break
+        default: return
+        }
+        event.accepted = true
     }
     function focusAfterLauncher() {
         // Audio and Session continue with player controls after the Qt form.
@@ -78,14 +111,29 @@ Pane {
         return false
     }
     function updateNavigation() {
-        if (activeFocus)
-            SdlGamepadKeyNavigation.setUiNavMode(!selecting && !(consoleLayout && inForm(Window.activeFocusItem)))
+        // The window signal can precede the update of QML's selecting binding.
+        // Read focus directly so the first direction already uses the new mode.
+        var tabNavigation = !sectionPicker.activeFocus && !(consoleLayout && inForm(Window.activeFocusItem))
+        if (activeFocus && SdlGamepadKeyNavigation.currentUiNavMode() !== tabNavigation)
+            SdlGamepadKeyNavigation.setUiNavMode(tabNavigation)
     }
     Window.onActiveFocusItemChanged: {
         var item = Window.activeFocusItem
         if (!activeFocus || !item) return
         updateNavigation()
         if (inForm(item)) Qt.callLater(reveal, item)
+    }
+    // The classic controls normally only underline the current editor.
+    // Give them the same visible focus outline as the category rail.
+    Rectangle {
+        readonly property Item target: pane.Window.activeFocusItem
+        parent: pane.activeFocus && !pane.consoleLayout && pane.inForm(target) ? target : null
+        anchors.fill: parent
+        anchors.margins: -2
+        radius: 5
+        color: "transparent"
+        border.color: "#8fcbff"
+        border.width: 2
     }
     Connections {
         target: SteamFrameSettings
@@ -387,6 +435,7 @@ Pane {
 
     component Selector: ComboBox {
         id: selector
+        property bool sectionSelector: false
         popup.scale: pane.popupScale
         popup.transformOrigin: Item.TopLeft
         // The popup lives on the unscaled window overlay. Keep long category
@@ -397,13 +446,42 @@ Pane {
         popup.background: Rectangle { color: "#242f3c"; radius: 5; border.color: "#586879" }
         popup.onAboutToShow: SdlGamepadKeyNavigation.setUiNavMode(false)
         popup.onAboutToHide: Qt.callLater(pane.updateNavigation)
-        Keys.onLeftPressed: function(event) {
-            event.accepted = !popup.visible
-            if (event.accepted) decrementCurrentIndex()
+        Keys.onPressed: function(event) {
+            if (popup.visible) return
+            if (sectionSelector) pane.handleSectionKey(event)
+            else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+                if (event.key === Qt.Key_Left) decrementCurrentIndex()
+                else incrementCurrentIndex()
+                event.accepted = true
+            }
         }
-        Keys.onRightPressed: function(event) {
-            event.accepted = !popup.visible
-            if (event.accepted) incrementCurrentIndex()
+    }
+
+    component ShortcutHint: Row {
+        id: hint
+        property string key
+        property string caption
+        spacing: 7
+        Accessible.role: Accessible.StaticText
+        Accessible.name: key + " " + caption
+        Rectangle {
+            implicitWidth: Math.max(height, glyph.implicitWidth + 14)
+            implicitHeight: Math.max(25, glyph.implicitHeight + 8)
+            radius: hint.key.length === 1 ? height / 2 : 5
+            color: "#203c55"
+            border.color: "#507693"
+            Label {
+                id: glyph
+                anchors.centerIn: parent
+                text: hint.key
+                font.bold: true
+                color: "#d8efff"
+            }
+        }
+        Label {
+            anchors.verticalCenter: parent.verticalCenter
+            text: hint.caption
+            color: "#d5e0ec"
         }
     }
 
@@ -440,6 +518,7 @@ Pane {
                 Selector {
                     id: compactPicker
                     objectName: "xrCompactPicker"
+                    sectionSelector: true
                     visible: !pane.wide
                     focus: visible
                     anchors.fill: parent
@@ -448,6 +527,14 @@ Pane {
                     textRole: "title"
                     currentIndex: sectionPicker.currentIndex
                     onActivated: sectionPicker.currentIndex = currentIndex
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "transparent"
+                        visible: compactPicker.activeFocus && !compactPicker.popup.visible
+                        radius: 5
+                        border.color: "#8fcbff"
+                        border.width: 2
+                    }
                 }
                 ListView {
                     id: categories
@@ -463,19 +550,17 @@ Pane {
                     Accessible.name: qsTr("Settings section")
                     model: pane.sections
                     currentIndex: sectionPicker.currentIndex
-                    Keys.onUpPressed: pane.changeSection(-1)
-                    Keys.onDownPressed: pane.changeSection(1)
-                    Keys.onRightPressed: pane.enterSection()
-                    Keys.onReturnPressed: pane.enterSection()
-                    Keys.onEnterPressed: pane.enterSection()
-                    Keys.onSpacePressed: pane.enterSection()
-                    Keys.onTabPressed: pane.enterSection()
-                    ScrollBar.vertical: ScrollBar {}
+                    Keys.onPressed: function(event) { pane.handleSectionKey(event) }
+                    ScrollBar.vertical: ScrollBar {
+                        id: categoryScroll
+                        policy: categories.contentHeight > categories.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                    }
                     delegate: ItemDelegate {
                         id: category
-                        width: categories.width - 6
+                        width: categories.width - categoryScroll.implicitWidth - 4
                         height: Math.max(pane.unit * 2.22, contentItem.implicitHeight + 14)
                         focusPolicy: Qt.NoFocus
+                        Keys.onPressed: function(event) { pane.handleSectionKey(event) }
                         highlighted: ListView.isCurrentItem
                         text: modelData.title
                         leftPadding: pane.unit * 0.65
@@ -502,10 +587,7 @@ Pane {
                             verticalAlignment: Text.AlignVCenter
                             font.weight: category.highlighted ? Font.DemiBold : Font.Normal
                         }
-                        onClicked: {
-                            sectionPicker.currentIndex = index
-                            sectionPicker.forceActiveFocus(Qt.MouseFocusReason)
-                        }
+                        onClicked: pane.selectSection(index)
                     }
                 }
             }
@@ -579,8 +661,10 @@ Pane {
                                 Layout.preferredHeight: pane.unit * 2.25
                                 Rectangle {
                                     width: row.width
-                                    height: 1
-                                    color: Qt.alpha(pane.palette.text, 0.11)
+                                    height: field.activeFocus ? row.height : 1
+                                    anchors.verticalCenter: field.activeFocus ? parent.verticalCenter : undefined
+                                    radius: field.activeFocus ? 5 : 0
+                                    color: field.activeFocus ? "#203c55" : Qt.alpha(pane.palette.text, 0.11)
                                 }
                                 Rectangle {
                                     width: 3
@@ -669,30 +753,74 @@ Pane {
             }
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(pane.palette.text, 0.16) }
-        RowLayout {
+        Label {
+            objectName: "xrNextStreamNotice"
+            visible: savedNotice.running
             Layout.fillWidth: true
-            Button {
-                objectName: "xrResetSection"
-                visible: pane.currentSection.rows.length > 0
-                text: pane.launcherCategory >= 0 ? qsTr("Reset XR options") : qsTr("Reset section")
-                onClicked: pane.resetSection()
-            }
-            Label {
-                objectName: "xrNextStreamNotice"
+            color: "#94cdff"
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: savedNotice.running ? qsTr("Saved for the next stream.") : ""
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+            Accessible.ignored: !savedNotice.running
+        }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: hints.implicitWidth + actions.implicitWidth + columnSpacing <= width ? 2 : 1
+            columnSpacing: 12
+            rowSpacing: 2
+            Item {
                 Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                text: savedNotice.running ? qsTr("Saved for the next stream.") : ""
-                Accessible.role: Accessible.AlertMessage
-                Accessible.name: text
-                Accessible.ignored: !savedNotice.running
+                implicitHeight: hints.implicitHeight
+                Row {
+                    id: hints
+                    objectName: "frameNavigationHints"
+                    anchors.verticalCenter: parent.verticalCenter
+                    transformOrigin: Item.Left
+                    scale: Math.min(1, parent.width / Math.max(1, implicitWidth))
+                    spacing: pane.unit * 1.15
+                    readonly property var target: pane.Window.activeFocusItem
+                    readonly property bool adjusts: target instanceof SpinBox || target instanceof Slider
+                    ShortcutHint { key: pane.sectionKeys; caption: qsTr("Category") }
+                    ShortcutHint {
+                        key: pane.keyboard && !pane.selecting ? "Tab" : "↑↓"
+                        caption: pane.selecting ? qsTr("Browse") : qsTr("Move")
+                    }
+                    ShortcutHint {
+                        objectName: "framePrimaryHint"
+                        key: hints.adjusts && !pane.selecting ? "←→" : pane.confirmKey
+                        caption: pane.selecting ? qsTr("Enter category") : hints.adjusts ? qsTr("Adjust")
+                                 : hints.target instanceof ComboBox ? qsTr("Open") : qsTr("Select")
+                    }
+                    ShortcutHint {
+                        objectName: "frameBackHint"
+                        key: pane.backKey
+                        caption: pane.selecting ? qsTr("Back") : qsTr("Categories")
+                    }
+                    ShortcutHint {
+                        visible: pane.helpAvailable && pane.inForm(hints.target)
+                        key: pane.keyboard ? "Menu" : ControllerLabels.label("options", SdlGamepadKeyNavigation.controllerFamily, pane.swapFaceButtons)
+                        caption: qsTr("Help")
+                    }
+                }
             }
-            Button {
-                id: doneButton
-                text: qsTr("Done")
-                highlighted: true
-                objectName: "frameSettingsDone"
-                onClicked: pane.done()
+            RowLayout {
+                id: actions
+                Layout.alignment: Qt.AlignRight
+                Button {
+                    objectName: "xrResetSection"
+                    visible: pane.currentSection.rows.length > 0
+                    text: pane.launcherCategory >= 0 ? qsTr("Reset XR options") : qsTr("Reset section")
+                    onClicked: pane.resetSection()
+                }
+                Button {
+                    id: doneButton
+                    text: qsTr("Done")
+                    highlighted: true
+                    objectName: "frameSettingsDone"
+                    onClicked: pane.done()
+                }
             }
         }
     }

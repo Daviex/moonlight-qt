@@ -6,6 +6,7 @@
         <file alias="gui/AppView.qml">gui/classic/AppView.qml</file>
         <file alias="gui/SettingsView.qml">gui/classic/SettingsView.qml</file>
         <file>gui/SteamFrameSettingsPane.qml</file>
+        <file>gui/ControllerLabels.js</file>
         <file>gui/GameSettingsView.qml</file>
         <file alias="gui/CalibrationButton.qml">gui/classic/CalibrationButton.qml</file>
         <file>gui/CalibrationHostSelection.qml</file>

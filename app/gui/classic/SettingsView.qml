@@ -47,7 +47,10 @@ Flickable {
         active: settingsPage.frameLauncher && !settingsPage.gameMode
         focus: active
         source: "SteamFrameSettingsPane.qml"
-        onLoaded: item.activate()
+        onLoaded: {
+            item.swapFaceButtons = Qt.binding(function() { return settingsPage.preferences.swapFaceButtons })
+            item.activate()
+        }
         Connections {
             target: xrSettings.item
             function onDone() { window.goBack() }

@@ -35,6 +35,9 @@ QtObject {
 
     property bool uiNavMode: false
     property int connectedGamepads: 1
+    property string inputMethod: "controller"
+    property string controllerFamily: "xbox"
+    function currentUiNavMode() { return uiNavMode }
     function enable() {}
     function disable() {}
     function notifyWindowFocus(focused) {}

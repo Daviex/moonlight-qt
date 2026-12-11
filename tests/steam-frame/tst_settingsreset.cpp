@@ -90,7 +90,8 @@ private slots:
         QVERIFY(content);
         auto picker = control(content, "xrSectionPicker");
         auto reset = control(content, "xrResetSection");
-        QVERIFY(picker && reset);
+        auto done = control(content, "frameSettingsDone");
+        QVERIFY(picker && reset && done);
         QVERIFY(QMetaObject::invokeMethod(window, "showEditor"));
         QTRY_VERIFY(dialog->property("visible").toBool());
 
@@ -141,6 +142,10 @@ private slots:
             }
             checkControls(content, rows, changed);
             QVERIFY(reset->isEnabled() && reset->isVisible());
+            // The first XR category adds the reset action to the responsive footer.
+            // Wait for its layout before using the button's screen coordinates.
+            QTRY_VERIFY(reset->width() > 0 && reset->mapToScene(reset->boundingRect().topRight()).x() <=
+                        done->mapToScene(QPointF()).x());
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                               reset->mapToScene(reset->boundingRect().center()).toPoint());
             QVERIFY(dialog->property("errorMessage").toString().isEmpty());

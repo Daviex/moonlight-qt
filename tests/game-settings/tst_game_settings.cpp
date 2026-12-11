@@ -1,5 +1,6 @@
 #include <QtTest>
 #include <QTemporaryDir>
+#include <QTranslator>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlExpression>
@@ -649,6 +650,13 @@ private slots:
         auto* settings = page();
         QCOMPARE(settings->objectName(), QString("Settings"));
         QTRY_VERIFY(evaluate("framePane && framePane.visible && basicSettingsGroupBox.visible", settings).toBool());
+        QTranslator italian;
+        QVERIFY(italian.load(QFINDTESTDATA("../../app/languages/qml_it.qm")));
+        QVERIFY(QCoreApplication::installTranslator(&italian));
+        m_Engine->retranslate();
+        auto* primary = settings->findChild<QQuickItem*>("framePrimaryHint");
+        QVERIFY(primary);
+        QCOMPARE(primary->property("caption").toString(), QString("Entra"));
         QVERIFY(!settings->findChild<QObject*>("steamFrameSettingsButton"));
         QCOMPARE(evaluate("framePane.sections.length", settings).toInt(), 14);
         QVERIFY(!evaluate("audioSettingsGroupBox.visible || uiSettingsGroupBox.visible", settings).toBool());
@@ -675,6 +683,27 @@ private slots:
             m_Window->resize(width, 800);
             QTRY_COMPARE(evaluate("framePane.wide", settings).toBool(), width >= 1100);
             QTRY_VERIFY(evaluate("basicSettingsGroupBox.height > 0 && basicSettingsGroupBox.width > 0", settings).toBool());
+            evaluate("framePane.focusSections()", settings);
+            QTRY_VERIFY(evaluate("framePane.selecting && !SdlGamepadKeyNavigation.uiNavMode", settings).toBool());
+            QTest::keyClick(m_Window.get(), Qt::Key_Right);
+            QVERIFY(evaluate("framePane.selecting && framePane.sectionIndex === 0", settings).toBool());
+            QTest::keyClick(m_Window.get(), Qt::Key_Return);
+            QTRY_VERIFY(evaluate("resolutionComboBox.activeFocus && SdlGamepadKeyNavigation.uiNavMode", settings).toBool());
+            QCOMPARE(primary->property("caption").toString(), QString("Apri"));
+            QTest::keyClick(m_Window.get(), Qt::Key_Tab);
+            QTRY_VERIFY(evaluate("fpsComboBox.activeFocus", settings).toBool());
+            QTest::keyClick(m_Window.get(), Qt::Key_Space);
+            QTRY_VERIFY(evaluate("fpsComboBox.popup.opened && !SdlGamepadKeyNavigation.uiNavMode", settings).toBool());
+            QTest::keyClick(m_Window.get(), Qt::Key_Escape);
+            QTRY_VERIFY(evaluate("!fpsComboBox.popup.visible && fpsComboBox.activeFocus && SdlGamepadKeyNavigation.uiNavMode", settings).toBool());
+            QTest::keyClick(m_Window.get(), Qt::Key_PageDown);
+            QTRY_VERIFY(evaluate("framePane.selecting && framePane.sectionIndex === 1", settings).toBool());
+            QTest::keyClick(m_Window.get(), Qt::Key_Return);
+            QTRY_VERIFY(evaluate("!framePane.selecting && SdlGamepadKeyNavigation.uiNavMode", settings).toBool());
+            QTest::keyClick(m_Window.get(), Qt::Key_Escape);
+            QTRY_VERIFY(evaluate("framePane.selecting", settings).toBool());
+            QTest::keyClick(m_Window.get(), Qt::Key_PageUp);
+            QCOMPARE(evaluate("framePane.sectionIndex", settings).toInt(), 0);
             const auto screenshots = qEnvironmentVariable("MOONLIGHT_UI_SCALE_SCREENSHOTS");
             if (!screenshots.isEmpty()) {
                 QVERIFY(QDir().mkpath(screenshots));
@@ -683,6 +712,11 @@ private slots:
                     evaluate(QString("framePane.selectSection(%1)").arg(section), settings);
                     QTest::qWait(120);
                     QVERIFY(m_Window->grabWindow().save(QDir(screenshots).filePath(QString("frame-%1-%2.png").arg(width).arg(section))));
+                    if (section == 2) {
+                        QTest::keyClick(m_Window.get(), Qt::Key_Return);
+                        QTest::qWait(100);
+                        QVERIFY(m_Window->grabWindow().save(QDir(screenshots).filePath(QString("frame-%1-control.png").arg(width))));
+                    }
                 }
                 evaluate("framePane.selectSection(0)", settings);
             }
@@ -704,8 +738,10 @@ private slots:
         const bool originalSwap = base()->swapFaceButtons;
         evaluate("swapFaceButtonsCheck.checked = !swapFaceButtonsCheck.checked; swapFaceButtonsCheck.toggled()", settings);
         QCOMPARE(base()->swapFaceButtons, !originalSwap);
+        QCOMPARE(evaluate("framePane.confirmKey", settings).toString(), originalSwap ? QString("A") : QString("B"));
         auto* done = settings->findChild<QQuickItem*>("frameSettingsDone");
         QVERIFY(done && done->isVisible());
+        QVERIFY(QCoreApplication::removeTranslator(&italian));
         QVERIFY(QMetaObject::invokeMethod(done, "clicked"));
         QTRY_VERIFY(!busy() && page()->objectName() != "Settings");
         QCOMPARE(base()->swapFaceButtons, !originalSwap);

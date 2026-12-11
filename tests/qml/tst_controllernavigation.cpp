@@ -2453,6 +2453,48 @@ ApplicationWindow {
         QVERIFY(picker);
         QCOMPARE(picker->property("count").toInt(), 15);
         QTRY_COMPARE(settings->property("category").toInt(), 0);
+        auto* primary = root->findChild<QQuickItem*>("framePrimaryHint");
+        auto* back = root->findChild<QQuickItem*>("frameBackHint");
+        QVERIFY(primary && back);
+        navigation->notifyWindowFocus(true);
+        const auto press = [&](Uint8 key) {
+            button(SDL_CONTROLLERBUTTONDOWN, key);
+            button(SDL_CONTROLLERBUTTONUP, key);
+        };
+        const bool originalSwap = prefs->swapFaceButtons;
+        for (const int width : {1280, 640}) {
+            root->resize(width, 720);
+            for (const bool swapped : {false, true}) {
+                QVERIFY(prefs->setProperty("swapFaceButtons", swapped));
+                QVERIFY(QMetaObject::invokeMethod(settings, "focusCategories"));
+                QTRY_VERIFY(picker->hasActiveFocus());
+                press(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+                QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
+                QCOMPARE(primary->property("key").toString(), swapped ? QString("B") : QString("A"));
+                QCOMPARE(back->property("key").toString(), swapped ? QString("A") : QString("B"));
+                press(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+                QTRY_COMPARE(picker->property("currentIndex").toInt(), 2);
+                press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+                press(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+                QCOMPARE(picker->property("currentIndex").toInt(), 2);
+                QVERIFY(picker->hasActiveFocus());
+                press(swapped ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A);
+                auto* first = visualItem(root->contentItem(), "screen/width_cm");
+                QVERIFY(first);
+                QTRY_VERIFY(first->hasActiveFocus());
+                press(swapped ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B);
+                QTRY_VERIFY(picker->hasActiveFocus());
+                press(SDL_CONTROLLER_BUTTON_DPAD_UP);
+                press(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+                QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+                press(swapped ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A);
+                QTRY_VERIFY(!picker->hasActiveFocus());
+                press(swapped ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B);
+                QTRY_VERIFY(picker->hasActiveFocus());
+            }
+        }
+        QVERIFY(prefs->setProperty("swapFaceButtons", originalSwap));
+        root->resize(960, 540);
         picker->forceActiveFocus();
         QTest::keyClick(root, Qt::Key_PageDown);
         QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);

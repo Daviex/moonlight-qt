@@ -12,6 +12,7 @@ import SystemProperties 1.0
 import SdlGamepadKeyNavigation 1.0
 import "PopupFocus.js" as PopupFocus
 import "ConsoleStyle.js" as Style
+import "ControllerLabels.js" as ControllerLabels
 
 ApplicationWindow {
     property bool configChecksStarted: false
@@ -168,13 +169,7 @@ ApplicationWindow {
     function controllerLabel(action) {
         if (!controllerInput && action === "triggers") return "Ctrl+PgUp / PgDn"
         if (!controllerInput) return action === "confirm" ? "Enter" : action === "back" ? "Esc" : action === "options" ? "Menu" : action === "done" ? "Enter" : "PgUp / PgDn"
-        var family = SdlGamepadKeyNavigation.controllerFamily
-        var swapped = StreamingPreferences.swapFaceButtons
-        if (action === "triggers") return family === "playstation" ? "L2 / R2" : family === "nintendo" ? "ZL / ZR" : "LT / RT"
-        if (action === "done") return family === "playstation" ? "R2" : family === "nintendo" ? "ZR" : "RT"
-        if (action === "sections") return family === "playstation" ? "L1 / R1" : family === "nintendo" ? "L / R" : "LB / RB"
-        var labels = family === "playstation" ? ["×", "○", "□", "△"] : family === "nintendo" ? ["B", "A", "Y", "X"] : ["A", "B", "X", "Y"]
-        return action === "confirm" ? labels[swapped ? 1 : 0] : action === "back" ? labels[swapped ? 0 : 1] : labels[swapped ? 3 : 2]
+        return ControllerLabels.label(action, SdlGamepadKeyNavigation.controllerFamily, StreamingPreferences.swapFaceButtons)
     }
 
 
@@ -528,7 +523,9 @@ ApplicationWindow {
         }
     }
     footer: Item {
-        height: visible ? Style.px(56, window) : 0; visible: toolBar.visible && !(stackView.currentItem instanceof SettingsView && stackView.currentItem.desktopPreferences)
+        height: visible ? Style.px(56, window) : 0
+        visible: toolBar.visible && !(stackView.currentItem instanceof SettingsView &&
+                                      (stackView.currentItem.desktopPreferences || stackView.currentItem.framePane))
         RowLayout {
             visible: !window.popupHasFocus()
             anchors.fill: parent; anchors.leftMargin: Style.px(64, window); anchors.rightMargin: Style.px(64, window)

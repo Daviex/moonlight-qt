@@ -1548,6 +1548,18 @@
 </context>
 <context>
     <name>SteamFrameSettingsPane</name>
+    <message><source>Help</source><translation>Aiuto</translation></message>
+    <message><source>Category</source><translation>Categoria</translation></message>
+    <message><source>Categories</source><translation>Categorie</translation></message>
+    <message><source>Browse</source><translation>Scorri</translation></message>
+    <message><source>Move</source><translation>Spostati</translation></message>
+    <message><source>Enter category</source><translation>Entra</translation></message>
+    <message><source>Adjust</source><translation>Regola</translation></message>
+    <message><source>Open</source><translation>Apri</translation></message>
+    <message><source>Select</source><translation>Seleziona</translation></message>
+    <message><source>Back</source><translation>Indietro</translation></message>
+    <message><source>Enter</source><translation>Invio</translation></message>
+    <message><source>Space</source><translation>Spazio</translation></message>
     <message><source>Could not save this setting.</source><translation>Impossibile salvare questa impostazione.</translation></message>
     <message><source>Could not reset %1.</source><translation>Impossibile ripristinare %1.</translation></message>
     <message><source>No completed XR stream recorded in this profile yet.</source><translation>Questo profilo non ha ancora completato uno streaming XR.</translation></message>
