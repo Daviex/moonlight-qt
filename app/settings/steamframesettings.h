@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
+#include <QStringList>
 #include <QVariant>
 
 class StreamingPreferences;
@@ -30,12 +32,17 @@ public:
     Q_INVOKABLE QVariant getValue(const QString& key, const QVariant& fallback) const;
     Q_INVOKABLE bool setValue(const QString& key, const QVariant& value);
     Q_INVOKABLE bool resetValue(const QString& key);
+    Q_INVOKABLE bool resetValues(const QStringList& keys);
 
 signals:
     void settingsChanged();
     void wifiScanServiceAvailableChanged();
 
 private:
+    // Key the read-only index by actual bytes. A profile switch or a native
+    // player writeback can change them without going through this editor.
+    mutable QByteArray m_IndexedIni;
+    mutable QHash<QByteArray, QByteArray> m_Values;
     bool m_WifiScanServiceAvailable = false;
     bool edit(const QString& key, const QByteArray& value);
 };

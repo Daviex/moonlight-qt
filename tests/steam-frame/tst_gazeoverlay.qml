@@ -6,13 +6,43 @@ import SteamFrameSettings 1.0
 import "../../app/gui" as Views
 
 Item {
-    width: 960
-    height: 540
+    width: 1280
+    height: 800
     Button { id: opener }
     Views.SteamFrameSettingsDialog { id: dialog }
     TestCase {
         name: "GazeOverlay"
         when: windowShown
+
+        function test_responsiveNavigation() {
+            dialog.openFor(opener)
+            tryCompare(dialog, "opened", true)
+            var picker = findChild(dialog.contentItem, "xrSectionPicker")
+            var categories = findChild(dialog.contentItem, "xrCategories")
+            var compact = findChild(dialog.contentItem, "xrCompactPicker")
+            picker.currentIndex = 0
+            verify(categories.visible && !compact.visible)
+            dialog.width = 640
+            tryCompare(compact, "visible", true)
+            verify(!categories.visible)
+            picker.forceActiveFocus()
+            keyClick(Qt.Key_PageDown)
+            tryCompare(picker, "currentIndex", 1)
+            compare(categories.currentIndex, 1)
+            compare(compact.currentIndex, 1)
+            keyClick(Qt.Key_Tab)
+            tryCompare(findChild(dialog.contentItem, "vr/environment"), "activeFocus", true)
+            keyClick(Qt.Key_PageUp)
+            tryCompare(picker, "currentIndex", 0)
+            dialog.width = 1240
+            tryCompare(categories, "visible", true)
+            picker.forceActiveFocus()
+            keyClick(Qt.Key_Down)
+            tryCompare(picker, "currentIndex", 1)
+            keyClick(Qt.Key_Tab)
+            tryCompare(findChild(dialog.contentItem, "vr/environment"), "activeFocus", true)
+            dialog.close()
+        }
 
         function test_pauseWifiScans() {
             dialog.openFor(opener)

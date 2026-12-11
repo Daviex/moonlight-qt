@@ -5,8 +5,31 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSet>
 
 namespace {
+const QRegularExpression settingPath(QStringLiteral("\\A[a-z0-9_]+/[a-z0-9_]+\\z"));
+
+template<typename Callback>
+void scanIni(const QList<QByteArray>& lines, Callback visit)
+{
+    QByteArray section;
+    for (int i = 0; i < lines.size(); ++i) {
+        auto line = lines.at(i).trimmed();
+        if (!i && line.startsWith("\xef\xbb\xbf")) line = line.mid(3).trimmed();
+        if (line.startsWith('[')) {
+            const int end = line.indexOf(']');
+            if (end > 0) {
+                section = line.mid(1, end - 1).trimmed().toLower();
+                continue;
+            }
+        }
+        if (section.isEmpty() || section.contains('.')) continue; // player-owned per-game layouts
+        const int equals = line.indexOf('=');
+        if (equals > 0) visit(i, section + '/' + line.left(equals).trimmed().toLower(), line.mid(equals + 1));
+    }
+}
+
 // The player owns this format. Preserve its comments, unknown fields and
 // [screen.<hash>] layouts instead of round-tripping it through Qt's INI codec.
 struct Entry {
@@ -136,10 +159,17 @@ QVariant SteamFrameSettings::getValue(const QString& key, const QVariant& fallba
         if (fallback.userType() == QMetaType::Bool) return stored.toBool();
         return stored.toString();
     }
-    Entry entry(settings.value(configKey).toByteArray(), key);
-    if (entry.matches.isEmpty()) return fallback;
-    const auto& line = entry.lines.at(entry.matches.last());
-    auto value = line.mid(line.indexOf('=') + 1).trimmed().toLower();
+    const auto ini = settings.value(configKey).toByteArray();
+    if (m_IndexedIni != ini) {
+        m_Values.clear();
+        scanIni(ini.split('\n'), [this](int, const QByteArray& path, const QByteArray& raw) {
+            m_Values.insert(path, raw.trimmed().toLower()); // last occurrence wins
+        });
+        m_IndexedIni = ini;
+    }
+    const auto found = m_Values.constFind(key.toLatin1());
+    if (found == m_Values.cend()) return fallback;
+    auto value = found.value();
     if (value.size() >= 2 && value.startsWith('"') && value.endsWith('"'))
         value = value.mid(1, value.size() - 2);
     if (fallback.userType() == QMetaType::Bool) {
@@ -162,26 +192,63 @@ bool SteamFrameSettings::setValue(const QString& key, const QVariant& value)
 
 bool SteamFrameSettings::resetValue(const QString& key)
 {
-    return edit(key, {});
+    return resetValues({key});
+}
+
+bool SteamFrameSettings::resetValues(const QStringList& keys)
+{
+    if (!ProfileManager::hasActiveProfile()) return false;
+    QSet<QByteArray> native;
+    for (const auto& key : keys) {
+        if (!settingPath.match(key).hasMatch()) return false;
+        if (!key.startsWith("launcher/")) native.insert(key.toLatin1());
+    }
+    QSettings settings;
+    ProfileManager::beginProfileSettings(settings);
+    bool changed = false;
+    for (const auto& key : keys) {
+        if (!key.startsWith("launcher/")) continue;
+        const auto path = "steamFrameXR/" + key;
+        if (settings.contains(path)) {
+            settings.remove(path);
+            changed = true;
+        }
+    }
+    if (!native.isEmpty()) {
+        auto lines = settings.value(configKey).toByteArray().split('\n');
+        QList<int> removed;
+        scanIni(lines, [&](int i, const QByteArray& path, const QByteArray&) {
+            if (native.contains(path)) removed.append(i);
+        });
+        if (!removed.isEmpty()) {
+            while (!removed.isEmpty()) lines.removeAt(removed.takeLast());
+            settings.setValue(configKey, lines.join('\n'));
+            changed = true;
+        }
+    }
+    if (!changed) return true;
+    settings.sync();
+    if (settings.status() != QSettings::NoError) return false;
+    emit settingsChanged();
+    return true;
 }
 
 bool SteamFrameSettings::edit(const QString& key, const QByteArray& value)
 {
-    static const QRegularExpression path(QStringLiteral("\\A[a-z0-9_]+/[a-z0-9_]+\\z"));
-    if (!ProfileManager::hasActiveProfile() || !path.match(key).hasMatch()) return false;
+    if (!ProfileManager::hasActiveProfile() || !settingPath.match(key).hasMatch()) return false;
     QSettings settings;
     ProfileManager::beginProfileSettings(settings);
     if (key.startsWith("launcher/")) {
         const auto path = "steamFrameXR/" + key;
-        if (value.isEmpty()) settings.remove(path);
-        else settings.setValue(path, QString::fromLatin1(value));
+        if (settings.value(path).toByteArray() == value) return true;
+        settings.setValue(path, QString::fromLatin1(value));
         settings.sync();
         if (settings.status() != QSettings::NoError) return false;
         emit settingsChanged();
         return true;
     }
     const auto original = settings.value(configKey).toByteArray();
-    const auto row = value.isEmpty() ? QByteArray() : key.section('/', 1).toLatin1() + " = " + value;
+    const auto row = key.section('/', 1).toLatin1() + " = " + value;
     const auto updated = Entry(original, key).replace(key, row);
     if (original == updated) return true;
     settings.setValue(configKey, updated);

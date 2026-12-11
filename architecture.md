@@ -233,6 +233,10 @@ This controls the visible controller meshes independently of input events.
 The Qt XR settings dialog edits individual fields in the active profile's
 `steamFrameXR/configIni`. It preserves native per-game sections. On a normal
 exit the player can replace that snapshot only if the original is unchanged.
+The editor indexes the current INI bytes once for reads. Section resets
+validate every key before changing settings, then sync once and notify the
+view once. Switching profiles or receiving new player settings invalidates
+the index on the next read when the bytes differ.
 The ARM64 bundle links LiteRT and XNNPACK into the player. Stereo starts
 disabled. With local depth enabled the player infers a depth map from the
 decoded picture independently of the host frame rate. Side-by-side and

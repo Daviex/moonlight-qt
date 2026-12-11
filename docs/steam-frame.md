@@ -102,6 +102,17 @@ Automatic offers H.264 and HEVC. With player 1.4.0 it can also offer AV1 when ha
 
 In **Steam Frame XR settings → 3D video**, enable 3D to try local conversion. It starts off. ZipDepth Light is preselected. ZipDepth Full and MiDaS are alternatives. Depth maps per second controls inference independently of stream FPS. Reduce it or disable 3D if the headset gets warm. For a stereo source on the PC, choose side-by-side or top-bottom instead. Models and licenses ship under `app/assets/depth`. The player build verifies the linked XNNPACK delegate.
 
+## Navigating XR settings
+
+Open **Steam Frame XR settings** in the launcher. Wide windows show the
+sections down the left side. Compact windows use the selector at the top.
+Use Page Up and Page Down to switch sections and Tab to enter the controls.
+**Reset section** resets only the current section and keeps saved game layouts.
+The last stream summary appears below the controls in **Connection and diagnostics**.
+
+During a stream, close the gear menu, point at the Stats panel and hold the
+side grip to move it. Release to place it. Recentering returns it to the screen.
+
 ## Pause periodic Wi-Fi scans during streaming
 
 If you play in one spot on a mesh network, try **Steam Frame XR settings → Connection and diagnostics → Pause background Wi-Fi scans during streaming**. It starts off for each profile. Moving between rooms with it enabled may delay switching to a stronger access point. The option applies to the next stream and is independent of the selected connection path.

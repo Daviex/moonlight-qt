@@ -116,6 +116,49 @@ private slots:
         QVERIFY(!editor.setValue("display/glow", false));
     }
 
+    void batchResetAndExternalWriteback() {
+        profile = "batch-reset";
+        SteamFrameSettings editor;
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        const QByteArray layout("[screen.123]\nwidth_cm=603\n# keep this comment\n");
+        settings.setValue(editor.configKey, "\xef\xbb\xbf[Screen]\r\nWIDTH_CM=10\r\nwidth_cm=200\n" + layout);
+        QCOMPARE(editor.getValue("screen/width_cm", 300).toInt(), 200);
+        settings.setValue(editor.configKey, "[screen]\nwidth_cm=4\nwidth_cm=400\n[display]\nstats=\"ON\"\n" + layout);
+        QCOMPARE(editor.getValue("screen/width_cm", 300).toInt(), 400);
+        QVERIFY(editor.getValue("display/stats", false).toBool());
+        QVERIFY(editor.setValue("launcher/pacing", "balanced"));
+        QSignalSpy changes(&editor, &SteamFrameSettings::settingsChanged);
+        QVERIFY(!editor.resetValues({"launcher/pacing", "screen.123/width_cm"}));
+        QCOMPARE(editor.getValue("launcher/pacing", "preset").toString(), QString("balanced"));
+        const QStringList keys = {"screen/width_cm", "display/stats", "launcher/pacing"};
+        QVERIFY(editor.resetValues(keys));
+        QCOMPARE(changes.count(), 1);
+        QCOMPARE(settings.value(editor.configKey).toByteArray(), "[screen]\n[display]\n" + layout);
+        QCOMPARE(editor.getValue("screen/width_cm", 300).toInt(), 300);
+        QCOMPARE(editor.getValue("launcher/pacing", "preset").toString(), QString("preset"));
+        QVERIFY(editor.resetValues(keys));
+        QCOMPARE(changes.count(), 1);
+    }
+
+    void readPictureSection() {
+        profile = "many-layouts";
+        SteamFrameSettings editor;
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        QByteArray ini("[display]\nstats=true\nstats_style=hud\n[vr]\npicture_gamma=110\n");
+        for (int i = 0; i < 250; ++i) {
+            ini += "[screen." + QByteArray::number(i) + "]\nwidth_cm=300\ndistance_cm=250\nheight_cm=0\n";
+        }
+        settings.setValue(editor.configKey, ini);
+        const QStringList keys = {"display/stats", "display/stats_style", "display/gaze_overlay",
+            "display/foveated", "vr/picture_brightness", "vr/picture_contrast", "vr/picture_gamma",
+            "vr/picture_saturation", "display/sharpen", "display/supersample"};
+        QBENCHMARK {
+            for (const auto& key : keys) editor.getValue(key, QString());
+        }
+    }
+
     void configuredPlayerAndPrivateFiles() {
         QProcess child;
         QString error;

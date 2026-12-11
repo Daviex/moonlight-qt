@@ -10,8 +10,10 @@ NavigableDialog {
     parent: Overlay.overlay
     title: qsTr("Steam Frame XR")
     focus: true
-    width: Math.min(38 * metrics.height, parent ? parent.width / scale - 24 : 720)
-    height: Math.min(31 * metrics.height, parent ? parent.height / scale - 24 : 640)
+    readonly property real unit: Math.max(14, metrics.height)
+    readonly property bool wide: availableWidth >= 46 * unit && availableHeight >= 16 * unit
+    width: Math.min(54 * unit, parent ? parent.width / scale - 24 : 720)
+    height: Math.min(32 * unit, parent ? parent.height / scale - 24 : 640)
     property Item opener
     property int revision: 0
     property string errorMessage
@@ -79,19 +81,19 @@ NavigableDialog {
     }
     function resetSection() {
         savedNotice.stop()
-        var changed = false
         var rows = currentSection.rows
+        var previous = {}
         for (var i = 0; i < rows.length; ++i) {
             var spec = rows[i]
-            var previous = read(spec.key, spec.fallback)
-            if (!SteamFrameSettings.resetValue(spec.key)) {
-                errorMessage = qsTr("Could not reset %1.").arg(spec.label)
-                return
-            }
-            if (appliesNextStream(spec.key) && previous !== read(spec.key, spec.fallback)) changed = true
+            if (appliesNextStream(spec.key)) previous[spec.key] = read(spec.key, spec.fallback)
+        }
+        if (!SteamFrameSettings.resetValues(rows.map(function(row) { return row.key }))) {
+            errorMessage = qsTr("Could not reset %1.").arg(currentSection.title)
+            return
         }
         errorMessage = ""
-        if (changed) savedNotice.start()
+        if (rows.some(function(row) { return appliesNextStream(row.key) &&
+                                      previous[row.key] !== read(row.key, row.fallback) })) savedNotice.start()
     }
 
     function toggle(key, label, fallback, available) {
@@ -307,7 +309,7 @@ NavigableDialog {
     readonly property var currentSection: sections[Math.max(0, sectionPicker.currentIndex)]
 
     function reveal(row) {
-        if (row.y < viewport.contentY) viewport.contentY = row.y
+        if (row.y < viewport.contentY || row.height > viewport.height) viewport.contentY = row.y
         else if (row.y + row.height > viewport.contentY + viewport.height)
             viewport.contentY = row.y + row.height - viewport.height
     }
@@ -340,113 +342,230 @@ NavigableDialog {
                 event.accepted = true
             }
         }
-        Selector {
-            id: sectionPicker
-            objectName: "xrSectionPicker"
-            Layout.fillWidth: true
-            Accessible.name: qsTr("Settings section")
-            model: dialog.sections
-            textRole: "title"
-            onCurrentIndexChanged: {
-                savedNotice.stop()
-                if (viewport) viewport.contentY = 0
-            }
-        }
-        Label {
-            objectName: "xrSectionHelp"
-            Layout.fillWidth: true
-            text: dialog.errorMessage || dialog.currentSection.help + (dialog.currentSection.diagnostics ? "\n" +
-                  (SteamFrameSettings.wifiScanServiceAvailable
-                   ? qsTr("Wi-Fi scan service available. Pausing scans may delay roaming between access points.")
-                   : qsTr("Wi-Fi scan service unavailable. Install it once with sudo to use this option.")) : "")
-            wrapMode: Text.Wrap
-            opacity: dialog.errorMessage ? 1 : 0.8
-        }
-        Flickable {
-            id: viewport
-            objectName: "xrSettingsViewport"
+        GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            contentWidth: width
-            contentHeight: fields.height
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { }
-            Column {
-                id: fields
-                width: viewport.width - 12
-                Label {
-                    width: fields.width
-                    objectName: "xrLastStreamSummary"
-                    visible: !!dialog.currentSection.diagnostics
-                    text: visible ? dialog.lastStreamSummary() : ""
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
+            columns: dialog.wide ? 2 : 1
+            columnSpacing: dialog.unit
+            rowSpacing: 8
+            FocusScope {
+                id: sectionPicker
+                objectName: "xrSectionPicker"
+                Layout.fillWidth: !dialog.wide
+                Layout.fillHeight: dialog.wide
+                Layout.preferredWidth: dialog.wide ? 13 * dialog.unit : 0
+                Layout.preferredHeight: dialog.wide ? 0 : compactPicker.implicitHeight
+                readonly property int count: dialog.sections.length
+                property int currentIndex: 0
+                onCurrentIndexChanged: {
+                    savedNotice.stop()
+                    if (viewport) viewport.contentY = 0
                 }
-                Repeater {
-                    model: dialog.currentSection.rows
-                    delegate: RowLayout {
-                        id: row
-                        width: fields.width
-                        spacing: 10
-                        readonly property var spec: modelData
-                        readonly property var saved: dialog.read(spec.key, spec.fallback)
-                        enabled: !spec.available || spec.available()
-                        Label {
-                            Layout.fillWidth: true
-                            text: row.spec.label
-                            wrapMode: Text.Wrap
-                            font.bold: field.activeFocus
+                Selector {
+                    id: compactPicker
+                    objectName: "xrCompactPicker"
+                    visible: !dialog.wide
+                    focus: visible
+                    anchors.fill: parent
+                    Accessible.name: qsTr("Settings section")
+                    model: dialog.sections
+                    textRole: "title"
+                    currentIndex: sectionPicker.currentIndex
+                    onActivated: sectionPicker.currentIndex = currentIndex
+                }
+                ListView {
+                    id: categories
+                    objectName: "xrCategories"
+                    visible: dialog.wide
+                    focus: visible
+                    activeFocusOnTab: true
+                    anchors.fill: parent
+                    clip: true
+                    spacing: 3
+                    boundsBehavior: Flickable.StopAtBounds
+                    keyNavigationEnabled: false
+                    Accessible.name: qsTr("Settings section")
+                    model: dialog.sections
+                    currentIndex: sectionPicker.currentIndex
+                    Keys.onUpPressed: dialog.changeSection(-1)
+                    Keys.onDownPressed: dialog.changeSection(1)
+                    Keys.onLeftPressed: dialog.changeSection(-1)
+                    Keys.onRightPressed: dialog.changeSection(1)
+                    Keys.onReturnPressed: nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: ItemDelegate {
+                        id: category
+                        width: categories.width - 6
+                        height: Math.max(dialog.unit * 2.12, contentItem.implicitHeight + 12)
+                        focusPolicy: Qt.NoFocus
+                        highlighted: ListView.isCurrentItem
+                        text: modelData.title
+                        leftPadding: dialog.unit * 0.65
+                        rightPadding: dialog.unit * 0.35
+                        background: Rectangle {
+                            radius: 5
+                            color: category.highlighted ? Qt.alpha(dialog.palette.highlight, 0.18)
+                                                        : Qt.alpha(dialog.palette.text, category.hovered ? 0.09 : 0.035)
+                            border.color: categories.activeFocus && category.highlighted ? dialog.palette.highlight : "transparent"
+                            border.width: 2
+                            Rectangle {
+                                visible: category.highlighted
+                                color: dialog.palette.highlight
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 4
+                                height: parent.height * 0.6
+                                radius: 2
+                            }
                         }
-                        Loader {
-                            id: field
-                            onActiveFocusChanged: if (activeFocus) dialog.reveal(row)
-                            Layout.preferredWidth: row.width * 0.47
-                            sourceComponent: row.spec.values ? dropdown : typeof row.spec.fallback === "boolean" ? flag : numeric
-                            Component {
-                                id: flag
-                                Switch {
-                                    objectName: row.spec.key
-                                    Accessible.name: row.spec.label
-                                    checked: row.saved
-                                    onToggled: dialog.write(row.spec, checked)
-                                }
-                            }
-                            Component {
-                                id: dropdown
-                                Selector {
-                                    objectName: row.spec.key
-                                    Accessible.name: row.spec.label
-                                    model: row.spec.labels
-                                    currentIndex: row.spec.values.indexOf(row.saved)
-                                    onActivated: dialog.write(row.spec, row.spec.values[currentIndex])
-                                }
-                            }
-                            Component {
-                                id: numeric
-                                SpinBox {
-                                    objectName: row.spec.key
-                                    Accessible.name: row.spec.label
-                                    from: row.spec.minimum
-                                    to: row.spec.maximum
-                                    stepSize: row.spec.step
-                                    editable: to === 65535
-                                    value: row.saved
-                                    textFromValue: function(value, locale) {
-                                        if (row.spec.minimumLabel && value === from) return row.spec.minimumLabel
-                                        if (row.spec.divisor) return (value / row.spec.divisor).toLocaleString(locale, "f", value % row.spec.divisor ? 3 : 0)
-                                        return value.toLocaleString(locale, "f", 0)
-                                    }
-                                    onValueModified: dialog.write(row.spec, value)
-                                    Keys.onLeftPressed: dialog.write(row.spec, Math.max(from, value - stepSize))
-                                    Keys.onRightPressed: dialog.write(row.spec, Math.min(to, value + stepSize))
-                                }
-                            }
+                        contentItem: Label {
+                            text: category.text
+                            wrapMode: Text.Wrap
+                            verticalAlignment: Text.AlignVCenter
+                            font.weight: category.highlighted ? Font.DemiBold : Font.Normal
+                        }
+                        onClicked: {
+                            sectionPicker.currentIndex = index
+                            sectionPicker.forceActiveFocus(Qt.MouseFocusReason)
                         }
                     }
                 }
             }
+            Flickable {
+                id: viewport
+                objectName: "xrSettingsViewport"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: width
+                contentHeight: fields.height
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {
+                    id: scrollBar
+                    policy: viewport.contentHeight > viewport.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                }
+                Column {
+                    id: fields
+                    width: viewport.width - scrollBar.implicitWidth - 5
+                    Label {
+                        visible: dialog.wide
+                        width: fields.width
+                        text: dialog.currentSection.title
+                        wrapMode: Text.Wrap
+                        font.pixelSize: dialog.unit
+                        font.weight: Font.DemiBold
+                        bottomPadding: 6
+                    }
+                    Label {
+                        objectName: "xrSectionHelp"
+                        width: fields.width
+                        text: dialog.errorMessage || dialog.currentSection.help + (dialog.currentSection.diagnostics ? "\n" +
+                              (SteamFrameSettings.wifiScanServiceAvailable
+                               ? qsTr("Wi-Fi scan service available. Pausing scans may delay roaming between access points.")
+                               : qsTr("Wi-Fi scan service unavailable. Install it once with sudo to use this option.")) : "")
+                        wrapMode: Text.Wrap
+                        font.pixelSize: Math.max(14, Math.round(dialog.unit * 0.76))
+                        opacity: dialog.errorMessage ? 1 : 0.8
+                        bottomPadding: dialog.unit * 0.55
+                    }
+                    Repeater {
+                        model: dialog.currentSection.rows
+                        delegate: RowLayout {
+                            id: row
+                            width: fields.width
+                            spacing: 10
+                            Item {
+                                Layout.preferredWidth: 3
+                                Layout.preferredHeight: dialog.unit * 2.25
+                                Rectangle {
+                                    width: row.width
+                                    height: 1
+                                    color: Qt.alpha(dialog.palette.text, 0.11)
+                                }
+                                Rectangle {
+                                    width: 3
+                                    height: parent.height * 0.65
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: dialog.palette.highlight
+                                    visible: field.activeFocus
+                                }
+                            }
+                            readonly property var spec: modelData
+                            readonly property var saved: dialog.read(spec.key, spec.fallback)
+                            enabled: !spec.available || spec.available()
+                            Label {
+                                Layout.fillWidth: true
+                                text: row.spec.label
+                                wrapMode: Text.Wrap
+                                font.bold: field.activeFocus
+                            }
+                            Loader {
+                                id: field
+                                onActiveFocusChanged: if (activeFocus) dialog.reveal(row)
+                                Layout.preferredWidth: row.width * 0.47
+                                sourceComponent: row.spec.values ? dropdown : typeof row.spec.fallback === "boolean" ? flag : numeric
+                                Component {
+                                    id: flag
+                                    Switch {
+                                        objectName: row.spec.key
+                                        Accessible.name: row.spec.label
+                                        checked: row.saved
+                                        onToggled: dialog.write(row.spec, checked)
+                                    }
+                                }
+                                Component {
+                                    id: dropdown
+                                    Selector {
+                                        objectName: row.spec.key
+                                        Accessible.name: row.spec.label
+                                        model: row.spec.labels
+                                        currentIndex: row.spec.values.indexOf(row.saved)
+                                        onActivated: dialog.write(row.spec, row.spec.values[currentIndex])
+                                    }
+                                }
+                                Component {
+                                    id: numeric
+                                    SpinBox {
+                                        objectName: row.spec.key
+                                        Accessible.name: row.spec.label
+                                        from: row.spec.minimum
+                                        to: row.spec.maximum
+                                        stepSize: row.spec.step
+                                        editable: to === 65535
+                                        value: row.saved
+                                        textFromValue: function(value, locale) {
+                                            if (row.spec.minimumLabel && value === from) return row.spec.minimumLabel
+                                            if (row.spec.divisor) return (value / row.spec.divisor).toLocaleString(locale, "f", value % row.spec.divisor ? 3 : 0)
+                                            return value.toLocaleString(locale, "f", 0)
+                                        }
+                                        onValueModified: dialog.write(row.spec, value)
+                                        Keys.onLeftPressed: dialog.write(row.spec, Math.max(from, value - stepSize))
+                                        Keys.onRightPressed: dialog.write(row.spec, Math.min(to, value + stepSize))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        id: summary
+                        width: fields.width
+                        activeFocusOnTab: visible
+                        onActiveFocusChanged: if (activeFocus) dialog.reveal(summary)
+                        objectName: "xrLastStreamSummary"
+                        visible: !!dialog.currentSection.diagnostics
+                        padding: dialog.unit * 0.55
+                        background: Rectangle {
+                            radius: 5
+                            color: Qt.alpha(dialog.palette.highlight, 0.09)
+                            border.color: summary.activeFocus ? dialog.palette.highlight : "transparent"
+                        }
+                        text: visible ? dialog.lastStreamSummary() : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
         }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(dialog.palette.text, 0.16) }
         RowLayout {
             Layout.fillWidth: true
             Button {
@@ -466,6 +585,7 @@ NavigableDialog {
             }
             Button {
                 text: qsTr("Done")
+                highlighted: true
                 onClicked: dialog.accept()
             }
         }

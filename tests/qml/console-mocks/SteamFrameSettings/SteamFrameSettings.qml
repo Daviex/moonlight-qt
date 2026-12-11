@@ -20,4 +20,9 @@ QtObject {
         settingsChanged()
         return true
     }
+    function resetValues(keys) {
+        for (var i = 0; i < keys.length; ++i) delete values[keys[i]]
+        settingsChanged()
+        return true
+    }
 }
