@@ -185,6 +185,10 @@ Only projected screens build the full mip chain. The flat supersampler reads
 level zero, so that target uses one level with a color-write to shader-read
 barrier. Its tap pattern, output resolution and activation threshold are
 unchanged.
+For P010 BT.709 SDR, the warp pipeline uses a Vulkan specialization constant
+to omit HDR tone mapping and wide-gamut conversion. The general pipeline
+remains the fallback and handles HDR, BT.2020 SDR and unknown color flags.
+This keeps the range, chroma, dither and gaze controls in the same shader.
 
 The five-second XR diagnostic window requests GPU client and receive-drop
 samples about 100 ms before it closes. A worker walks procfs outside the

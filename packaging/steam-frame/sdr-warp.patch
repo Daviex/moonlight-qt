@@ -1,0 +1,127 @@
+diff --git a/shaders/passes.c b/shaders/passes.c
+index 95862a5..1e78d27 100644
+--- a/shaders/passes.c
++++ b/shaders/passes.c
+@@ -98,7 +98,7 @@ static const uint32_t kModelTexFrag[] =
+ // stages; each program reads a prefix of it
+ #define PUSH_BYTES 128
+ #define PUSH_STAGES (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
+-#define MAX_PIPES 96 // native (lane hdr10): was 64, room for the 10-bit kind's
++#define MAX_PIPES 100 // includes the optional SDR P010 warp for each target format
+
+ enum { MOD_VERTEX, MOD_WARP, MOD_WARP_NV12, MOD_UPSAMPLE, MOD_UPSAMPLE_NV12, MOD_DOWNSCALE, MOD_DOWNSCALE_NV12,
+        MOD_AMBI, MOD_AMBI_NV12, MOD_OFFSET, MOD_ROOM_V, MOD_ROOM_F, MOD_MODEL_V,
+@@ -135,6 +135,7 @@ struct MlxrPasses {
+     VkImageView whiteView;
+     PipeEntry pipes[MAX_PIPES];
+     int pipeCount;
++    int sdrWarpFailed;
+     // Native (lane gpu-144): a chained pass's rendering left open (MlxrTarget.chain), and the format
+     // of the depth it has (VK_FORMAT_UNDEFINED for none)
+     int open;
+@@ -465,19 +466,23 @@ static int p010Module(int fsNv12) {
+     return -1;
+ }
+
++// Internal pipeline cache key. The video descriptor layout and push block
++// stay P010, including range, dithering and the independent gaze flags.
++enum { WARP_P010_SDR709 = -1 };
++
+ static VkPipeline buildPipeline(MlxrPasses* p, int pass, int kind, VkFormat color, VkFormat depth) {
+     const PassDesc* d = &kPasses[pass];
+     int nv12 = kind == MLXR_VIDEO_NV12 && d->fsNv12 >= 0;
+     VkShaderModule vs = p->mod[d->vs];
+     VkShaderModule fs = p->mod[nv12 ? d->fsNv12 : d->fs];
+     // Native (lane hdr10): the 10-bit kind reads its two planes through the three plane layout (PL_VIDEO)
+-    if (kind == MLXR_VIDEO_P010 && d->fsNv12 >= 0) fs = p->mod[p010Module(d->fsNv12)];
++    if ((kind == MLXR_VIDEO_P010 || kind == WARP_P010_SDR709) && d->fsNv12 >= 0) fs = p->mod[p010Module(d->fsNv12)];
+     int layout = d->layout == PL_VIDEO && nv12 ? PL_VIDEO_NV12 : d->layout;
+     if (!vs || !fs || !p->layout[layout]) return VK_NULL_HANDLE;
+
+-    VkBool32 outLinear = isSrgb(color) ? VK_TRUE : VK_FALSE;
+-    VkSpecializationMapEntry me = {0, 0, sizeof(VkBool32)};
+-    VkSpecializationInfo spec = {1, &me, sizeof(outLinear), &outLinear};
++    VkBool32 flags[] = {isSrgb(color) ? VK_TRUE : VK_FALSE, kind == WARP_P010_SDR709};
++    VkSpecializationMapEntry me[] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}};
++    VkSpecializationInfo spec = {flags[1] ? 2u : 1u, me, sizeof(flags), flags};
+     VkPipelineShaderStageCreateInfo st[2] = {
+         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
+         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main",
+@@ -785,7 +790,13 @@ static void videoHeader(const MlxrVideo* v, float out[8]) {
+ }
+
+ void mlxr_pass_warp(MlxrPasses* p, VkCommandBuffer cmd, const MlxrTarget* t, const MlxrWarpParams* w) {
+-    VkPipeline pipe = pipeline(p, MLXR_PASS_WARP, w->video.kind, t->format, VK_FORMAT_UNDEFINED);
++    VkPipeline pipe = VK_NULL_HANDLE;
++    // Check every picture. The host can switch HDR on and off mid-stream.
++    if (!p->sdrWarpFailed && w->video.kind == MLXR_VIDEO_P010 && !(w->video.colour & ~MLXR_COLOUR_FULL_RANGE)) {
++        pipe = pipeline(p, MLXR_PASS_WARP, WARP_P010_SDR709, t->format, VK_FORMAT_UNDEFINED);
++        if (!pipe) p->sdrWarpFailed = 1;
++    }
++    if (!pipe) pipe = pipeline(p, MLXR_PASS_WARP, w->video.kind, t->format, VK_FORMAT_UNDEFINED);
+     if (!pipe) return;
+     VkPipelineLayout layout = videoLayout(p, &w->video);
+     float pc[32];
+diff --git a/shaders/video.glsl b/shaders/video.glsl
+index d70da8e..8764521 100644
+--- a/shaders/video.glsl
++++ b/shaders/video.glsl
+@@ -35,6 +35,9 @@ vec3 videoAt(vec2 tc) {
+ }
+ #elif VIDEO_NV12 == 2
+ #include "hdr.glsl"
++// The warp can specialize away tone mapping and gamut conversion for
++// BT.709 SDR. Other passes and mixed/HDR inputs keep the general path.
++layout(constant_id = 1) const bool SDR709 = false;
+ layout(set = 0, binding = 0) uniform sampler2D videoY;
+ layout(set = 0, binding = 1) uniform sampler2D videoC;
+ // P010's 16-bit value to the 10-bit code over 1023
+@@ -69,13 +72,13 @@ vec3 videoAt(vec2 tc) {
+         Y = (y * 1023.0 - 64.0) / 876.0;
+         C = (c * 1023.0 - 512.0) / 896.0;
+     }
+-    bool wide = (mode & 2u) != 0u;
++    bool wide = !SDR709 && (mode & 2u) != 0u;
+     float kr = wide ? 0.2627 : 0.2126, kb = wide ? 0.0593 : 0.0722;
+     float r = Y + 2.0 * (1.0 - kr) * C.y;
+     float b = Y + 2.0 * (1.0 - kb) * C.x;
+     float g = (Y - kr * r - kb * b) / (1.0 - kr - kb);
+     vec3 rgb = vec3(r, g, b);
+-    if ((mode & 12u) != 0u) {
++    if (!SDR709 && (mode & 12u) != 0u) {
+         // HDR: to BT.709 nits, into its gamut, then the tone curve, which also keeps every channel within the
+         // screen's white (FramePlayerX's shown())
+         vec3 nits = hdr_nits(rgb, (mode & 4u) != 0u ? 1u : 2u, wide);
+diff --git a/tests/shaders/test_shaders.c b/tests/shaders/test_shaders.c
+index 1b04034..f984a41 100644
+--- a/tests/shaders/test_shaders.c
++++ b/tests/shaders/test_shaders.c
+@@ -757,6 +757,28 @@ static void testP010(void) {
+         note("bars: three-plane vs P010 (codes x 4), dithered: max diff %d/255", m);
+         check(m <= tol, "P010 SDR within %d/255 of the three planes (%d)", tol, m);
+         ppm("p010_bars", ten, W, H);
++        // Keep the pipeline cache hot across SDR/HDR/SDR transitions. An
++        // unknown colour bit forces the generic pipeline, then videoHeader
++        // forwards only the four defined bits to the shader.
++        const uint32_t modes[] = {0, MLXR_COLOUR_PQ, MLXR_COLOUR_HLG, MLXR_COLOUR_BT2020,
++                                  MLXR_COLOUR_BT2020 | MLXR_COLOUR_PQ, MLXR_COLOUR_FULL_RANGE, 0};
++        for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
++            MlxrWarpParams q = warpDefaults(&d.v);
++            q.video.colour = modes[i];
++            q.chromaGuided = 1;
++            q.sharpen = .4f;
++            q.gazeDot = q.gazeRing = 1;
++            q.gazeU = .2f;
++            q.gazeV = q.hostU = q.hostV = .5f;
++            uint8_t* actual = runWarp(&t, &q);
++            q.video.colour |= 16u;
++            uint8_t* generic = runWarp(&t, &q);
++            int diff = maxDiff(actual, generic, (size_t)W * H, 4, NULL);
++            int sdr709 = !(modes[i] & ~MLXR_COLOUR_FULL_RANGE);
++            check(diff <= (sdr709 ? 1 : 0), "P010 colour %u vs general path: %d/255", modes[i], diff);
++            free(actual);
++            free(generic);
++        }
+         // The other video passes take the P010 kind too
+         Target a;
+         targetMake(&a, MLXR_AMBI_TEX, MLXR_AMBI_TEX, UNORM);
