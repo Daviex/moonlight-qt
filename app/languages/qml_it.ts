@@ -694,6 +694,10 @@
 </context>
 <context>
     <name>SettingsView</name>
+    <message><source>Video</source><translation>Video</translation></message>
+    <message><source>Swap A/B and X/Y in Moonlight menus</source><translation>Scambia A/B e X/Y nei menu di Moonlight</translation></message>
+    <message><source>Turn off HDR here to stream with the XR player.</source><translation>Disattiva HDR per avviare lo streaming su Steam Frame.</translation></message>
+    <message><source>Turn off YUV 4:4:4 here to stream with the XR player.</source><translation>Disattiva YUV 4:4:4 per avviare lo streaming su Steam Frame.</translation></message>
     <message><source>XR frame pacing · %1</source><translation>Ritmo frame XR · %1</translation></message>
     <message><source>Steam Frame XR settings</source><translation>Impostazioni Steam Frame XR</translation></message>
     <message>

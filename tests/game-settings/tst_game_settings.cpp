@@ -99,6 +99,7 @@ private slots:
         qmlRegisterUncreatableType<GameStreamingSettings>("GameStreamingSettings", 1, 0, "GameStreamingSettings", "Test factory");
         qmlRegisterType(QUrl("qrc:/navigation-tests/mocks/ComputerModel.qml"), "ComputerModel", 1, 0, "ComputerModel");
         qmlRegisterType(QUrl("qrc:/navigation-tests/mocks/AppModel.qml"), "AppModel", 1, 0, "AppModel");
+        qmlRegisterSingletonType(QUrl("qrc:/navigation-tests/mocks/SteamFrameSettings.qml"), "SteamFrameSettings", 1, 0, "SteamFrameSettings");
     }
 
     void init() {
@@ -632,6 +633,43 @@ private slots:
         QCOMPARE(effective->bitrateKbps, 3000000);
         QCOMPARE(stored().value("fps"), QVariant(120));
         QVERIFY(!stored().contains("bitrate"));
+    }
+
+    void qmlFrameLauncherSettings() {
+        openEditor();
+        evaluate("SystemProperties.steamFrameSession = true");
+        evaluate("stackView.pop()");
+        QTRY_VERIFY(!busy());
+        base()->enableVrr = true;
+        base()->enableHdr = true;
+        base()->enableYUV444 = true;
+        base()->steamControllerDriver = true;
+        evaluate("settingsButton.clicked()");
+        QTRY_VERIFY(!busy());
+        auto* settings = page();
+        QCOMPARE(settings->objectName(), QString("Settings"));
+        QTRY_VERIFY(evaluate("xrPacingButton.visible && xrButton.visible", settings).toBool());
+        QVERIFY(evaluate("!vsyncCheck.visible && !fpsComboBox.belowRefresh && !gr10Detector.running", settings).toBool());
+        QVERIFY(evaluate("!inputSettingsGroupBox.visible && !steamControllerCheck.visible && !steamControllerMotionCheck.visible", settings).toBool());
+        QVERIFY(evaluate("!showPerformanceOverlay.visible && !quitAppAfter.visible", settings).toBool());
+        QVERIFY(evaluate("swapFaceButtonsCheck.visible && uiScaleComboBox.visible && audioComboBox.visible", settings).toBool());
+        QCOMPARE(evaluate("decoderComboBox.count", settings).toInt(), 2);
+        QVERIFY(evaluate("enableHdr.visible && enableYUV444.visible", settings).toBool());
+        evaluate("enableHdr.checked = false; enableHdr.toggled(); enableYUV444.checked = false; enableYUV444.toggled()", settings);
+        QTRY_VERIFY(evaluate("!enableHdr.visible && !enableYUV444.visible", settings).toBool());
+        QVERIFY(!base()->enableHdr && !base()->enableYUV444);
+        QVERIFY(base()->enableVrr && base()->steamControllerDriver);
+        for (const int width : {1280, 900}) {
+            m_Window->resize(width, 800);
+            QTRY_COMPARE(settings->property("singleColumn").toBool(), width < 1100);
+            QTRY_VERIFY(evaluate("uiSettingsGroupBox.height > 0 && uiSettingsGroupBox.width > 0", settings).toBool());
+            const auto screenshots = qEnvironmentVariable("MOONLIGHT_UI_SCALE_SCREENSHOTS");
+            if (!screenshots.isEmpty()) {
+                QVERIFY(QDir().mkpath(screenshots));
+                QTest::qWait(180);
+                QVERIFY(m_Window->grabWindow().save(QDir(screenshots).filePath(QString("frame-%1.png").arg(width))));
+            }
+        }
     }
 
     void qmlFrameControlChoices() {

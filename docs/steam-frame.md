@@ -96,7 +96,11 @@ When Steam automatically opens its dashboard during the switch to XR, Moonlight 
 
 By default, removing the headset releases held input and mutes sound while keeping the connection open. Put the headset back on to continue. This uses battery and network bandwidth. Under **Steam Frame XR settings → Session**, set **Headset removed** to a positive number of seconds to disconnect instead. Existing explicit timeouts are respected. After a disconnect use **Resume** in the launcher if the host still has the game open. System sleep or a lost network connection can still interrupt the stream.
 
+To close Moonlight with the controller pointer, select **Exit** in the top right of the launcher and confirm. The button is also available on the profile screen. During a stream, choose **Disconnect** to return to the launcher without asking the PC to close the game. **Quit App** asks the host to end the game.
+
 The launcher passes the selected profile's pairing identity, pinned server certificate, game ID, and effective resolution, frame rate, bitrate, codec and audio setting to the player. A per-game override takes precedence over the profile default. Screen position and size are saved separately for each profile.
+
+On Steam Frame, **Settings** hides controls for the desktop player, including desktop VRR, frame tracing, mouse capture and direct Steam Controller drivers. Their stored values are preserved. The A/B and X/Y swap applies to launcher navigation. The per-game controller options still configure the XR player. If a profile or game already enables HDR or YUV 4:4:4 in the launcher, turn off the marked option before streaming. It then disappears from this view.
 
 Automatic offers H.264 and HEVC. With player 1.4.0 it can also offer AV1 when hardware decoding is available and gaze sharing is off. Selecting HEVC explicitly requires HEVC support on the host. Keep the Qt HDR and YUV 4:4:4 options off. The native player's 10-bit and HDR controls are separate. Accepted stream dimensions are 64 to 16384 pixels per side, with a minimum bitrate of 500 kbps. Host requests are capped at 144 FPS and 500 Mbps. The headset's OpenXR runtime controls presentation.
 

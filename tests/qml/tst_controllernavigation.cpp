@@ -2447,6 +2447,16 @@ ApplicationWindow {
         QVERIFY(button && !button->isVisible());
         QVERIFY(root->setProperty("frame", true));
         QTRY_VERIFY(button->isVisible());
+        auto* categories = root->findChild<QQuickItem*>("settingsCategories");
+        auto* settings = root->findChild<QQuickItem*>("settings");
+        QVERIFY(categories && settings);
+        QTRY_COMPARE(categories->property("count").toInt(), 7);
+        categories->forceActiveFocus();
+        QTest::keyClick(root, Qt::Key_Down);
+        QTRY_COMPARE(settings->property("category").toInt(), 6); // Skip desktop diagnostics
+        QTest::keyClick(root, Qt::Key_Up);
+        QTRY_COMPARE(settings->property("category").toInt(), 4);
+        QTRY_VERIFY(button->isVisible());
         button->forceActiveFocus();
         QTest::keyClick(root, Qt::Key_Return);
         auto* dialog = root->findChild<QObject*>("steamFrameSettingsDialog");
@@ -2482,9 +2492,10 @@ ApplicationWindow {
         }
         QTest::keyClick(root, Qt::Key_Escape);
         QTRY_VERIFY(button->hasActiveFocus());
-        auto* settings = root->findChild<QQuickItem*>("settings");
-        QVERIFY(settings && settings->setProperty("gameMode", true));
+        QVERIFY(settings->setProperty("gameMode", true));
         QTRY_VERIFY(!button->isVisible());
+        QTRY_COMPARE(categories->property("count").toInt(), 5);
+        QTRY_COMPARE(settings->property("category").toInt(), 0);
     }
 
     void settingsCategoriesAndFocus() {

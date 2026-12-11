@@ -303,10 +303,12 @@ private slots:
         const qreal factor = percent / 100.0;
         m_Window->resize(1280, 800);
         evaluate(QString("StreamingPreferences.uiScale = %1").arg(percent));
+        // 24 rows can fit at 125% with Qt's compact Basic style. Exercise
+        // overflow and scrolling with the production Material style and Basic.
         auto combo = qobject_cast<QQuickItem*>(evaluate(
             "Qt.createQmlObject('import QtQuick 2.9; import QtQuick.Controls 2.2; import \"qrc:/gui\"; "
             "AutoResizingComboBox { x: parent.width - width - 12; y: parent.height - height - 4; "
-            "width: 180; model: 24; property int chosen: -1; "
+            "width: 180; model: 48; property int chosen: -1; "
             "onActivated: function(index) { chosen = index } }', uiViewport)").value<QObject*>());
         QVERIFY(combo);
         QTest::mouseClick(m_Window.get(), Qt::LeftButton, Qt::NoModifier,
@@ -327,9 +329,9 @@ private slots:
         // Reaching the final choice also proves that the height cap did not
         // clip off inaccessible rows of the drop-down.
         QTest::keyClick(m_Window.get(), Qt::Key_End);
-        QTRY_COMPARE(combo->property("highlightedIndex").toInt(), 23);
+        QTRY_COMPARE(combo->property("highlightedIndex").toInt(), 47);
         QTest::keyClick(m_Window.get(), Qt::Key_Return);
-        QTRY_COMPARE(combo->property("chosen").toInt(), 23);
+        QTRY_COMPARE(combo->property("chosen").toInt(), 47);
         QTRY_VERIFY(!evaluate("popup.visible", combo).toBool());
     }
 

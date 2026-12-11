@@ -2,6 +2,7 @@ import QtQuick 2.9
 
 ListModel {
     property var onlineHosts: []
+    property var calibrationHosts: []
     signal pairingCompleted(string error)
     signal connectionTestCompleted(int result, string blockedPorts)
     function initialize(manager) {

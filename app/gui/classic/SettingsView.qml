@@ -16,7 +16,7 @@ Flickable {
     id: settingsPage
     ComputerModel {
         id: calibrationHosts
-        Component.onCompleted: if (!settingsPage.gameMode) initialize(ComputerManager)
+        Component.onCompleted: if (!settingsPage.gameMode && !settingsPage.frameLauncher) initialize(ComputerManager)
     }
     CalibrationHostSelection {
         id: calibrationSelection
@@ -33,6 +33,9 @@ Flickable {
     objectName: qsTr("Settings")
     property var preferences: StreamingPreferences
     property bool gameMode: false
+    // On Frame the launcher hands the stream to moonlight-xr. Leave preferences
+    // for the desktop player intact, including per-game overrides.
+    readonly property bool frameLauncher: SystemProperties.steamFrameSession === true
     property var frameControlOptions: []
     property bool manageLifecycle: true
     Loader {
@@ -144,7 +147,7 @@ Flickable {
             id: basicSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Basic Settings") + "</font>"
+            title: "<font color=\"skyblue\">" + (settingsPage.frameLauncher ? qsTr("Video") : qsTr("Basic Settings")) + "</font>"
             font.pointSize: 12
 
             Column {
@@ -489,7 +492,7 @@ Flickable {
                             preferences.customFps = model.get(fpsComboBox.currentIndex).is_custom
                             var maximum = Math.max.apply(null, getRefreshRates())
                             preferences.fpsPreset = !preferences.customFps &&
-                                preferences.isMaximumFpsPreset(selectedFps, maximum) ?
+                                !settingsPage.frameLauncher && preferences.isMaximumFpsPreset(selectedFps, maximum) ?
                                     StreamingPreferences.MaximumFpsPreset : StreamingPreferences.ExplicitFpsPreset
 
                             if (fpsChanged && preferences.autoAdjustBitrate) {
@@ -644,7 +647,7 @@ Flickable {
                         }
 
                         function reinitialize() {
-                            belowRefresh = preferences.enableVrr
+                            belowRefresh = !settingsPage.frameLauncher && preferences.enableVrr
                             var choices = preferences.getFpsChoices(getRefreshRates(), belowRefresh)
                             model.clear()
                             var hasCustomChoice = false
@@ -812,8 +815,9 @@ Flickable {
 
                 CheckBox {
                     id: enableYUV444
+                    visible: !settingsPage.frameLauncher || preferences.enableYUV444
                     width: parent.width
-                    text: qsTr("Enable YUV 4:4:4")
+                    text: settingsPage.frameLauncher ? qsTr("Turn off YUV 4:4:4 here to stream with the XR player.") : qsTr("Enable YUV 4:4:4")
                     font.pointSize: 12
 
                     enabled: SystemProperties.steamFrameSession !== true || preferences.enableYUV444
@@ -1722,7 +1726,7 @@ Flickable {
                     text: qsTr("Display mode")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
-                    visible: SystemProperties.hasDesktopEnvironment
+                    visible: !settingsPage.frameLauncher && SystemProperties.hasDesktopEnvironment
                 }
 
                 AutoResizingComboBox {
@@ -1794,7 +1798,7 @@ Flickable {
                     id: windowModeComboBox
                     property bool vrrForced: preferences.enableVsync && preferences.enableVrr
                     onVrrForcedChanged: reinitialize()
-                    visible: SystemProperties.hasDesktopEnvironment
+                    visible: !settingsPage.frameLauncher && SystemProperties.hasDesktopEnvironment
                     enabled: !SystemProperties.rendererAlwaysFullScreen && !vrrForced
                     hoverEnabled: true
                     textRole: "text"
@@ -1817,6 +1821,7 @@ Flickable {
 
                     CheckBox {
                         id: vsyncCheck
+                        visible: !settingsPage.frameLauncher
                         objectName: "vsyncCheck"
                         hoverEnabled: true
                         text: qsTr("V-Sync")
@@ -1858,6 +1863,7 @@ Flickable {
                     CheckBox {
                         hoverEnabled: true
                         objectName: "belowRefreshPreset"
+                        visible: !settingsPage.frameLauncher
                         text: qsTr("VRR")
                         font.pointSize: 12
                         checked: preferences.enableVrr
@@ -1872,18 +1878,18 @@ Flickable {
 
                     Timer {
                         id: gr10Detector
-                        property int dockState: !gameMode && parent.visible ? SystemProperties.benqGr10State() : SystemProperties.Gr10Absent
+                        property int dockState: !settingsPage.frameLauncher && !gameMode && parent.visible ? SystemProperties.benqGr10State() : SystemProperties.Gr10Absent
                         interval: 2000
                         repeat: true
                         triggeredOnStart: true
-                        running: !gameMode && Qt.platform.os === "linux" && parent.visible
+                        running: !settingsPage.frameLauncher && !gameMode && Qt.platform.os === "linux" && parent.visible
                         onTriggered: dockState = SystemProperties.benqGr10State()
                     }
 
                     CheckBox {
                         objectName: "benqGr10VrrRestart"
                         width: parent.width
-                        visible: !gameMode && gr10Detector.dockState !== SystemProperties.Gr10Absent
+                        visible: !settingsPage.frameLauncher && !gameMode && gr10Detector.dockState !== SystemProperties.Gr10Absent
                         text: qsTr("Restart BenQ dock to restore VRR")
                         font.pointSize: 12
                         checked: preferences.benqGr10VrrRestart
@@ -1898,6 +1904,7 @@ Flickable {
                     CheckBox {
                         width: parent.width
                         objectName: "ultraLowLatencyVrr"
+                        visible: !settingsPage.frameLauncher
                         hoverEnabled: true
                         text: qsTr("Ultra Low Latency")
                         checked: preferences.ultraLowLatencyVrr
@@ -1912,7 +1919,7 @@ Flickable {
                     width: parent.width
                     objectName: "steamPerformanceOverlayWarning"
                     text: qsTr("Warn when the Steam Performance Overlay is off")
-                    visible: SystemProperties.supportsSteamPerformanceOverlayWarning
+                    visible: !settingsPage.frameLauncher && SystemProperties.supportsSteamPerformanceOverlayWarning
                     checked: preferences.steamPerformanceOverlayWarning
                     onToggled: preferences.steamPerformanceOverlayWarning = checked
 
@@ -1922,6 +1929,7 @@ Flickable {
                 }
 
                 VrrTimingSettings {
+                    visible: !settingsPage.frameLauncher
                     width: parent.width
                     bufferPerMille: preferences.vrrBufferPerMille
                     targetHundredths: preferences.vrrTargetHundredths
@@ -1938,7 +1946,7 @@ Flickable {
                     hoverEnabled: true
                     text: qsTr("High-performance GPU power while streaming")
                     font.pointSize: 12
-                    visible: Qt.platform.os === "linux"
+                    visible: !settingsPage.frameLauncher && Qt.platform.os === "linux"
                     checked: preferences.highPerformanceGpuPower
                     onCheckedChanged: preferences.highPerformanceGpuPower = checked
 
@@ -1951,8 +1959,9 @@ Flickable {
 
                 CheckBox {
                     id: enableHdr
+                    visible: !settingsPage.frameLauncher || preferences.enableHdr
                     width: parent.width
-                    text: qsTr("Enable HDR")
+                    text: settingsPage.frameLauncher ? qsTr("Turn off HDR here to stream with the XR player.") : qsTr("Enable HDR")
                     font.pointSize: 12
 
                     enabled: SystemProperties.supportsHdr || (SystemProperties.steamFrameSession === true && preferences.enableHdr)
@@ -1984,7 +1993,7 @@ Flickable {
         GroupBox {
             width: parent.width - (parent.leftPadding + parent.rightPadding)
             padding: 12
-            visible: !gameMode
+            visible: !settingsPage.frameLauncher && !gameMode
             title: "<font color=\"skyblue\">" + qsTr("Frame pacing diagnostics") + "</font>"
             font.pointSize: 12
 
@@ -2120,7 +2129,7 @@ Flickable {
                     width: parent.width
                     text: qsTr("Mute audio stream when Moonlight is not the active window")
                     font.pointSize: 12
-                    visible: SystemProperties.hasDesktopEnvironment
+                    visible: !settingsPage.frameLauncher && SystemProperties.hasDesktopEnvironment
                     checked: preferences.muteOnFocusLoss
                     onToggled: {
                         preferences.muteOnFocusLoss = checked
@@ -2158,6 +2167,7 @@ Flickable {
 
                 CheckBox {
                     id: quitAppAfter
+                    visible: !settingsPage.frameLauncher
                     width: parent.width
                     text: qsTr("Quit app on host PC after ending stream")
                     font.pointSize: 12
@@ -2176,6 +2186,8 @@ Flickable {
 
         GroupBox {
             id: uiSettingsGroupBox
+            parent: settingsPage.frameLauncher ? frameInterfaceSlot : settingsColumn1
+            visible: !settingsPage.frameLauncher || !gameMode
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
             title: "<font color=\"skyblue\">" + qsTr("UI Settings") + "</font>"
@@ -2464,6 +2476,7 @@ Flickable {
 
                 CheckBox {
                     id: connectionWarningsCheck
+                    visible: !settingsPage.frameLauncher
                     width: parent.width
                     text: qsTr("Show connection quality warnings")
                     font.pointSize: 12
@@ -2475,6 +2488,7 @@ Flickable {
 
                 CheckBox {
                     id: hideVrrBufferWarningsCheck
+                    visible: !settingsPage.frameLauncher
                     width: parent.width
                     text: qsTr("Hide VRR buffer limit warnings")
                     font.pointSize: 12
@@ -2496,7 +2510,7 @@ Flickable {
                 }
 
                 CheckBox {
-                    visible: !gameMode && SystemProperties.hasDiscordIntegration
+                    visible: !settingsPage.frameLauncher && !gameMode && SystemProperties.hasDiscordIntegration
                     id: discordPresenceCheck
                     width: parent.width
                     text: qsTr("Discord Rich Presence integration")
@@ -2514,6 +2528,7 @@ Flickable {
 
                 CheckBox {
                     id: keepAwakeCheck
+                    visible: !settingsPage.frameLauncher
                     width: parent.width
                     text: qsTr("Keep the display awake while streaming")
                     font.pointSize: 12
@@ -2540,8 +2555,17 @@ Flickable {
         width: settingsPage.singleColumn ? settingsPage.width : settingsPage.width / 2
         spacing: 15
 
+        // Keep stream settings on the left and launcher controls on the right.
+        // On narrow windows the same groups form one continuous column.
+        Column {
+            id: frameInterfaceSlot
+            visible: settingsPage.frameLauncher && !gameMode
+            width: parent.width - parent.leftPadding - parent.rightPadding
+        }
+
         GroupBox {
             id: inputSettingsGroupBox
+            visible: !settingsPage.frameLauncher
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
             title: "<font color=\"skyblue\">" + qsTr("Input Settings") + "</font>"
@@ -2728,8 +2752,9 @@ Flickable {
 
                 CheckBox {
                     id: swapFaceButtonsCheck
+                    visible: !settingsPage.frameLauncher || !gameMode
                     width: parent.width
-                    text: qsTr("Swap A/B and X/Y gamepad buttons")
+                    text: settingsPage.frameLauncher ? qsTr("Swap A/B and X/Y in Moonlight menus") : qsTr("Swap A/B and X/Y gamepad buttons")
                     font.pointSize: 12
                     checked: preferences.swapFaceButtons
                     onToggled: {
@@ -2744,6 +2769,7 @@ Flickable {
 
                 CheckBox {
                     id: singleControllerCheck
+                    visible: !settingsPage.frameLauncher
                     width: parent.width
                     text: qsTr("Force gamepad #1 always connected")
                     font.pointSize:  12
@@ -2761,6 +2787,7 @@ Flickable {
 
                 CheckBox {
                     id: gamepadMouseCheck
+                    visible: !settingsPage.frameLauncher
                     hoverEnabled: true
                     width: parent.width
                     text: qsTr("Enable mouse control with gamepads by holding the 'Start' button")
@@ -2776,7 +2803,7 @@ Flickable {
                     width: parent.width
                     text: qsTr("Process gamepad input when Moonlight is in the background")
                     font.pointSize: 12
-                    visible: SystemProperties.hasDesktopEnvironment
+                    visible: !settingsPage.frameLauncher && SystemProperties.hasDesktopEnvironment
                     checked: preferences.backgroundGamepad
                     onToggled: {
                         preferences.backgroundGamepad = checked
@@ -2790,6 +2817,8 @@ Flickable {
 
                 CheckBox {
                     id: steamControllerCheck
+                    readonly property bool showDetails: visible && checked
+                    visible: !settingsPage.frameLauncher
                     hoverEnabled: true
                     width: parent.width
                     text: qsTr("Drive a USB or puck-connected Steam Controller (2026) directly")
@@ -2811,7 +2840,7 @@ Flickable {
                     id: steamControllerMotionCheck
                     hoverEnabled: true
                     width: parent.width
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                     text: qsTr("Steam Controller: gyro and accelerometer")
                     font.pointSize: 12
                     checked: preferences.steamControllerMotion
@@ -2829,7 +2858,7 @@ Flickable {
                     id: steamControllerSplitPadsCheck
                     hoverEnabled: true
                     width: parent.width
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                     text: qsTr("Steam Controller: trackpads as DualShock touchpad halves")
                     font.pointSize: 12
                     checked: preferences.steamControllerSplitPads
@@ -2849,12 +2878,12 @@ Flickable {
                     text: qsTr("Steam Controller: grip buttons")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                 }
 
                 AutoResizingComboBox {
                     id: steamControllerGripsComboBox
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                     textRole: "text"
 
                     // ignore setting the index at first, and actually set it when the component is loaded
@@ -2868,7 +2897,7 @@ Flickable {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsPage.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -2898,12 +2927,12 @@ Flickable {
                     text: qsTr("Steam Controller: hold host rumble for")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                 }
 
                 AutoResizingComboBox {
                     id: steamControllerRumbleHoldComboBox
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                     textRole: "text"
 
                     Component.onCompleted: {
@@ -2915,7 +2944,7 @@ Flickable {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsPage.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -2956,7 +2985,7 @@ Flickable {
                     id: steamControllerStickStretchCheck
                     hoverEnabled: true
                     width: parent.width
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                     text: qsTr("Steam Controller: stretch the sticks to the rim")
                     font.pointSize: 12
                     checked: preferences.steamControllerStickStretch
@@ -2975,12 +3004,12 @@ Flickable {
                     text: qsTr("Steam Controller over Bluetooth LE: pad click boost")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                 }
 
                 AutoResizingComboBox {
                     id: steamControllerHapticBoostComboBox
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                     textRole: "text"
 
                     Component.onCompleted: {
@@ -2992,7 +3021,7 @@ Flickable {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsPage.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -3030,12 +3059,12 @@ Flickable {
                     text: qsTr("Steam Controller over Bluetooth LE: pad slide pulse length")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                 }
 
                 AutoResizingComboBox {
                     id: steamControllerHapticPulseScaleComboBox
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                     textRole: "text"
 
                     Component.onCompleted: {
@@ -3047,7 +3076,7 @@ Flickable {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsPage.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -3085,12 +3114,12 @@ Flickable {
                     text: qsTr("Steam Controller over Bluetooth LE: haptic master gain")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                 }
 
                 AutoResizingComboBox {
                     id: steamControllerHapticMasterGainComboBox
-                    enabled: steamControllerCheck.checked
+                    visible: steamControllerCheck.showDetails
                     textRole: "text"
 
                     Component.onCompleted: {
@@ -3102,7 +3131,7 @@ Flickable {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsPage.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -3156,6 +3185,9 @@ Flickable {
                     // ignore setting the index at first, and actually set it when the component is loaded
                     Component.onCompleted: {
                         var saved_vds = preferences.videoDecoderSelection
+                        // The handoff only distinguishes software from automatic.
+                        if (settingsPage.frameLauncher && saved_vds !== StreamingPreferences.VDS_FORCE_HARDWARE)
+                            decoderListModel.remove(decoderListModel.count - 1)
                         currentIndex = 0
                         for (var i = 0; i < decoderListModel.count; i++) {
                             var el_vds = decoderListModel.get(i).val;
@@ -3250,7 +3282,7 @@ Flickable {
 
                 CheckBox {
                     width: parent.width
-                    visible: !gameMode
+                    visible: !settingsPage.frameLauncher && !gameMode
                     text: qsTr("Notify me about prerelease and nightly updates")
                     font.pointSize: 12
                     checked: AutoUpdateChecker.notifyPrereleases
@@ -3296,6 +3328,7 @@ Flickable {
 
                 CheckBox {
                     id: showPerformanceOverlay
+                    visible: !settingsPage.frameLauncher
                     width: parent.width
                     text: qsTr("Show performance stats while streaming")
                     font.pointSize: 12
@@ -3314,6 +3347,7 @@ Flickable {
 
                 CheckBox {
                     id: showFrametimeGraph
+                    visible: !settingsPage.frameLauncher
                     width: parent.width
                     text: qsTr("Show frametime graph while streaming")
                     font.pointSize: 12

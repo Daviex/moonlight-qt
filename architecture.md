@@ -2458,6 +2458,15 @@ settings, then explicit CLI options. The session owns a transient configuration
 copy and derives the existing presentation snapshot from that copy. Operational
 diagnostic/export status stays on the global preferences object. Codec-dependent
 automatic bitrate is calculated after the final codec, chroma and HDR choices.
+
+In a Steam Frame session, both launcher layouts use the same profile store but
+filter desktop-only presentation and input controls out of the settings UI.
+The FPS selector uses ordinary rates instead of desktop VRR presets. Choosing
+a rate explicitly keeps it independent of the desktop maximum-rate policy.
+The native player owns pacing and presentation. The launcher retains access
+to incompatible HDR and 4:4:4 overrides until the user clears them. Exiting
+the launcher uses the local Qt quit path and issues no host quit command.
+
 **Host pacing** measures the regularity of adjacent host RTP timestamps.
 For each interval, the mean of the two preceding intervals and the mean of
 the two following intervals estimate the local source cadence. The error is

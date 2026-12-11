@@ -3,5 +3,6 @@
         <file>mocks/Backend.qml</file>
         <file>mocks/ComputerModel.qml</file>
         <file>mocks/AppModel.qml</file>
+        <file alias="mocks/SteamFrameSettings.qml">../qml/console-mocks/SteamFrameSettings/SteamFrameSettings.qml</file>
     </qresource>
 </RCC>

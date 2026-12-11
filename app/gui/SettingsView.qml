@@ -18,6 +18,9 @@ FocusScope {
     objectName: qsTr("Settings")
     property var preferences: StreamingPreferences
     property bool gameMode: false
+    // On Frame the launcher hands the stream to moonlight-xr. Leave preferences
+    // for the desktop player intact, including per-game overrides.
+    readonly property bool frameLauncher: SystemProperties.steamFrameSession === true
     property var frameControlOptions: []
     property bool manageLifecycle: true
     Loader {
@@ -26,6 +29,10 @@ FocusScope {
         source: "SteamFrameSettingsDialog.qml"
     }
     property int category: 0
+    // Keep stable category IDs for search, remembered focus and direct links.
+    readonly property var categoryIds: !frameLauncher ? [0, 1, 2, 3, 4, 5, 6, 7] :
+                                       gameMode ? [0, 1, 2, 3, 6] : [0, 1, 2, 3, 4, 6, 7]
+    onCategoryIdsChanged: if (categoryIds.indexOf(category) < 0) category = 0
     readonly property real uiScale: Style.windowScale(Window.window)
     readonly property bool categoryMenuFocused: categoryList.activeFocus
     readonly property string primaryVerb: categoryMenuFocused ? qsTr("Open") : activeRow && activeRow.disabledSettingProxy === true ? qsTr("Help") : activeRow && activeRow.settingsAction === true ? qsTr("Select") : qsTr("Change")
@@ -250,7 +257,7 @@ FocusScope {
     }
     StackView.onActivated: if (manageLifecycle) activate()
     StackView.onDeactivating: if (manageLifecycle) deactivate()
-    onCategoryChanged: { settingsPage.contentY = 0; categoryList.currentIndex = category; hoverRow = null; activeRow = null; Qt.callLater(settingsFocusItems) }
+    onCategoryChanged: { settingsPage.contentY = 0; categoryList.currentIndex = categoryIds.indexOf(category); hoverRow = null; activeRow = null; Qt.callLater(settingsFocusItems) }
     Component.onCompleted: Qt.callLater(settingsFocusItems)
     // A sibling focus target keeps disabled controls inert while making their
     // explanation reachable. It sits outside Columns so it adds no layout gap.
@@ -383,13 +390,16 @@ FocusScope {
         anchors.bottom: parent.bottom; anchors.bottomMargin: settingsShell.desktopPreferences ? form.y + 10 : 16
         width: settingsShell.desktopPreferences ? (settingsShell.width < 960 ? 164 : 202) : Style.px(260, settingsShell.Window.window)
         spacing: Style.px(4, settingsShell.Window.window); clip: true; focus: true
-        model: settingsShell.categoryNames
-        currentIndex: settingsShell.category
+        model: settingsShell.categoryIds
+        currentIndex: settingsShell.categoryIds.indexOf(settingsShell.category)
+        // A model reset can move the highlight to row zero without changing
+        // the selected category. Follow the stable ID after rebuilding the list.
+        onCountChanged: currentIndex = settingsShell.categoryIds.indexOf(settingsShell.category)
         delegate: ConsoleListRow {
             width: categoryList.width
             height: settingsShell.desktopPreferences ? 40 : Style.px(48, settingsShell.Window.window)
             font.pixelSize: settingsShell.desktopPreferences ? 15 : Style.typeSize("body", settingsShell.Window.window)
-            text: modelData; selected: !settingsShell.searching && settingsShell.category === index; textOnly: true; rail: true; textAlignment: Text.AlignLeft
+            text: settingsShell.categoryNames[modelData]; selected: !settingsShell.searching && settingsShell.category === modelData; textOnly: true; rail: true; textAlignment: Text.AlignLeft
             Keys.onTabPressed: function(event) { if (settingsShell.desktopPreferences) settingsShell.focusContent(); else categoryList.moveCategory(event.modifiers & Qt.ShiftModifier ? -1 : 1) }
             Keys.onBacktabPressed: if (settingsShell.desktopPreferences) settingsShell.searchFocus(); else categoryList.moveCategory(-1)
             Keys.onUpPressed: categoryList.moveCategory(-1)
@@ -398,11 +408,13 @@ FocusScope {
             Keys.onReturnPressed: settingsShell.focusContent()
             Keys.onEnterPressed: settingsShell.focusContent()
             Keys.onSpacePressed: settingsShell.focusContent()
-            onClicked: { searchField.clear(); settingsShell.category = index; categoryList.currentIndex = index; settingsShell.focusCategories() }
+            onClicked: { searchField.clear(); settingsShell.category = modelData; categoryList.currentIndex = index; settingsShell.focusCategories() }
         }
         function moveCategory(delta) {
-            settingsShell.category = Math.max(0, Math.min(count - 1, settingsShell.category + delta))
-            currentIndex = settingsShell.category
+            var from = settingsShell.categoryIds.indexOf(settingsShell.category)
+            var next = Math.max(0, Math.min(count - 1, from + delta))
+            settingsShell.category = settingsShell.categoryIds[next]
+            currentIndex = next
             positionViewAtIndex(currentIndex, ListView.Contain)
         }
         Keys.onUpPressed: moveCategory(-1)
@@ -867,7 +879,7 @@ FocusScope {
                             preferences.customFps = model.get(fpsComboBox.currentIndex).is_custom
                             var maximum = Math.max.apply(null, getRefreshRates())
                             preferences.fpsPreset = !preferences.customFps &&
-                                preferences.isMaximumFpsPreset(selectedFps, maximum) ?
+                                !settingsShell.frameLauncher && preferences.isMaximumFpsPreset(selectedFps, maximum) ?
                                     StreamingPreferences.MaximumFpsPreset : StreamingPreferences.ExplicitFpsPreset
 
                             if (fpsChanged && preferences.autoAdjustBitrate) {
@@ -1022,7 +1034,7 @@ FocusScope {
                         }
 
                         function reinitialize() {
-                            belowRefresh = preferences.enableVrr
+                            belowRefresh = !settingsShell.frameLauncher && preferences.enableVrr
                             var choices = preferences.getFpsChoices(getRefreshRates(), belowRefresh)
                             model.clear()
                             var hasCustomChoice = false
@@ -1190,8 +1202,9 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: enableYUV444
+                    visible: !settingsShell.frameLauncher || preferences.enableYUV444
                     width: parent.width
-                    text: qsTr("Enable YUV 4:4:4")
+                    text: settingsShell.frameLauncher ? qsTr("Turn off YUV 4:4:4 here to stream with the XR player.") : qsTr("Enable YUV 4:4:4")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
 
                     enabled: SystemProperties.steamFrameSession !== true || preferences.enableYUV444
@@ -1372,13 +1385,13 @@ FocusScope {
                 }
 
                 Label {
-                    visible: settingsShell.desktopPreferences
+                    visible: !settingsShell.frameLauncher && settingsShell.desktopPreferences
                     text: qsTr("Display & pacing")
                     font.pixelSize: 19; font.weight: Font.DemiBold
                     leftPadding: 12; topPadding: 22; bottomPadding: 10
                 }
                 ConsoleSettingRow {
-                    visible: SystemProperties.hasDesktopEnvironment
+                    visible: !settingsShell.frameLauncher && SystemProperties.hasDesktopEnvironment
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -1482,6 +1495,7 @@ FocusScope {
                     ConsoleCheckBox {
                         width: parent.width
                         id: vsyncCheck
+                        visible: !settingsShell.frameLauncher
                         objectName: "vsyncCheck"
                         hoverEnabled: true
                         text: qsTr("V-Sync")
@@ -1522,6 +1536,7 @@ FocusScope {
                         width: parent.width
                         hoverEnabled: true
                         objectName: "belowRefreshPreset"
+                        visible: !settingsShell.frameLauncher
                         text: qsTr("VRR")
                         font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                         checked: preferences.enableVrr
@@ -1536,11 +1551,11 @@ FocusScope {
 
                     Timer {
                         id: gr10Detector
-                        property int dockState: !gameMode && parent.visible ? SystemProperties.benqGr10State() : SystemProperties.Gr10Absent
+                        property int dockState: !settingsShell.frameLauncher && !gameMode && parent.visible ? SystemProperties.benqGr10State() : SystemProperties.Gr10Absent
                         interval: 2000
                         repeat: true
                         triggeredOnStart: true
-                        running: !gameMode && Qt.platform.os === "linux" && parent.visible
+                        running: !settingsShell.frameLauncher && !gameMode && Qt.platform.os === "linux" && parent.visible
                         onTriggered: dockState = SystemProperties.benqGr10State()
                     }
 
@@ -1548,7 +1563,7 @@ FocusScope {
                         objectName: "benqGr10VrrRestart"
                         readonly property bool helpDialogOnly: true
                         width: parent.width
-                        visible: !gameMode && gr10Detector.dockState !== SystemProperties.Gr10Absent
+                        visible: !settingsShell.frameLauncher && !gameMode && gr10Detector.dockState !== SystemProperties.Gr10Absent
                         text: qsTr("Restart BenQ dock to restore VRR")
                         font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                         checked: preferences.benqGr10VrrRestart
@@ -1561,6 +1576,7 @@ FocusScope {
                     ConsoleCheckBox {
                         width: parent.width
                         objectName: "ultraLowLatencyVrr"
+                        visible: !settingsShell.frameLauncher
                         hoverEnabled: true
                         text: qsTr("Ultra Low Latency")
                         checked: preferences.ultraLowLatencyVrr
@@ -1575,7 +1591,7 @@ FocusScope {
                     width: parent.width
                     objectName: "steamPerformanceOverlayWarning"
                     text: qsTr("Warn when the Steam Performance Overlay is off")
-                    visible: SystemProperties.supportsSteamPerformanceOverlayWarning
+                    visible: !settingsShell.frameLauncher && SystemProperties.supportsSteamPerformanceOverlayWarning
                     checked: preferences.steamPerformanceOverlayWarning
                     onToggled: preferences.steamPerformanceOverlayWarning = checked
 
@@ -1585,6 +1601,7 @@ FocusScope {
                 }
 
                 VrrTimingSettings {
+                    visible: !settingsShell.frameLauncher
                     width: parent.width
                     bufferPerMille: preferences.vrrBufferPerMille
                     targetHundredths: preferences.vrrTargetHundredths
@@ -1601,7 +1618,7 @@ FocusScope {
                     hoverEnabled: true
                     text: qsTr("High-performance GPU power while streaming")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
-                    visible: Qt.platform.os === "linux"
+                    visible: !settingsShell.frameLauncher && Qt.platform.os === "linux"
                     checked: preferences.highPerformanceGpuPower
                     onToggled: preferences.highPerformanceGpuPower = checked
 
@@ -1614,8 +1631,9 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: enableHdr
+                    visible: !settingsShell.frameLauncher || preferences.enableHdr
                     width: parent.width
-                    text: qsTr("Enable HDR")
+                    text: settingsShell.frameLauncher ? qsTr("Turn off HDR here to stream with the XR player.") : qsTr("Enable HDR")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
 
                     enabled: SystemProperties.supportsHdr || (SystemProperties.steamFrameSession === true && preferences.enableHdr)
@@ -1647,7 +1665,7 @@ FocusScope {
             width: parent.width - (parent.leftPadding + parent.rightPadding)
             padding: Style.px(0, settingsShell.Window.window)
             readonly property int settingsCategory: 5
-            visible: !gameMode && (settingsShell.indexing || settingsShell.category === settingsCategory)
+            visible: !settingsShell.frameLauncher && !gameMode && (settingsShell.indexing || settingsShell.category === settingsCategory)
             title: qsTr("Frame pacing diagnostics")
             font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
 
@@ -1797,7 +1815,7 @@ FocusScope {
                     width: parent.width
                     text: qsTr("Mute audio stream when Moonlight is not the active window")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
-                    visible: SystemProperties.hasDesktopEnvironment
+                    visible: !settingsShell.frameLauncher && SystemProperties.hasDesktopEnvironment
                     checked: preferences.muteOnFocusLoss
                     onToggled: {
                         preferences.muteOnFocusLoss = checked
@@ -1837,6 +1855,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: quitAppAfter
+                    visible: !settingsShell.frameLauncher
                     width: parent.width
                     text: qsTr("Quit app on host PC after ending stream")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
@@ -1856,7 +1875,7 @@ FocusScope {
         ConsoleSettingsSection {
             id: uiSettingsGroupBox
             readonly property int settingsCategory: 4
-            visible: settingsShell.indexing || settingsShell.category === settingsCategory
+            visible: (!settingsShell.frameLauncher || !gameMode) && (settingsShell.indexing || settingsShell.category === settingsCategory)
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: Style.px(0, settingsShell.Window.window)
             title: qsTr("Interface")
@@ -2173,6 +2192,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: connectionWarningsCheck
+                    visible: !settingsShell.frameLauncher
                     width: parent.width
                     text: qsTr("Show connection quality warnings")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
@@ -2184,6 +2204,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: hideVrrBufferWarningsCheck
+                    visible: !settingsShell.frameLauncher
                     width: parent.width
                     text: qsTr("Hide adaptive buffer limit warnings")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
@@ -2205,7 +2226,7 @@ FocusScope {
                 }
 
                 ConsoleCheckBox {
-                    visible: !gameMode && SystemProperties.hasDiscordIntegration
+                    visible: !settingsShell.frameLauncher && !gameMode && SystemProperties.hasDiscordIntegration
                     id: discordPresenceCheck
                     width: parent.width
                     text: qsTr("Discord Rich Presence integration")
@@ -2223,6 +2244,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: keepAwakeCheck
+                    visible: !settingsShell.frameLauncher
                     width: parent.width
                     text: qsTr("Keep the display awake while streaming")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
@@ -2251,7 +2273,7 @@ FocusScope {
         ConsoleSettingsSection {
             id: inputSettingsGroupBox
             readonly property int settingsCategory: 2
-            visible: settingsShell.indexing || settingsShell.category === settingsCategory
+            visible: !settingsShell.frameLauncher && (settingsShell.indexing || settingsShell.category === settingsCategory)
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: Style.px(0, settingsShell.Window.window)
             title: qsTr("Mouse & keyboard")
@@ -2383,8 +2405,9 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: swapFaceButtonsCheck
+                    visible: !settingsShell.frameLauncher || !gameMode
                     width: parent.width
-                    text: qsTr("Swap A/B and X/Y gamepad buttons")
+                    text: settingsShell.frameLauncher ? qsTr("Swap A/B and X/Y in Moonlight menus") : qsTr("Swap A/B and X/Y gamepad buttons")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: preferences.swapFaceButtons
                     onToggled: {
@@ -2399,6 +2422,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: singleControllerCheck
+                    visible: !settingsShell.frameLauncher
                     width: parent.width
                     text: qsTr("Force gamepad #1 always connected")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
@@ -2416,6 +2440,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: gamepadMouseCheck
+                    visible: !settingsShell.frameLauncher
                     hoverEnabled: true
                     width: parent.width
                     text: qsTr("Enable mouse control with gamepads by holding the 'Start' button")
@@ -2431,7 +2456,7 @@ FocusScope {
                     width: parent.width
                     text: qsTr("Process gamepad input when Moonlight is in the background")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
-                    visible: SystemProperties.hasDesktopEnvironment
+                    visible: !settingsShell.frameLauncher && SystemProperties.hasDesktopEnvironment
                     checked: preferences.backgroundGamepad
                     onToggled: {
                         preferences.backgroundGamepad = checked
@@ -2445,6 +2470,8 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: steamControllerCheck
+                    readonly property bool showDetails: visible && checked
+                    visible: !settingsShell.frameLauncher
                     hoverEnabled: true
                     width: parent.width
                     text: qsTr("Drive a USB or puck-connected Steam Controller (2026) directly")
@@ -2463,6 +2490,7 @@ FocusScope {
                 }
 
                 ConsoleCheckBox {
+                    visible: steamControllerCheck.showDetails
                     id: steamControllerMotionCheck
                     hoverEnabled: true
                     width: parent.width
@@ -2481,6 +2509,7 @@ FocusScope {
                 }
 
                 ConsoleCheckBox {
+                    visible: steamControllerCheck.showDetails
                     id: steamControllerSplitPadsCheck
                     hoverEnabled: true
                     width: parent.width
@@ -2500,6 +2529,7 @@ FocusScope {
                 }
 
                 ConsoleSettingRow {
+                    visible: steamControllerCheck.showDetails
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -2523,7 +2553,7 @@ FocusScope {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsShell.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -2550,6 +2580,7 @@ FocusScope {
                 }
 
                 ConsoleSettingRow {
+                    visible: steamControllerCheck.showDetails
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -2571,7 +2602,7 @@ FocusScope {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsShell.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -2610,6 +2641,7 @@ FocusScope {
                 }
 
                 ConsoleCheckBox {
+                    visible: steamControllerCheck.showDetails
                     id: steamControllerStickStretchCheck
                     hoverEnabled: true
                     width: parent.width
@@ -2628,6 +2660,7 @@ FocusScope {
                 }
 
                 ConsoleSettingRow {
+                    visible: steamControllerCheck.showDetails
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -2649,7 +2682,7 @@ FocusScope {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsShell.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -2684,6 +2717,7 @@ FocusScope {
                 }
 
                 ConsoleSettingRow {
+                    visible: steamControllerCheck.showDetails
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -2705,7 +2739,7 @@ FocusScope {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsShell.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -2740,6 +2774,7 @@ FocusScope {
                 }
 
                 ConsoleSettingRow {
+                    visible: steamControllerCheck.showDetails
                     width: parent.width
                     labelItem: ConsoleText {
                     width: parent.width
@@ -2761,7 +2796,7 @@ FocusScope {
                                 break
                             }
                         }
-                        activated(currentIndex)
+                        if (!settingsShell.frameLauncher) activated(currentIndex)
                     }
 
                     model: ListModel {
@@ -2818,6 +2853,9 @@ FocusScope {
                     // ignore setting the index at first, and actually set it when the component is loaded
                     Component.onCompleted: {
                         var saved_vds = preferences.videoDecoderSelection
+                        // The handoff only distinguishes software from automatic.
+                        if (settingsShell.frameLauncher && saved_vds !== StreamingPreferences.VDS_FORCE_HARDWARE)
+                            decoderListModel.remove(decoderListModel.count - 1)
                         currentIndex = 0
                         for (var i = 0; i < decoderListModel.count; i++) {
                             var el_vds = decoderListModel.get(i).val;
@@ -2915,7 +2953,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     width: parent.width
-                    visible: !gameMode
+                    visible: !settingsShell.frameLauncher && !gameMode
                     text: qsTr("Notify me about prerelease and nightly updates")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
                     checked: AutoUpdateChecker.notifyPrereleases
@@ -2961,6 +2999,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: showPerformanceOverlay
+                    visible: !settingsShell.frameLauncher
                     width: parent.width
                     text: qsTr("Show performance stats while streaming")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
@@ -2979,6 +3018,7 @@ FocusScope {
 
                 ConsoleCheckBox {
                     id: showFrametimeGraph
+                    visible: !settingsShell.frameLauncher
                     width: parent.width
                     text: qsTr("Show frametime graph while streaming")
                     font.pixelSize: Style.typeSize("body", settingsShell.Window.window)
@@ -3007,7 +3047,7 @@ FocusScope {
         ConsoleListRow {
             text: typeof updateButton !== "undefined" && updateButton.available ? qsTr("Download update %1").arg(updateButton.updateVersion) : qsTr("Check for updates")
             onClicked: { if (typeof updateButton !== "undefined" && updateButton.available) Qt.openUrlExternally(updateButton.browserUrl); else AutoUpdateChecker.start() }
-            visible: SystemProperties.hasBrowser
+            visible: !settingsShell.frameLauncher && SystemProperties.hasBrowser
         }
         ConsoleListRow {
             text: qsTr("Dismiss update")
