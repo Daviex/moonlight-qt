@@ -181,6 +181,20 @@ The original profile values are restored when merging player changes back.
 The Picture panel reports the last rendered frame's supersampling status from
 the submitted picture and its reduction ratio. Projected pictures and 3D
 bypass the flat supersampling pass. Sharpening has a separate projection path.
+Only projected screens build the full mip chain. The flat supersampler reads
+level zero, so that target uses one level with a color-write to shader-read
+barrier. Its tap pattern, output resolution and activation threshold are
+unchanged.
+
+The five-second XR diagnostic window requests GPU client and receive-drop
+samples about 100 ms before it closes. A worker walks procfs outside the
+presentation thread and publishes both results under a short lock. Late
+readings, samples older than 250 ms and results from a previous connection
+are discarded. A missing receive sample also invalidates the delta baseline.
+These counters can differ in time from the displayed window boundary.
+Decoder, pacing, thermal protection and loss recovery decisions continue
+to use their original data. The separate flat-window presenter samples
+receive drops synchronously.
 The Device overlay uses the existing headset battery and thermal samples.
 It shares the Stats visibility switch and skips performance CSV recording.
 The native player emits numeric session diagnostics on its existing Qt pipe.

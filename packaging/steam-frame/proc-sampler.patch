@@ -1,0 +1,98 @@
+diff --git a/backend/CMakeLists.txt b/backend/CMakeLists.txt
+index bb78833..e8cc3a8 100644
+--- a/backend/CMakeLists.txt
++++ b/backend/CMakeLists.txt
+@@ -11,4 +11,5 @@ add_library(mlxr_backend STATIC
+   util.c xml.c crypto.c identity.c computer.c hostcmd.c nvhttp.c pairing.c store.c netpath.c netpath_sys.c nethistory.c netdiag.c hotspot.c failover.c
+   opentrack.c)
++target_sources(mlxr_backend PRIVATE "${MLXR_PYROWAVE_INCLUDE}/xr-proc.c")
+ target_include_directories(mlxr_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ target_link_libraries(mlxr_backend PUBLIC PkgConfig::MLXR_CURL PkgConfig::MLXR_SSL PkgConfig::MLXR_XML2 Threads::Threads m)   # m: netpath.c ceil()
+diff --git a/stream/session.c b/stream/session.c
+index adec46f..59e8c39 100644
+--- a/stream/session.c
++++ b/stream/session.c
+@@ -3,4 +3,5 @@
+ #include "session.h"
+ #include "xr-uplink.h"
++#include "xr-proc.h"
+
+ #include <dirent.h>
+@@ -80,10 +81,7 @@ static struct {
+ // Native (lane wave1-burst): the IDR request cap ([stream] rfi_idr_ms) on our own asks, the burst
+ // tracker and its totals at the last latency line, and the stream interface's receive drops that
+-// the latency line's udp part does not show ("rx drop misc", netdiag.h). Under g_latLock, but for
+-// g_rx* (the latency line's caller only).
++// the latency line's udp part does not show ("rx drop misc", netdiag.h). Receive counters have their own sampler.
+ static MlxrIdrCap g_idrCap, g_idrCapPrev;
+ static MlxrBurst g_burst, g_burstPrev;
+-static char g_rxIf[16];
+-static mlxr_rx_misc g_rxPrev;
+ // Native (lane wave1-failover): the closed bursts of this stream for the path failover, under g_latLock, and when
+ // the stream connected
+@@ -238,9 +236,6 @@ void stream_latency_line(char* buf, int len) {
+     LiGetEstimatedRttInfo(&rtt, &var);
+     // Native (lane wave1-burst): receive drops the udp part of the line does not show (netdiag.h)
+-    mlxr_rx_misc rxNow;
+-    mlxr_rx_misc_read("/proc", g_rxIf, &rxNow);
+     char rx[192];
+-    mlxr_rx_misc_delta_text(&g_rxPrev, &rxNow, rx, sizeof(rx));
+-    g_rxPrev = rxNow;
++    xrProcRx(rx, sizeof(rx));
+     MlxrBurstSummary closed;
+     pthread_mutex_lock(&g_latLock);
+@@ -753,8 +748,9 @@ int stream_start(const StreamHost* host, STREAM_CONFIGURATION* cfg, FrameSlot* v
+            capMs, capMs > 0 ? "" : ": no limit");
+     // Native (lane wave1-burst): the interface the stream comes in on, for the latency line's rx drop misc
+-    if (!mlxr_net_ifname_for(host->address, g_rxIf, sizeof(g_rxIf))) g_rxIf[0] = 0;
+-    mlxr_rx_misc_read("/proc", g_rxIf, &g_rxPrev);
++    char rxIf[16];
++    if (!mlxr_net_ifname_for(host->address, rxIf, sizeof(rxIf))) rxIf[0] = 0;
++    xrProcNetwork(rxIf);
+     MLOG_I("video: receive drops beyond the udp counters are read for %s (rx drop misc in the 5 s line)",
+-           g_rxIf[0] ? g_rxIf : "no interface (not found)");
++           rxIf[0] ? rxIf : "no interface (not found)");
+     const char* prioEnv = getenv("MLXR_VIDEO_PRIORITY");
+     g_videoPrio = mlxr_prio_mode_parse(prioEnv, MLXR_PRIO_NICE);
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index 075994c..5873396 100644
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -32,4 +32,5 @@
+ #include "mlxr_log.h"
+ #include "xr-uplink.h"
++#include "xr-proc.h"
+ #include "xr_native.h"
+ #include "xr_host.h"
+@@ -2966,4 +2967,6 @@ int xr_app_run(const XrAppConfig* cfg) {
+     pthread_mutex_unlock(&g_reqLock);
+
++    xrProcStart(gpuByDeviceLine);
++    int procRequested = 0;
+     double start = nowNs() / 1e9, lastStats = start;
+     uint64_t frames = 0, framesWindow = 0, videoWindow = 0, videoFrames = 0;
+@@ -3564,5 +3567,11 @@ int xr_app_run(const XrAppConfig* cfg) {
+
+         double t = nowNs() / 1e9;
++        // Prefetch the procfs walks once per window. Never wait for a late sample.
++        if (!procRequested && t - lastStats >= 4.9 && t - lastStats < 5.0) {
++            xrProcRequest();
++            procRequested = 1;
++        }
+         if (t - lastStats >= 5.0) {
++            procRequested = 0;
+             char extra[512] = "";
+             if (cfg->hooks.stats) cfg->hooks.stats(cfg->hooks.user, extra, sizeof(extra));
+@@ -3588,5 +3597,5 @@ int xr_app_run(const XrAppConfig* cfg) {
+             xrRoomTakeCounts(&roomDrawn, &roomStale);
+             char byDevice[256];
+-            gpuByDeviceLine(byDevice, sizeof(byDevice), t - lastStats);
++            xrProcGpu(byDevice, sizeof(byDevice));
+             LOGEV("xr: timing: xrEndFrame %.2f ms avg (max %.2f) over %llu frames; room drawn on %d, kept an older "
+                   "image on %d; GPU by device in this process: %s",
+@@ -3723,4 +3732,5 @@ int xr_app_run(const XrAppConfig* cfg) {
+
+ fail:;
++    xrProcStop();
+     // Native (lane flatvr-140): in a run that can switch, the device, the passes and the picture's source stay for
+     // the next presenter (xr_core_shutdown at the end of the process). Only this session's own things go.

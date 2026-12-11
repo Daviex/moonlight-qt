@@ -22,7 +22,7 @@ mkdir -p "$work"
 output=$(realpath -m "$2")
 src=$work/src
 prefix=$cache/prefix
-patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile,xr-diagnostics,uplink-player,device-hud,link-stats,clean-exit,next-stream,valve-fdm,supersample-status,roi-overlay,startup-dashboard}.patch)
+patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile,xr-diagnostics,uplink-player,device-hud,link-stats,clean-exit,next-stream,valve-fdm,supersample-status,roi-overlay,startup-dashboard,flat-supersample,proc-sampler}.patch)
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"
 

@@ -1,0 +1,127 @@
+diff --git a/shaders/passes.c b/shaders/passes.c
+index 46c3b07..95862a5 100644
+--- a/shaders/passes.c
++++ b/shaders/passes.c
+@@ -1255,6 +1255,13 @@ static void mipBarrier(VkCommandBuffer cmd, VkImage image, uint32_t level, uint3
+ // Moved here from xr_session.c (lane text-clarity) so the shader tests build
+ // the curved picture's chain the way the session does
+ void mlxr_record_mips(VkCommandBuffer cmd, VkImage image, uint32_t w, uint32_t h, uint32_t mips) {
++    if (mips == 1) {
++        // Flat supersampling reads the warp output directly. Keep the
++        // attachment-write to shader-read dependency without transfer work.
++        mlxr_barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
++                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++        return;
++    }
+     const VkPipelineStageFlags COLOR = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+     const VkPipelineStageFlags XFER = VK_PIPELINE_STAGE_TRANSFER_BIT;
+     const VkPipelineStageFlags READ = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+diff --git a/tests/shaders/test_shaders.c b/tests/shaders/test_shaders.c
+index 16170e5..1b04034 100644
+--- a/tests/shaders/test_shaders.c
++++ b/tests/shaders/test_shaders.c
+@@ -2809,7 +2809,10 @@ static void testModel(void) {
+     targetFree(&t);
+ }
+
++static void testFlatMips(uint32_t w, uint32_t h, int timed);
++
+ static void testSupersample(void) {
++    testFlatMips(512, 256, 0);
+     const uint32_t W = 256, H = 128;
+     uint8_t* px = malloc((size_t)2 * W * H * 4);
+     // Left half a one pixel checkerboard, right half solid blue
+@@ -3063,7 +3066,71 @@ static void recSupersample(VkCommandBuffer cmd, void* u) {
+     mlxr_pass_supersample(P, cmd, &b->small->t, &sp);
+ }
+
++typedef struct {
++    VkhImage pic;
++    MlxrTarget src;
++    Target dst;
++    MlxrWarpParams warp;
++    int taps;
++} FlatMips;
++
++static void recordFlatMips(VkCommandBuffer cmd, void* user) {
++    FlatMips* f = user;
++    MlxrSupersampleParams sp = {f->pic.view, {0, 0, 1, 1}, f->taps};
++    vkh_layout(&vk, &f->pic, COLOR_ATT);
++    mlxr_pass_warp(P, cmd, &f->src, &f->warp);
++    mlxr_record_mips(cmd, f->pic.image, f->pic.width, f->pic.height, f->pic.mips);
++    f->pic.layout = SHADER_READ;
++    vkh_layout(&vk, &f->dst.img, COLOR_ATT);
++    mlxr_pass_supersample(P, cmd, &f->dst.t, &sp);
++}
++
++// A non-integral reduction of a fine pattern makes a change of LOD visible.
++static void testFlatMips(uint32_t w, uint32_t h, int timed) {
++    uint32_t tw = w * 7 / 16, th = h * 7 / 16, levels = 1;
++    for (uint32_t m = w; m > 1; m >>= 1) levels++;
++    Video video;
++    if (videoMake(&video, w, h, fillDetail)) {
++        check(0, "flat supersample video fixture");
++        return;
++    }
++    FlatMips f = {0};
++    f.warp = warpDefaults(&video.yuv);
++    f.src.format = UNORM;
++    f.src.rect.extent = (VkExtent2D){w, h};
++    if (targetMake(&f.dst, tw, th, UNORM)) {
++        check(0, "flat supersample target");
++        videoFree(&video);
++        return;
++    }
++    for (f.taps = 2; f.taps <= 4; f.taps += 2) {
++        uint8_t* reference = NULL;
++        for (int flat = 0; flat <= 1; flat++) {
++            if (vkh_image_mips(&vk, w, h, UNORM, flat ? 1 : levels, &f.pic, &f.src.view)) {
++                check(0, "flat supersample warp image");
++                break;
++            }
++            recordFlatMips(vkh_begin(&vk), &f);
++            check(!vkh_submit(&vk), "flat supersample submit");
++            uint8_t* got = readTarget(&f.dst);
++            if (!flat) reference = got;
++            else {
++                check(!memcmp(reference, got, (size_t)tw * th * 4), "flat supersample unchanged at %d taps", f.taps);
++                free(got);
++            }
++            if (timed) note("%ux%u flat warp + supersample, %d taps, %u levels: %.3f ms",
++                            w, h, f.taps, f.pic.mips, timeIt(recordFlatMips, &f, 31));
++            vkDestroyImageView(vk.device, f.src.view, NULL);
++            vkh_image_free(&vk, &f.pic);
++        }
++        free(reference);
++    }
++    targetFree(&f.dst);
++    videoFree(&video);
++}
++
+ static void testBench(void) {
++    testFlatMips(2560, 1440, 1);
+     const uint32_t sizes[2][2] = {{1920, 1080}, {3840, 2160}};
+     for (int s = 0; s < 2; s++) {
+         uint32_t W = sizes[s][0], H = sizes[s][1];
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index 075994c..9f4940f 100644
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -761,12 +761,12 @@ static int curvePicture(XrCtx* ctx, XrCurve* cv, int w, int h, int pics) {
+     const XrVk* vk = ctx->vk;
+     vkDeviceWaitIdle(vk->device);
+     curveFreePicture(vk, cv);
+-    // Native: a full mip chain, made after every warp (curveMips), so the
+-    // panel pass shrinking a 2560 wide picture to the few hundred pixels it
+-    // covers in an eye filters it rather than skipping texels (text crawled
+-    // and broke up as the head moved, owner 2026-10-10)
++    // Only the projection panel samples a mip chain. The separate flat
++    // supersample target uses pushTex's linear sampler clamped to LOD 0.
+     uint32_t mips = 1;
+-    for (int m = w > h ? w : h; m > 1; m >>= 1) mips++;
++    if (cv->mode == 1) {
++        for (int m = w > h ? w : h; m > 1; m >>= 1) mips++;
++    }
+     for (int i = 0; i < pics; i++) {
+         if (curvePictureMake(vk, &cv->pic[i], w, h, mips) != 0) {
+             curveFreePicture(vk, cv);
