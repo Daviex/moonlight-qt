@@ -1,5 +1,6 @@
 #include "ffmpeg.h"
 #include <CaptureClock.h>
+#include "decodepacket.h"
 #include "framecapturetimestamp.h"
 #include "performancestats.h"
 #include "videothreadpriority.h"
@@ -308,7 +309,6 @@ FFmpegVideoDecoder::FFmpegVideoDecoder(bool testOnly)
     : m_Pkt(av_packet_alloc()),
       m_VideoDecoderCtx(nullptr),
       m_RequiredPixelFormat(AV_PIX_FMT_NONE),
-      m_DecodeBuffer(1024 * 1024, 0),
       m_HwDecodeCfg(nullptr),
       m_BackendRenderer(nullptr),
       m_FrontendRenderer(nullptr),
@@ -373,6 +373,7 @@ void FFmpegVideoDecoder::reset()
     }
 
     m_FramesIn = m_FramesOut = 0;
+    if (m_Pkt) av_packet_unref(m_Pkt);
     m_FrameInfoQueue.clear();
     m_FrameSubmitTimeQueue.clear();
     m_FrameDecodeHoldQueue.clear();
@@ -2520,7 +2521,7 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
     auto* trace = m_FrontendRenderer->gpuDiagnosticTrace();
     PyroWaveDecoder::DecodeDiagnostics diagnostics;
     const auto beginUs = trace ? LiGetMicroseconds() : 0;
-    const bool decoded = m_PyroWave->decode(reinterpret_cast<const uint8_t*>(m_DecodeBuffer.constData()), length,
+    const bool decoded = m_PyroWave->decode(m_Pkt->data, length,
                             m_PyroWavePackets, m_PyroWaveCriticalPackets, frame,
                             trace ? &diagnostics : nullptr);
     if (trace) {
@@ -2783,8 +2784,9 @@ void FFmpegVideoDecoder::writeBuffer(PLENTRY entry, int& offset)
             // Since it prepended one extra byte, subtract one from the returned length.
             //
             // Pass the SPS through unmodified if the write fails.
-            int writeLength = write_nal_unit(stream, (uint8_t*)&m_DecodeBuffer.data()[initialOffset + nalStart - 1],
-                                             MAX_SPS_EXTRA_SIZE + entry->length - nalStart);
+            int writeLength = write_nal_unit(stream, m_Pkt->data + initialOffset + nalStart - 1,
+                                             (std::min)(MAX_SPS_EXTRA_SIZE + entry->length,
+                                                        m_Pkt->size - initialOffset) - nalStart);
             if (writeLength < 0) {
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                             "Failed to write modified SPS");
@@ -2795,14 +2797,14 @@ void FFmpegVideoDecoder::writeBuffer(PLENTRY entry, int& offset)
             offset += writeLength - 1;
 
             // Copy the NALU prefix over from the original SPS
-            memcpy(&m_DecodeBuffer.data()[initialOffset], entry->data, nalStart);
+            memcpy(m_Pkt->data + initialOffset, entry->data, nalStart);
             offset += nalStart;
 
 #ifdef QT_DEBUG
             // If we didn't need a fixup, the SPS should have stayed the exact same
             if (!needsFixup) {
                 SDL_assert(offset - initialOffset == entry->length);
-                SDL_assert(memcmp(&m_DecodeBuffer.data()[initialOffset], entry->data, entry->length) == 0);
+                SDL_assert(memcmp(m_Pkt->data + initialOffset, entry->data, entry->length) == 0);
             }
             else {
                 // The SPS should never get smaller with a fixup
@@ -2813,7 +2815,7 @@ void FFmpegVideoDecoder::writeBuffer(PLENTRY entry, int& offset)
 #ifndef QT_DEBUG
         else {
             // Write the SPS as-is if it required no modification
-            memcpy(&m_DecodeBuffer.data()[offset],
+            memcpy(m_Pkt->data + offset,
                    entry->data,
                    entry->length);
             offset += entry->length;
@@ -2825,7 +2827,7 @@ void FFmpegVideoDecoder::writeBuffer(PLENTRY entry, int& offset)
     else {
 WriteUnmodifiedBuffer:
         // Write the buffer as-is
-        memcpy(&m_DecodeBuffer.data()[offset],
+        memcpy(m_Pkt->data + offset,
                entry->data,
                entry->length);
         offset += entry->length;
@@ -3337,19 +3339,19 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         }
     }
 
-    int requiredBufferSize = du->fullLength;
-    if (du->frameType == FRAME_TYPE_IDR) {
-        // Add some extra space in case we need to do an SPS fixup
-        requiredBufferSize += MAX_SPS_EXTRA_SIZE;
+    const int extra = du->frameType == FRAME_TYPE_IDR ? MAX_SPS_EXTRA_SIZE : 0;
+    if (!DecodePacket::prepare(m_Pkt, du->fullLength, extra)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not allocate a %d-byte decode packet", du->fullLength);
+        return DR_NEED_IDR;
     }
-
-    // Ensure the decoder buffer is large enough
-    m_DecodeBuffer.reserve(requiredBufferSize + AV_INPUT_BUFFER_PADDING_SIZE);
 
     int offset = 0;
     m_PyroWavePackets.clear();
     m_PyroWaveCriticalPackets = du->pyrowaveCriticalPackets;
     while (entry != nullptr) {
+        if (entry->length < 0 || entry->length > m_Pkt->size - offset) {
+            return DR_NEED_IDR;
+        }
         const int entryOffset = offset;
         writeBuffer(entry, offset);
         if (m_PyroWaveActive) {
@@ -3361,8 +3363,7 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         entry = entry->next;
     }
 
-    m_Pkt->data = reinterpret_cast<uint8_t*>(m_DecodeBuffer.data());
-    m_Pkt->size = offset;
+    DecodePacket::finish(m_Pkt, offset);
 
     if (du->frameType == FRAME_TYPE_IDR) {
         m_Pkt->flags = AV_PKT_FLAG_KEY;

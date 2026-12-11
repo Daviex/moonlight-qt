@@ -47,10 +47,12 @@ ListView {
         target: shelf.model
         function onRowsAboutToBeInserted() { shelf.modelChanging = true }
         function onRowsAboutToBeRemoved() { shelf.modelChanging = true }
+        function onRowsAboutToBeMoved() { shelf.modelChanging = true }
         function onModelAboutToBeReset() { shelf.modelChanging = true }
         function onLayoutAboutToBeChanged() { shelf.modelChanging = true }
         function onRowsInserted() { shelf.queueRestore() }
         function onRowsRemoved() { shelf.queueRestore() }
+        function onRowsMoved() { shelf.queueRestore() }
         function onModelReset() { shelf.queueRestore() }
         function onLayoutChanged() { shelf.queueRestore() }
         function onDataChanged() { shelf.selectionChanged() }

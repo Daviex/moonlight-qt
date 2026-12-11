@@ -4,11 +4,12 @@
 #include "backend/computermanager.h"
 #include "streaming/session.h"
 #include "settings/gamestreamingsettings.h"
+#include "visibleappmodel.h"
 
 #include <QAbstractListModel>
 #include <QVector>
 
-class AppModel : public QAbstractListModel
+class AppModel : public VisibleAppModel
 {
     Q_OBJECT
     Q_PROPERTY(bool appListLoading READ appListLoading NOTIFY appListStateChanged)
@@ -95,10 +96,6 @@ private:
 
     void updateAppList(QVector<NvApp> newList);
 
-    QVector<NvApp> getVisibleApps(const QVector<NvApp>& appList);
-
-    bool isAppCurrentlyVisible(const NvApp& app);
-
     void updateSleepAction();
     void updateAppListState();
     bool m_AppListLoading = true;
@@ -114,7 +111,7 @@ private:
     NvComputer* m_Computer = nullptr;
     BoxArtManager m_BoxArtManager;
     ComputerManager* m_ComputerManager = nullptr;
-    QVector<NvApp> m_VisibleApps, m_AllApps;
+    QVector<NvApp> m_AllApps;
     int m_CurrentGameId = 0;
     bool m_ShowHiddenGames = false;
 };

@@ -24,8 +24,6 @@ class NvComputer
     friend class PendingQuitTask;
 
 private:
-    void sortAppList();
-
     bool updateAppList(QVector<NvApp> newAppList);
 
     bool pendingQuit;

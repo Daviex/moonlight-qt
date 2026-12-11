@@ -2,7 +2,6 @@
 
 #include <functional>
 #include <memory>
-#include <QByteArray>
 #include <QQueue>
 #include <QSet>
 #include <set>
@@ -137,7 +136,6 @@ private:
     AVPacket* m_Pkt;
     AVCodecContext* m_VideoDecoderCtx;
     enum AVPixelFormat m_RequiredPixelFormat;
-    QByteArray m_DecodeBuffer;
     const AVCodecHWConfig* m_HwDecodeCfg;
     IFFmpegRenderer* m_BackendRenderer;
     IFFmpegRenderer* m_FrontendRenderer;

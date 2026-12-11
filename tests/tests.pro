@@ -9,11 +9,17 @@ contains(CONFIG, tests) {
     SUBDIRS += powerActions powerActionView
     launchWarning.file = $$PWD/backend/launchwarning.pro
     SUBDIRS += launchWarning
+    appList.file = $$PWD/backend/applist.pro
+    SUBDIRS += appList
     SUBDIRS += updates
     SUBDIRS += vrr
     SUBDIRS += haptics
     SUBDIRS += steamcontroller
     SUBDIRS += pyrowave
+    linux:!android:packagesExist(libavcodec libavutil) {
+        decodePacket.file = $$PWD/video/decodepacket.pro
+        SUBDIRS += decodePacket
+    }
     linux:!android:contains(CONFIG, steam-frame-xr) {
         steamFrameHandoff.file = $$PWD/steam-frame/steam-frame.pro
         SUBDIRS += steamFrameHandoff

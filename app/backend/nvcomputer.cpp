@@ -1,4 +1,5 @@
 #include "nvcomputer.h"
+#include "applist.h"
 #include "poweractions.h"
 #include "framelimitercapabilities.h"
 #include "nvapp.h"
@@ -58,7 +59,7 @@ NvComputer::NvComputer(QSettings& settings)
         this->appList.append(app);
     }
     settings.endArray();
-    sortAppList();
+    AppList::sort(appList);
 
     this->currentGameId = 0;
     this->pairState = PS_UNKNOWN;
@@ -127,13 +128,6 @@ bool NvComputer::isEqualSerialized(const NvComputer &that) const
            this->serverCert == that.serverCert &&
            this->isNvidiaServerSoftware == that.isNvidiaServerSoftware &&
            this->appList == that.appList;
-}
-
-void NvComputer::sortAppList()
-{
-    std::stable_sort(appList.begin(), appList.end(), [](const NvApp& app1, const NvApp& app2) {
-       return app1.name.toLower() < app2.name.toLower();
-    });
 }
 
 NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
@@ -507,23 +501,7 @@ NvComputer::ReachabilityType NvComputer::getActiveAddressReachability() const
 }
 
 bool NvComputer::updateAppList(QVector<NvApp> newAppList) {
-    if (appList == newAppList) {
-        return false;
-    }
-
-    // Propagate client-side attributes to the new app list
-    for (const NvApp& existingApp : std::as_const(appList)) {
-        for (NvApp& newApp : newAppList) {
-            if (existingApp.id == newApp.id) {
-                newApp.hidden = existingApp.hidden;
-                newApp.directLaunch = existingApp.directLaunch;
-            }
-        }
-    }
-
-    appList = newAppList;
-    sortAppList();
-    return true;
+    return AppList::merge(appList, std::move(newAppList));
 }
 
 QVector<NvAddress> NvComputer::uniqueAddresses() const

@@ -242,6 +242,7 @@ HEADERS += \
     SDL_compat.h \
     backend/nvaddress.h \
     backend/nvapp.h \
+    backend/applist.h \
     backend/profilemanager.h \
     cli/pair.h \
     settings/compatfetcher.h \
@@ -287,6 +288,7 @@ HEADERS += \
     gui/computermodel.h \
     gui/onlinecomputerentries.h \
     gui/appmodel.h \
+    gui/visibleappmodel.h \
     gui/recentappsmodel.h \
     streaming/video/decoder.h \
     streaming/vrrratepolicy.h \
@@ -328,6 +330,7 @@ ffmpeg {
 
     HEADERS += \
         streaming/video/ffmpeg.h \
+        streaming/video/decodepacket.h \
         streaming/video/incomingframetiming.h \
         streaming/video/ffmpeg-renderers/renderer.h \
         streaming/video/ffmpeg-renderers/genhwaccel.h \
