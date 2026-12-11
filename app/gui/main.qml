@@ -39,7 +39,8 @@ ApplicationWindow {
     Material.primary: Style.surface
     Material.background: Style.background
     Material.foreground: Style.text
-    readonly property bool toolbarFocused: homeButton.activeFocus || pcsButton.activeFocus || settingsButton.activeFocus
+    readonly property bool toolbarFocused: homeButton.activeFocus || pcsButton.activeFocus || settingsButton.activeFocus ||
+                                           profilesButton.activeFocus || exitButton.activeFocus
     readonly property bool controllerInput: SdlGamepadKeyNavigation.inputMethod === "controller"
     // Gamescope can fill the display without reporting Window.FullScreen to Qt.
     readonly property bool largeGameActionLayout: SystemProperties.isGamescopeSession || visibility === Window.FullScreen
@@ -475,7 +476,6 @@ ApplicationWindow {
 
     header: ToolBar {
         id: toolBar
-        enabled: !window.profilePageActive
         Keys.forwardTo: [stackView]
         height: Style.px(72, window)
         background: Rectangle { color: Style.background }
@@ -486,29 +486,45 @@ ApplicationWindow {
             ConsoleText { text: qsTr("Moonlight"); font.weight: Font.DemiBold; visible: window.width >= 1100; Layout.rightMargin: Style.px(24, window) }
             ConsoleButton {
                 id: homeButton; text: qsTr("Home"); textOnly: true; selected: stackView.currentItem instanceof AppView
+                enabled: !window.profilePageActive
                 onClicked: window.showHome(); KeyNavigation.right: settingsButton
                 Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
             }
             ConsoleButton {
                 id: settingsButton; text: qsTr("Settings"); textOnly: true; selected: stackView.currentItem instanceof SettingsView
+                enabled: !window.profilePageActive
                 onClicked: window.openSettings(); KeyNavigation.left: homeButton; KeyNavigation.right: pcsButton
                 Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
                 Shortcut { sequences: [StandardKey.Preferences]; onActivated: settingsButton.clicked() }
             }
             ConsoleButton {
                 id: pcsButton; text: qsTr("PCs"); textOnly: true; selected: stackView.currentItem instanceof PcView
+                enabled: !window.profilePageActive
+                KeyNavigation.right: exitButton.visible ? (profilesButton.visible ? profilesButton : exitButton) : null
                 onClicked: window.showPcs(); KeyNavigation.left: settingsButton
                 Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
             }
             ConsoleButton {
+                id: profilesButton
                 text: qsTr("Profiles")
                 visible: window.usesProfilePicker && !window.profilePageActive
                 textOnly: true
                 onClicked: window.returnToProfileSelection()
+                KeyNavigation.right: exitButton.visible ? exitButton : null
+                Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
             }
             Item { Layout.fillWidth: true }
             Rectangle { visible: window.selectedHostName.length > 0 && window.width >= 1100; Layout.preferredWidth: Style.px(8, window); Layout.preferredHeight: Style.px(8, window); radius: width/2; color: Style.ok }
             ConsoleText { text: window.selectedHostName; role: "secondary"; elide: Text.ElideRight; Layout.maximumWidth: window.width * 0.2; visible: window.width >= 1100 }
+            ConsoleButton {
+                id: exitButton
+                objectName: "launcherExitButton"
+                visible: SystemProperties.steamFrameSession && isGuiLaunch
+                text: qsTr("Exit")
+                Accessible.name: qsTr("Quit Moonlight")
+                onClicked: window.requestQuit()
+                Keys.onDownPressed: stackView.currentItem.forceActiveFocus()
+            }
         }
     }
     footer: Item {
@@ -596,15 +612,15 @@ ApplicationWindow {
         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Gamepad-Mapping"
     }
 
-    // This dialog appears when quitting via keyboard or gamepad button
     NavigableMessageDialog {
         id: quitConfirmationDialog
+        objectName: "launcherExitDialog"
         standardButtons: Dialog.Yes | Dialog.No
         text: qsTr("Are you sure you want to quit?")
         // For keyboard/gamepad navigation
         initialFocusButton: Dialog.No
         acceptText: qsTr("Quit Moonlight")
-        rejectText: qsTr("Keep playing")
+        rejectText: SystemProperties.steamFrameSession ? qsTr("Cancel") : qsTr("Keep playing")
         onAccepted: Qt.quit()
     }
 

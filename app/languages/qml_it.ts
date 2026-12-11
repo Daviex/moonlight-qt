@@ -1311,6 +1311,22 @@
 <context>
     <name>main</name>
     <message>
+        <source>Exit</source>
+        <translation>Esci</translation>
+    </message>
+    <message>
+        <source>Quit Moonlight</source>
+        <translation>Esci da Moonlight</translation>
+    </message>
+    <message>
+        <source>Quit Moonlight?</source>
+        <translation>Vuoi uscire da Moonlight?</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
+    <message>
         <source>Profiles</source>
         <translation>Profili</translation>
     </message>

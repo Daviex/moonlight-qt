@@ -1057,6 +1057,33 @@ private slots:
         QCOMPARE(recent.get(1).value("appid").toInt(), 2);
         QSettings().remove(key);
     }
+    void frameLauncherPointerExit() {
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(CONSOLE_MOCKS_PATH));
+        engine.rootContext()->setContextProperty("initialView", QString("qrc:/gui/ProfileSelectionView.qml"));
+        engine.rootContext()->setContextProperty("isGuiLaunch", true);
+        engine.load(QUrl("qrc:/gui/main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* root = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(root);
+        auto* exit = root->findChild<QQuickItem*>("launcherExitButton");
+        auto* dialog = root->findChild<QObject*>("launcherExitDialog");
+        QVERIFY(exit && !exit->isVisible() && dialog);
+        QQmlExpression frame(qmlContext(root), root, "SystemProperties.steamFrameSession = true");
+        frame.evaluate();
+        QVERIFY2(!frame.hasError(), qPrintable(frame.error().toString()));
+        QTRY_VERIFY(root->property("profilePageActive").toBool());
+        QTRY_VERIFY(exit->isVisible() && exit->isEnabled() && exit->width() > 0);
+        settleLayout(engine, root);
+        QTest::mouseClick(root, Qt::LeftButton, Qt::NoModifier,
+                          exit->mapToScene(exit->boundingRect().center()).toPoint());
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY(root->activeFocusItem() && root->activeFocusItem()->property("text").toString() == "Cancel");
+        QTest::keyClick(root, Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(root->property("profilePageActive").toBool());
+    }
+
     void profileSelectionOpensConsolePagesWithoutQuickEffects() {
         QQmlApplicationEngine engine;
         engine.addImportPath(QStringLiteral(CONSOLE_MOCKS_PATH));

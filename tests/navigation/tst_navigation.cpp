@@ -497,6 +497,35 @@ private slots:
         QCOMPARE(evaluate("ProfileManager.activeProfileId").toString(), QString("default"));
     }
 
+    void frameLauncherPointerExit()
+    {
+        auto* exit = m_Window->findChild<QQuickItem*>("launcherExitButton");
+        QVERIFY(exit && !exit->isVisible());
+        evaluate("SystemProperties.steamFrameSession = true");
+        QSignalSpy quits(m_Engine.get(), &QQmlEngine::quit);
+        const auto click = [&](QQuickItem* item) {
+            QVERIFY(item && item->isVisible() && item->isEnabled());
+            const auto center = item->mapToScene(item->boundingRect().center()).toPoint();
+            QVERIFY(QRect(QPoint(), m_Window->size()).contains(center));
+            QTest::mouseClick(m_Window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        };
+        for (const bool profiles : {false, true}) {
+            if (profiles) {
+                evaluate("window.returnToProfileSelection()");
+                QTRY_VERIFY(!busy());
+            }
+            QTRY_VERIFY(exit->isVisible() && exit->width() > 0);
+            click(exit);
+            QTRY_VERIFY(evaluate("quitConfirmationDialog.opened").toBool());
+            QTRY_VERIFY(evaluate("quitConfirmationDialog.standardButton(Dialog.No).activeFocus").toBool());
+            QCOMPARE(quits.count(), 0);
+            const auto button = profiles ? "Dialog.Yes" : "Dialog.No";
+            click(qobject_cast<QQuickItem*>(evaluate(QString("quitConfirmationDialog.standardButton(%1)").arg(button)).value<QObject*>()));
+            QTRY_VERIFY(!evaluate("quitConfirmationDialog.visible").toBool());
+            QCOMPARE(quits.count(), profiles ? 1 : 0);
+        }
+    }
+
     void dismissQuitDialogRestoresProfileFocus()
     {
         evaluate("window.returnToProfileSelection()");

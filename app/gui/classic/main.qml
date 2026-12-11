@@ -380,6 +380,22 @@ ApplicationWindow {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Settings") + (settingsShortcut.nativeText ? (" ("+settingsShortcut.nativeText+")") : "")
                 }
+
+                NavigableToolButton {
+                    objectName: "launcherExitButton"
+                    visible: SystemProperties.steamFrameSession && isGuiLaunch
+                    iconSource: "qrc:/res/exit.svg"
+                    icon.width: toolBar.height / 2
+                    icon.height: toolBar.height / 2
+                    text: qsTr("Exit")
+                    display: toolBar.width >= 900 ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
+                    Accessible.name: qsTr("Quit Moonlight")
+                    ToolTip.text: Accessible.name
+                    ToolTip.delay: 600
+                    ToolTip.visible: hovered
+                    onClicked: quitConfirmationDialog.open()
+                    Keys.onDownPressed: stackView.currentItem.forceActiveFocus(Qt.TabFocusReason)
+                }
             }
         }
     }
@@ -658,12 +674,12 @@ ApplicationWindow {
         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Gamepad-Mapping"
     }
 
-    // This dialog appears when quitting via keyboard or gamepad button
     NavigableMessageDialog {
         id: quitConfirmationDialog
+        objectName: "launcherExitDialog"
         standardButtons: Dialog.Yes | Dialog.No
-        text: qsTr("Are you sure you want to quit?")
-        // For keyboard/gamepad navigation
+        text: SystemProperties.steamFrameSession ? qsTr("Quit Moonlight?") : qsTr("Are you sure you want to quit?")
+        initialFocusButton: Dialog.No
         onAccepted: Qt.quit()
     }
 
