@@ -17,7 +17,7 @@ public:
     void stop();
 
     QUrl
-    loadBoxArt(NvComputer* computer, NvApp& app);
+    loadBoxArt(NvComputer* computer, const NvApp& app);
 
     static
     void

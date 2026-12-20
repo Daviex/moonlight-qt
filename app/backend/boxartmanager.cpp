@@ -54,7 +54,7 @@ class NetworkBoxArtLoadTask : public QObject, public QRunnable
     Q_OBJECT
 
 public:
-    NetworkBoxArtLoadTask(BoxArtManager* boxArtManager, NvComputer* computer, NvApp& app)
+    NetworkBoxArtLoadTask(BoxArtManager* boxArtManager, NvComputer* computer, const NvApp& app)
         : m_Bam(boxArtManager),
           m_Computer(computer),
           m_App(app)
@@ -82,7 +82,7 @@ private:
     NvApp m_App;
 };
 
-QUrl BoxArtManager::loadBoxArt(NvComputer* computer, NvApp& app)
+QUrl BoxArtManager::loadBoxArt(NvComputer* computer, const NvApp& app)
 {
     if (!m_ProfileActive) {
         return QUrl("qrc:/res/no_app_image.png");

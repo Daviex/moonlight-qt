@@ -518,6 +518,11 @@ specific use site; a converted RTP number still needs a client-clock mapping.
 
 ## 6. Decoder ownership and renderer handoff
 
+The Qt FFmpeg path assembles compressed fragments directly into an AVPacket
+with reference-counted storage. It reuses that storage only with exclusive
+ownership and clears the decoder padding after any SPS rewrite. PyroWave
+reads the same contiguous bytes synchronously.
+
 The production FFmpeg decoder starts a dedicated `FFDecoder` thread after
 renderer setup. It waits through `LiWaitForNextVideoFrame()` when no packets are
 outstanding and interleaves pulling compressed input with draining FFmpeg output
@@ -2290,6 +2295,12 @@ become saturated where the live worker would shed frames, invalidating its
 latency result. Use matched live A/B evidence for visible behavior.
 
 ## Client profile lifecycle
+
+Host polls preserve hidden and direct-launch flags by app ID before checking
+for changes. The launcher takes a catalogue snapshot under the host read lock,
+then publishes visible titles in sorted batches outside the lock. A title
+hidden while the page is open stays visible until navigation away, so the
+user can undo the change. Row moves preserve the selected game's identity.
 
 Client profiles isolate identity, paired hosts, preferences, controller mappings
 and artwork. A profile change suspends HTTP requests, cancels existing clients,
