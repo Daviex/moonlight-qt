@@ -1,0 +1,486 @@
+diff --git a/tests/m4/test_cogrows.c b/tests/m4/test_cogrows.c
+index 072cbabd4370ee1ecc0b7ec5109a067994daf905..cdb69031e26f02bfa21d8dd6e168ce7c7c9ed661 100644
+--- a/tests/m4/test_cogrows.c
++++ b/tests/m4/test_cogrows.c
+@@ -331,7 +331,8 @@ static void cellMakes(const World* w, int tab, int row, int cell, Settings* s, T
+     case COG_TAB_PICTURE * 100 + 13: s->hdr = cell; break;
+     case COG_TAB_PICTURE * 100 + 17: s->hotspot_off = cell; break;   // native (lane flatfix2)
+     case COG_TAB_PICTURE * 100 + 18: s->screen_split = cell; break;   // native (lane screens-160)
+-    case COG_TAB_PICTURE * 100 + 19: s->cpu_all_cores = cell; break;   // native (1.4.0)
++    case COG_TAB_PICTURE * 100 + 19: s->gaze_overlay = cell; break;
++    case COG_TAB_PICTURE * 100 + 20: s->cpu_all_cores = cell; break;   // native (1.4.0)
+     case COG_TAB_3D * 100 + 0: t->stereoLive = cell; break;
+     case COG_TAB_3D * 100 + 1: s->stereo_source = cell; break;
+     case COG_TAB_3D * 100 + 2:
+diff --git a/tests/ui/test_panels.c b/tests/ui/test_panels.c
+index fa469c9b73289530ef8bf2904cf890b403064e07..31e75bc4e24ccf2fd6d9996d6dcf554893c4fc51 100644
+--- a/tests/ui/test_panels.c
++++ b/tests/ui/test_panels.c
+@@ -108,10 +108,10 @@ static int drawn_on(UiPanelId panel, const UiView* v, const char* text) {
+     // joined where they broke
+     for (int i = 0; i + 1 < access_ntexts; i++) {
+         char two[330], three[500];
+-        snprintf(two, sizeof two, "%s %s", access_texts[i], access_texts[i + 1]);
++        snprintf(two, sizeof two, "%.159s %.159s", access_texts[i], access_texts[i + 1]);
+         if (strcmp(two, text) == 0) return 1;
+         if (i + 2 < access_ntexts) {
+-            snprintf(three, sizeof three, "%s %s", two, access_texts[i + 2]);
++            snprintf(three, sizeof three, "%s %.159s", two, access_texts[i + 2]);
+             if (strcmp(three, text) == 0) return 1;
+         }
+     }
+@@ -374,7 +374,10 @@ static void test_cog_rows_present(void) {
+         for (int x = 0; x < COG_TAB_COUNT; x++) CHECK(ui_hits_find(&hits, UI_HIT_TAB, x, -1) >= 0);
+         free(g.base);
+     }
+-    CHECK(cogRowCells(COG_TAB_PICTURE, COG_PICTURE_ROW_STATS) == 5);
++    CHECK(cogRowCells(COG_TAB_PICTURE, COG_PICTURE_ROW_STATS) == 6);
++    CHECK(strcmp(ui_cog_option_text(COG_OPTION_STATS, 4), "Graphs") == 0);
++    CHECK(strcmp(ui_cog_option_text(COG_OPTION_STATS, 5), "Device") == 0);
++    CHECK(cogRowOption(COG_TAB_PICTURE, COG_PICTURE_ROW_GAZE_OVERLAY) == COG_OPTION_GAZE_OVERLAY);
+     // Native (lane screens-160): Split screen's cells are live with nothing in its way, and while it shows the Screen
+     // tab's Preset is not (lane splitcurve-160: Curve is, the selected screen's)
+     s.head_locked = 0;
+@@ -728,13 +731,13 @@ static void test_stats_row(void) {
+     v.cog_tab = COG_TAB_PICTURE;
+     Guarded g;
+     for (int on = 0; on < 2; on++) {
+-        for (int style = 0; style < 4; style++) {
++        for (int style = 0; style < COG_STATS_CELLS - 1; style++) {
+             s.stats = on;
+             s.stats_style = style;
+-            s.stats_position = style;
++            s.stats_position = style % cogRowCells(COG_TAB_PICTURE, COG_PICTURE_ROW_STATS_POS);
+             draw(UI_PANEL_COG, &v, 1.0f, &g);
+             CHECK(ringed_cell(&g, COG_PICTURE_ROW_STATS) == (on ? 1 + style : 0));
+-            CHECK(ringed_cell(&g, COG_PICTURE_ROW_STATS_POS) == style);
++            CHECK(ringed_cell(&g, COG_PICTURE_ROW_STATS_POS) == s.stats_position);
+             free(g.base);
+         }
+     }
+diff --git a/tests/ui/test_settings.c b/tests/ui/test_settings.c
+index c54aa4552bb063f59ba7eb2bf64bfd6fb3ecd2ea..1006a4f86c002fd768c8c183043be51cc26da772 100644
+--- a/tests/ui/test_settings.c
++++ b/tests/ui/test_settings.c
+@@ -63,7 +63,7 @@ static void test_defaults(void) {
+     s.passthrough = 1;
+     CHECK(settings_environment_id(&s) == ENV_ID_PASSTHROUGH);
+     s.passthrough = 0;
+-    CHECK(geti(&s, "depth_source") == DEPTH_SOURCE_FULL && DEPTH_SOURCE_FULL == 0);   // ZipDepth Full, the default
++    CHECK(geti(&s, "depth_source") == DEPTH_SOURCE_LIGHT);
+     CHECK(geti(&s, "env_res") == ENV_RES_STANDARD);
+     CHECK(geti(&s, "picture_brightness") == 0 && geti(&s, "picture_contrast") == 100);
+     CHECK(geti(&s, "picture_gamma") == 100 && geti(&s, "picture_saturation") == 100);
+@@ -771,28 +771,27 @@ static void test_stereo_source(void) {
+     CHECK(v.stereo_ok && v.bar_show_stereo && v.stereo_source == STEREO_SOURCE_SBS);
+ }
+
+-// Native (ncnn): ZipDepth Full (zipdepth) is the default depth model. A file that never chose one
+-// (1.3.2 wrote "#depth_source = zipdepth", commented out) takes it; a saved zipdepth stays, and is
+-// written commented out (as is the default), so it follows the program's default
++// The Qt bundle defaults to Light. A commented entry follows this default,
++// while an explicitly selected Full model must survive a save and reload.
+ static void test_depth_source_default(void) {
+     Settings s;
+     settings_defaults(&s);
+-    CHECK(s.depth_source == DEPTH_SOURCE_FULL);
++    CHECK(s.depth_source == DEPTH_SOURCE_LIGHT);
+     CHECK(settings_separation_units(&s) == 6);   // ZipDepth's own
+     char* text = settings_to_text(&s);
+-    CHECK(text != NULL && strstr(text, "\n#depth_source = zipdepth\n") != NULL);
++    CHECK(text != NULL && strstr(text, "\n#depth_source = zipdepth-light\n") != NULL);
+     free(text);
+     Settings old;
+     settings_defaults(&old);
+     settings_from_text(&old, "[vr]\n#depth_source = zipdepth\n", NULL);
+-    CHECK(old.depth_source == DEPTH_SOURCE_FULL);
++    CHECK(old.depth_source == DEPTH_SOURCE_LIGHT);
+     Settings full;
+     settings_defaults(&full);
+     SettingsLoadInfo info;
+     settings_from_text(&full, "[vr]\ndepth_source = zipdepth\n", &info);
+     CHECK(full.depth_source == DEPTH_SOURCE_FULL && info.bad == 0);
+     text = settings_to_text(&full);
+-    CHECK(text != NULL && strstr(text, "\n#depth_source = zipdepth\n") != NULL);
++    CHECK(text != NULL && strstr(text, "\ndepth_source = zipdepth\n") != NULL);
+     Settings back;
+     settings_defaults(&back);
+     settings_from_text(&back, text, NULL);
+@@ -805,13 +804,13 @@ static void test_depth_source_default(void) {
+     text = settings_to_text(&other);
+     CHECK(text != NULL && strstr(text, "\ndepth_source = off\n") != NULL);
+     free(text);
+-    // ZipDepth Light: written active under its own name, read back
++    // ZipDepth Light follows the default and is saved under its current name.
+     Settings light;
+     settings_defaults(&light);
+     light.depth_source = DEPTH_SOURCE_LIGHT;
+     CHECK(settings_separation_units(&light) == 6);   // ZipDepth's own, Light too
+     text = settings_to_text(&light);
+-    CHECK(text != NULL && strstr(text, "\ndepth_source = zipdepth-light\n") != NULL);
++    CHECK(text != NULL && strstr(text, "\n#depth_source = zipdepth-light\n") != NULL);
+     settings_defaults(&back);
+     settings_from_text(&back, text, &info);
+     CHECK(back.depth_source == DEPTH_SOURCE_LIGHT && info.bad == 0);
+@@ -838,7 +837,7 @@ static void test_depth_source_default(void) {
+     settings_from_text(&mig, "[vr]\ndepth_source = zipdepth-int8\n", &info);
+     CHECK(mig.depth_source == DEPTH_SOURCE_LIGHT && info.bad == 0);
+     text = settings_to_text(&mig);
+-    CHECK(text != NULL && strstr(text, "\ndepth_source = zipdepth-light\n") != NULL);
++    CHECK(text != NULL && strstr(text, "\n#depth_source = zipdepth-light\n") != NULL);
+     free(text);
+     settings_defaults(&mig);
+     settings_from_text(&mig, "[vr]\ndepth_source = ZipDepth-Int8\n", &info);
+@@ -1228,17 +1227,17 @@ static void test_session_limits(void) {
+     Settings s;
+     SettingsLoadInfo info;
+     settings_defaults(&s);
+-    CHECK(s.doff_disconnect == 60 && s.idle_disconnect == 0);   // a minute, and no idle limit
++    CHECK(s.doff_disconnect == 0 && s.idle_disconnect == 0);   // keep streaming until explicitly configured
+     CHECK(settings_find("stream.doff_disconnect") != NULL && settings_find("idle_disconnect") != NULL);
+-    settings_from_text(&s, "[stream]\ndoff_disconnect = 0\nidle_disconnect = 30\n", &info);
+-    CHECK(s.doff_disconnect == 0 && s.idle_disconnect == 30 && info.applied == 2 && info.bad == 0);
++    settings_from_text(&s, "[stream]\ndoff_disconnect = 60\nidle_disconnect = 30\n", &info);
++    CHECK(s.doff_disconnect == 60 && s.idle_disconnect == 30 && info.applied == 2 && info.bad == 0);
+     settings_from_text(&s, "[stream]\ndoff_disconnect = 999999\nidle_disconnect = -4\n", &info);   // held to the range
+     CHECK(s.doff_disconnect == 3600 && s.idle_disconnect == 0);
+     settings_from_text(&s, "[stream]\ndoff_disconnect = soon\n", &info);   // not a number: the last good one stays
+     CHECK(s.doff_disconnect == 3600 && info.bad == 1);
+     settings_defaults(&s);
+     char* text = settings_to_text(&s);
+-    CHECK(text != NULL && strstr(text, "\n#doff_disconnect = 60\n") != NULL && strstr(text, "\n#idle_disconnect = 0\n") != NULL);
++    CHECK(text != NULL && strstr(text, "\n#doff_disconnect = 0\n") != NULL && strstr(text, "\n#idle_disconnect = 0\n") != NULL);
+     free(text);
+     s.doff_disconnect = 15;
+     s.idle_disconnect = 45;
+@@ -1529,7 +1528,10 @@ static void test_sliders(void) {
+     CHECK(settings_option_cell(&s, &t, 99) == -1);
+     t.pad_mode = 1;
+     CHECK(settings_option_cell(&s, &t, COG_OPTION_GAMEPAD) == 1);
+-    CHECK(t.stereo_on == 1);   // the 3D on by default, as upstream
++    CHECK(t.stereo_on == 0);   // the Qt bundle starts in 2D
++    s.stereo = 1;
++    session_from_settings(&s, &t);
++    CHECK(t.stereo_on == 1);
+     s.depth_source = 1;   // off
+     session_from_settings(&s, &t);
+     CHECK(t.stereo_on == 0);
+@@ -1595,6 +1597,18 @@ static void test_stats_style(void) {
+     SessionToggles t;
+     session_from_settings(&s, &t);
+     CHECK(settings_option_cell(&s, &t, COG_OPTION_STATS) == 1 + s.stats_style && s.stats_style == 1);
++    CHECK(!s.gaze_overlay);
++    settings_from_text(&s, "[display]\nstats = device\ngaze_overlay = true\n", &info);
++    CHECK(!info.bad && s.stats && s.stats_style == 4);
++    CHECK(settings_option_cell(&s, &t, COG_OPTION_STATS) == 5);
++    CHECK(settings_option_cell(&s, &t, COG_OPTION_GAZE_OVERLAY) == 1);
++    s.stats = 0;
++    text = settings_to_text(&s);
++    CHECK(text != NULL && strstr(text, "\nstats_style = device\n") != NULL);
++    settings_defaults(&back);
++    settings_from_text(&back, text, NULL);
++    CHECK(back.gaze_overlay && !back.stats && back.stats_style == 4);
++    free(text);
+     // native (lane stats-view): the graphs, where the stats go and the side of the wrist. 1.5.0 has no "graphs":
+     // it counts it bad, as "nonsense" above, and keeps Full; the two new keys it does not know it passes over
+     settings_defaults(&s);
+@@ -2008,7 +2022,7 @@ static void test_looks(void) {
+     s.swap_eyes = 1;   // native (lane depth3d-160)
+     s.screen_shape = PICTURE_SHAPE_21_9;   // native (lane detect-160)
+     s.screen_split = 3;   // native (1.6.0)
+-    s.depth_source = DEPTH_SOURCE_LIGHT;
++    s.depth_source = DEPTH_SOURCE_FULL;
+     s.separation = 13;
+     s.edge_sharpness = 50;   // not a look's: everywhere
+     CHECK(settings_look_keep(&s) == 1 && settings_look_keep(&s) == 0);
+@@ -2021,7 +2035,7 @@ static void test_looks(void) {
+     CHECK(at != NULL);
+     if (at) {
+         CHECK(strstr(at, "\npicture_gamma = 80\n") && strstr(at, "\nstereo_source = top-bottom\n") && strstr(at, "\nseparation = 13\n"));
+-        CHECK(strstr(at, "\ndepth_source = zipdepth-light\n") && !strstr(at, "\nglow = "));
++        CHECK(strstr(at, "\ndepth_source = zipdepth\n") && !strstr(at, "\nglow = "));
+         CHECK(strstr(at, "\nshape = 21:9\n") != NULL);
+         CHECK(strstr(at, "\nsplit = wide-centre\n"));
+     }
+@@ -2038,7 +2052,7 @@ static void test_looks(void) {
+     CHECK(settings_layout_find(&back, 0xa1) == NULL);   // no layout for having a look
+     // a start with it: the app's own, and written again nothing has moved
+     CHECK(settings_look_begin(&back, 0xa1) == 1 && back.picture_gamma == 80 && back.stereo_source == STEREO_SOURCE_TB && back.screen_split == 3);
+-    CHECK(back.depth_source == DEPTH_SOURCE_LIGHT && back.glow == 1);
++    CHECK(back.depth_source == DEPTH_SOURCE_FULL && back.glow == 1);
+     CHECK(settings_look_keep(&back) == 0);
+     char* again = settings_to_text(&back);
+     CHECK(strcmp(text, again) == 0);
+diff --git a/tools/ui/gen_strings.py b/tools/ui/gen_strings.py
+index 5fe0b163a40a39307de0c8ac6194523fb624e077..8d277830169febf76024745b92ada361616ace69 100755
+--- a/tools/ui/gen_strings.py
++++ b/tools/ui/gen_strings.py
+@@ -95,6 +95,7 @@ MAP = [
+     ("vr_panel_glow_level", SAME),
+     ("vr_panel_notices", NATIVE),
+     ("native_row_foveated", NATIVE),  # native (1.3.4): the Picture tab's Foveated rendering row
++    ("native_row_gaze_overlay", NATIVE),
+     ("native_row_mouse_switch", NATIVE),  # native (lane laser-mouse): the Controls tab's Mouse switching row
+     ("vr_panel_click_steadiness", NATIVE),
+     ("native_mouse_mode", NATIVE),
+@@ -129,6 +130,7 @@ MAP = [
+     ("native_stats_compact", NATIVE),
+     ("native_stats_minimal", NATIVE),
+     ("native_stats_graphs", NATIVE),  # native (lane stats-view): the Stats row's graphs, the Stats position row
++    ("native_stats_device", NATIVE),
+     ("native_row_stats_position", NATIVE),
+     ("native_stats_front", NATIVE),
+     ("native_stats_left", NATIVE),
+diff --git a/ui/panel_cog.c b/ui/panel_cog.c
+index ca3420129efd082d5c80312a709f3c204c2243a5..f7ce99fcb7fd48d9f3e9f42482d4877434de987e 100644
+--- a/ui/panel_cog.c
++++ b/ui/panel_cog.c
+@@ -233,7 +233,8 @@ static const UiStr OPT_OFF_ON[] = { UIS_OFF, UIS_ON };
+ static const UiStr OPT_SEAT[] = { UIS_SEAT_FRONT, UIS_SEAT_BACK };   // native (lane seat-rows)
+ static const UiStr OPT_SEAT_SIDES[] = { UIS_SEAT_LEFT, UIS_SEAT_MIDDLE, UIS_SEAT_RIGHT };   // native (lane sofa-seat)
+ static const UiStr OPT_OFF_NORMAL_QUALITY[] = { UIS_OFF, UIS_NORMAL, UIS_QUALITY };
+-static const UiStr OPT_STATS[] = { UIS_OFF, UIS_STATS_FULL, UIS_STATS_COMPACT, UIS_STATS_MINIMAL, UIS_STATS_GRAPHS };
++static const UiStr OPT_STATS[] = { UIS_OFF, UIS_STATS_FULL, UIS_STATS_COMPACT, UIS_STATS_MINIMAL, UIS_STATS_GRAPHS, UIS_STATS_DEVICE };
++_Static_assert(sizeof OPT_STATS / sizeof OPT_STATS[0] == COG_STATS_CELLS, "Stats row labels");
+ static const UiStr OPT_STATS_POS[] = { UIS_STATS_FRONT, UIS_STATS_LEFT, UIS_STATS_RIGHT, UIS_STATS_BOTH };   // native (lane stats-view)
+ static const UiStr OPT_PC_KEYS_POS[] = { UIS_PC_KEYS_PANEL, UIS_STATS_WRIST, UIS_PC_KEYS_FLOATING };   // native (lane deck-160)
+ static const UiStr OPT_KEYBOARD[] = { UIS_KEYBOARD_OURS, UIS_KEYBOARD_STEAM, UIS_KEYBOARD_FULLKB };   // native (lane steamkb-160)
+@@ -266,6 +267,7 @@ static const struct {
+     [COG_OPTION_ROOM_LIGHT] = { UIS_ROW_SCREEN_LIGHT, OPT_OFF_ON },
+     [COG_OPTION_SEAT] = { UIS_ROW_SEAT, OPT_SEAT },   // native (lane seat-rows)
+     [COG_OPTION_NOTICES] = { UIS_ROW_NOTICES, OPT_NOTICES },
++    [COG_OPTION_GAZE_OVERLAY] = { UIS_ROW_GAZE_OVERLAY, OPT_OFF_ON },
+     [COG_OPTION_FOVEATED] = { UIS_ROW_FOVEATED, OPT_OFF_ON },
+     [COG_OPTION_MOUSE_MODE] = { UIS_ROW_MOUSE_MODE, OPT_MOUSE_MODE },
+     [COG_OPTION_MOUSE_SWITCH] = { UIS_ROW_MOUSE_SWITCH, OPT_OFF_ON },   // native (lane laser-mouse)
+@@ -306,6 +308,8 @@ static const char* row_name(int tab, int row) {
+         [COG_CONTROLS_ROW_MOTION_SPEED] = UIS_ROW_MOTION_SPEED,   // native (lane motionaim-160)
+     };
+     int option = cogRowOption(tab, row);
++    if (option == COG_OPTION_GAZE_OVERLAY && strcmp(ui_lang_code(ui_str_lang_current()), "it") == 0)
++        return "Area dello sguardo";
+     return ui_str(option >= 0 ? OPTIONS[option].name : tab == COG_TAB_SCREEN ? SCREEN[row] : tab == COG_TAB_ROOM ? ROOM[row]
+                   : tab == COG_TAB_PICTURE ? (row == COG_PICTURE_ROW_HDR_WHITE ? UIS_ROW_HDR_WHITE
+                                               : row == COG_PICTURE_ROW_HDR_BLACK ? UIS_ROW_HDR_BLACK
+@@ -325,7 +329,24 @@ const char* ui_cog_option_text(int option, int cell) {
+ static void option_row(Dc* dc, int tab, int row) {
+     int option = cogRowOption(tab, row);
+     float y = row_y(dc, tab, row);
+-    label(dc, ui_str(OPTIONS[option].name), y, 1);
++    const char* name = row_name(tab, row);
++    if (option == COG_OPTION_SUPERSAMPLE && dc->v->supersample_status != MLXR_SS_OFF) {
++        int it = strcmp(ui_lang_code(ui_str_lang_current()), "it") == 0;
++        const char* hint;
++        switch (dc->v->supersample_status) {
++            case MLXR_SS_ACTIVE: hint = it ? "Attivo" : "Active"; break;
++            case MLXR_SS_PROJECTED: hint = it ? "Solo 2D piatto" : "Flat 2D only"; break;
++            case MLXR_SS_SIZE: hint = it ? "Riduci lo schermo" : "Reduce screen size"; break;
++            default: hint = it ? "Non disponibile" : "Unavailable"; break;
++        }
++        label(dc, name, y - 8.0f, 1);
++        label_flush(dc, label_right(dc));
++        float size = ui_text_fit_size(dc->font, UI_WEIGHT_REGULAR, 15.0f * dc->k, 11.0f * dc->k,
++                                      hint, (label_right(dc) - LABEL_X * dc->nw) * dc->k) / dc->k;
++        dc_text(dc, UI_WEIGHT_REGULAR, size, LABEL_X * dc->nw, y + 15.0f, UI_ALIGN_LEFT, 0xCCFFFFFFu, hint);
++    } else {
++        label(dc, name, y, 1);
++    }
+     // native (lane sofa-seat): Home Theater's seats are a sofa's
+     if (option == COG_OPTION_SEAT && ui_cog_state(dc->v).seatSides) {
+         cells(dc, tab, row, OPT_SEAT_SIDES, cogSeatCells(1), y, 1, cell_half_of(dc, tab), ui_cog_option_cell(dc->v, option));
+diff --git a/ui/panels.h b/ui/panels.h
+index c7997cb28c6acce152e8713839754fedebffae84..f4e4496008077a12c4facea08dabf6fe16c949ec 100644
+--- a/ui/panels.h
++++ b/ui/panels.h
+@@ -139,6 +139,7 @@ typedef struct {
+     SessionToggles session;      // head aim / pad / ray / 3D for the session (session_from_settings)
+     int cog_tab;                 // COG_TAB_*
+     int room_env;                // ENV_ID_* of the room up (4, 5, 6), or -1 for no room
++    int supersample_status;     // MLXR_SS_*
+     int curve_ok;                // 1 if the curve row can act (a layer or mesh that curves)
+     int stereo_ok;               // 1 if the 3D rows are live (a depth source is on)
+     int env_selected;            // ENV_CELL_* ringed on the picker, or -1
+@@ -204,6 +205,7 @@ typedef struct {
+     int gun;                     // native (1.3.4): the light gun sets the pointer's rows (xr_lightgun.h)
+     int steam_kb_why;            // native (lane steamkb-160): COG_LIVE, or why the Keyboard row is greyed (COG_DEAD_)
+     int passwin_why;             // native (lane pass-160): the same for the Passthrough window row
++    int no_flat_prefs;
+     int cpu_all_already;         // native (1.4.0): the session gave every CPU, Use all CPU cores is hidden
+     // Native (M4): the 3D tab's reason when stereo_ok is 0 (NULL: upstream's "3D is off in
+     // settings"); picker tiles at or past env_live_cells drawn dimmed, "Later".
+diff --git a/ui/panels_common.c b/ui/panels_common.c
+index 30723975e82ac26f4ac1778f194b77eaf67c5e55..51d51e54c0251dd7b0d8fb7a6a59e45bb64932a9 100644
+--- a/ui/panels_common.c
++++ b/ui/panels_common.c
+@@ -341,6 +341,7 @@ CogState ui_cog_state(const UiView* v) {
+         .stereoOk = v->stereo_ok,
+         .stereoSource = v->stereo_source,
+         .gun = v->gun,
++        .noFlatPrefs = v->no_flat_prefs,
+         .cpuAllAlready = v->cpu_all_already,   // native (1.4.0)
+         .hdrOn = v->settings->hdr != 0,   // native (lane hdr10)
+         // native (lane screens-160)
+diff --git a/ui/settings.c b/ui/settings.c
+index 05972127bb3b7888bc88061bb30cfabf08c3058c..58883fd451328f3aeb3735d2200cb52f4c30a079 100644
+--- a/ui/settings.c
++++ b/ui/settings.c
+@@ -140,7 +140,8 @@ static const char* const COGTAB_NAMES[] = { "screen", "display", "3d", "picture"
+ _Static_assert(sizeof(COGTAB_NAMES) / sizeof(COGTAB_NAMES[0]) == COG_FILE_TABS, "the file's tab names (xr_layout.h cogTabToFile)");
+ static const char* const ACCENT_KEYS_NAMES[] = { "text", "compose" };   // native (lane hosttext-160)
+ static const char* const KEYMAP_NAMES[] = { "qwerty", "azerty", "qwertz", "russian", "ukrainian", "korean", "japanese" };
+-static const char* const STATS_STYLE_NAMES[] = { "full", "hud", "lite", "graphs" };
++static const char* const STATS_STYLE_NAMES[] = { "full", "hud", "lite", "graphs", "device" };
++_Static_assert(sizeof STATS_STYLE_NAMES / sizeof STATS_STYLE_NAMES[0] == COG_STATS_CELLS - 1, "Stats style names");
+ static const char* const STATS_POS_NAMES[] = { "front", "left", "right", "both" };   // native (lane stats-view)
+ static const char* const STATS_WRIST_NAMES[] = { "back", "inside" };
+ static const char* const PC_KEYS_POS_NAMES[] = { "panel", "wrist", "floating" };   // native (lane deck-160)
+@@ -194,7 +195,7 @@ static const SettingDesc TABLE[] = {
+     DB("stream", "microphone", microphone, 0, "native: send the headset microphone to the PC (Artemis/Apollo negotiated Opus stream into Steam Streaming Microphone)"),
+     DE("stream", "network_path", network_path, NETWORK_NAMES, 0, "native: which link reaches the PC: auto (probe all), home (Wi-Fi), adapter (Steam Frame Wireless Adapter) or usb (a USB cable between the headset and the PC); the --network flag and MLXR_NETWORK override it"),
+     DB("stream", "vpn_only_away", vpn_only_away, 1, "native: true = a VPN address of the PC (100.64.0.0/10, fd7a:115c:a1e0::/48, an address reached through a VPN interface such as wg0 or tun0) is used only when the PC answers on none of its direct addresses (away from home); false = whichever address scores best"),
+-    DI("stream", "doff_disconnect", doff_disconnect, 0, 3600, 60, "native: seconds with the headset off before the stream is disconnected, leaving the host's app running; 0 never. The sound mutes and the input is let go the moment it comes off, and putting it back on within the time carries on"),
++    DI("stream", "doff_disconnect", doff_disconnect, 0, 3600, 0, "native: seconds with the headset off before the stream is disconnected, leaving the host's app running; 0 never. The sound mutes and the input is let go the moment it comes off, and putting it back on within the time carries on"),
+     DI("stream", "idle_disconnect", idle_disconnect, 0, 1440, 0, "native: minutes without any input (controllers, hands, keyboard, mouse, pads) before the stream is disconnected, leaving the host's app running; 0 never"),
+     DI("stream", "bitrate_wifi", bitrate_wifi, 0, MLXR_BITRATE_MAX_KBPS, 0, "native: start bitrate in kbps when the stream goes over Wi-Fi; 0 uses the launcher's bitrate, else 500..500000 (a stream's bitrate cannot change once it runs, so this is chosen at the start, for the path Automatic or the Network connection setting picked)"),
+     DI("stream", "bitrate_adapter", bitrate_adapter, 0, MLXR_BITRATE_MAX_KBPS, 0, "native: the same for the Steam Frame Wireless Adapter; 0 uses the launcher's bitrate"),
+@@ -282,7 +283,7 @@ static const SettingDesc TABLE[] = {
+     // Native (1.3.3, issue #6; ncnn): ZipDepth Full (zipdepth) by default, fp16 on the GPU; ZipDepth Light
+     // (zipdepth-light) is the same model on a smaller map. A default is written commented out, so a file that
+     // never chose a model takes the new default.
+-    DE("vr", "depth_source", depth_source, DEPTH_NAMES, DEPTH_SOURCE_DEFAULT, "list_vr_depth_source: Realtime 3D mode (zipdepth ZipDepth Full, the default; zipdepth-light ZipDepth Light, a smaller depth map, less GPU work and lag, coarser depth edges; edgepad EdgePad, slightly sharper depth edges; off streams flat; flat, ramp, blob, eyetest, shifttest are test patterns)"),
++    DE("vr", "depth_source", depth_source, DEPTH_NAMES, DEPTH_SOURCE_DEFAULT, "list_vr_depth_source: Realtime 3D mode (zipdepth ZipDepth Full; zipdepth-light ZipDepth Light (default), a smaller depth map, less GPU work and lag, coarser depth edges; edgepad EdgePad, slightly sharper depth edges; off streams flat; flat, ramp, blob, eyetest, shifttest are test patterns)"),
+     DI("vr", "background_dim", bg_dim, BG_DIM_MIN, BG_DIM_MAX, BG_DIM_DEFAULT, "native: Room tab Background dim, percent the room, the passthrough cameras or the void are dimmed (a black layer over passthrough, the room's lighting turned down, the void colour darkened); 0 leaves them as they are"),
+     DS("vr", "void_color", void_color, "#000000", "native: the colour of the void environment, #rrggbb; black by default. Dimmed by background_dim"),
+     DE("vr", "env_res", env_res, ENVRES_NAMES, 1, "list_vr_env_res: Environment Res, how sharp the rooms are drawn: low (half the headset's recommended eye size), standard, high or ultra (the runtime's largest); read when the rooms are built at the start of a stream"),
+@@ -347,14 +348,15 @@ static const SettingDesc TABLE[] = {
+     DE("display", "supersampling", supersampling, SHARP_NAMES, 1, "Picture tab: supersample (list_vr_supersampling; native default normal, the owner's choice, upstream off; never used with the 3D on)"),
+     DB("display", "picture_filter", picture_filter, 1, "native: sharper small text on the curved or 3D picture (MLXR_PICTURE_FILTER)"),
+     DB("display", "chroma_from_luma", chroma_from_luma, 1, "native: sharper coloured text, colour fitted to the luma (MLXR_CHROMA_FROM_LUMA)"),
+-    DB("display", "stats", stats, 0, "Picture tab: show performance stats (true, false, or hud / lite to switch them on in the Compact / Minimal style)"),
+-    DE("display", "stats_style", stats_style, STATS_STYLE_NAMES, 0, "native: what the stats show: full (every line the session writes), hud (latency, network, decode and rate in a few lines), lite (speed, latency, decode, loss and fps on one line) or graphs (the frame time, GPU, CPU, GPU memory and heat as lines); with stats on, a perf-<stamp>.csv next to vrtiming.log gets a row every 5 s"),
++    DB("display", "stats", stats, 0, "Picture tab: show stats (true, false, or full / hud / lite / graphs / device to enable a style)"),
++    DE("display", "stats_style", stats_style, STATS_STYLE_NAMES, 0, "native: what the stats show: full (every line the session writes), hud (latency, network, decode and rate in a few lines), lite (speed, latency, decode, loss and fps on one line), graphs (the frame time, GPU, CPU, GPU memory and heat as lines) or device (headset battery and temperatures). With performance stats on, a perf-<stamp>.csv next to vrtiming.log gets a row every 5 s"),
+     DE("display", "stats_position", stats_position, STATS_POS_NAMES, 0, "native: Picture tab Stats position: front (the corner of the picture, or where a grip left it), or left, right or both (on that controller, or each, up while it faces you)"),
+     DE("display", "stats_wrist_side", stats_wrist_side, STATS_WRIST_NAMES, 0, "native: with stats_position = left, right or both, the side of the wrist: back (as a watch) or inside (the palm side)"),
+     DB("display", "session_history", session_history, 1, "native: when a stream ends, a line about it in session-history.txt next to this file (its date, length, mode, frame rates, loss and heat; no PC name or address), the last eight for each PC and app, for the Graphs stats' History"),
+     DB("display", "glow", glow, 0, "Room tab: glow (checkbox_vr_ambilight; native default off, the owner's choice, upstream on)"),
+     DI("display", "glow_level", glow_level, 0, 100, GLOW_LEVEL_DEFAULT, "Room tab: glow level, percent in 5 percent steps (seekbar_vr_ambilight_level)"),
+     DI("display", "glow_spread", glow_spread, GLOW_SPREAD_MIN, GLOW_SPREAD_MAX, GLOW_SPREAD_DEFAULT, "native: Room tab Glow spread, how far the glow reaches, percent of its most (about half the screen's longer side)"),
++    DB("display", "gaze_overlay", gaze_overlay, 0, "Show gaze tracking and the video encoder region (independent of gaze sharing)"),
+     DE("display", "foveated", foveated, FOVEATED_NAMES, FOVEATED_AUTO, "native: Foveated rendering: on (Valve's fdm_injection layer: full detail in the middle of your view, less at the edges) or off; auto is off in this version. From the next stream; MLXR_FDM_LAYER=0 turns it off whatever this says"),
+     DB("display", "cpu_all_cores", cpu_all_cores, 1, "native: Picture tab Use all CPU cores: SteamOS starts apps on some of the CPUs only (CPUs 0-4 of the Frame's 8); on, the client's threads use every online CPU, off they keep the session's. The headset's row applies at once; MLXR_CPU_AFFINITY=keep or all overrides it"),
+     DB("display", "vr_rate_restart", vr_rate_restart, 1, "native: Screen tab Match rate in VR: a stream switched from the flat window to VR, when VR's display runs faster than the stream and the picked rate allows more, is started again at VR's rate (the PC's app resumed, never quit), once a switch; only on a PC and app seen keeping the app when the client left (a PC not seen yet, or seen ending it, is not restarted)"),
+@@ -363,7 +365,7 @@ static const SettingDesc TABLE[] = {
+     // 3d
+     DI("3d", "separation", separation, -1, COG_SEP_STEPS, -1, "seekbar_vr_separation: tenths of a percent of frame width; -1 is the depth model's own (ZipDepth 6)"),
+     DI("3d", "convergence", convergence, -1, 100, -1, "seekbar_vr_convergence: percent; -1 is the depth model's own (50)"),
+-    DB("3d", "stereo", stereo, 1, "native: the 3D switch (bar button, 3D tab) as it was last left; on to begin with, as upstream started every session"),
++    DB("3d", "stereo", stereo, 0, "Start flat and remember the 3D switch from the bar or the 3D tab."),
+     DI("3d", "eye_balance", eye_balance, EYE_BALANCE_MIN, EYE_BALANCE_MAX, EYE_BALANCE_DEFAULT, "native: 3D Eye Balance, percent. How the depth shift is shared by the eyes: 0 evenly, +100 all in the left eye (the right eye keeps the picture as streamed), -100 all in the right. The total between the eyes does not change"),
+     DE("3d", "stereo_source", stereo_source, SOURCE3D_NAMES, STEREO_SOURCE_DEPTH, "native: the 3D tab's 3D source: depth (the depth model makes the 3D from a 2D stream), sbs (the PC renders a side by side pair, left eye in the left half: a 3D film, a game's own SBS mode, ReShade SuperDepth3D) or top-bottom (left eye in the top half); with sbs and top-bottom no depth model runs, the convergence track moves the halves apart or together, and swap_eyes swaps them"),
+     DB("3d", "sbs_full", sbs_full, 0, "native: an sbs or top-bottom stream carries a full size picture per eye (3840x1080 for two 1920x1080 eyes, shown 16:9); false: half size, each eye squeezed to half the width or height (1920x1080 for both eyes, stretched back to 16:9)"),
+@@ -1037,11 +1039,15 @@ static int apply_value(Settings* s, const SettingDesc* d, const char* v, Setting
+         return 1;
+     }
+     int x = 0;
+-    if (d->type == SET_BOOL && strcmp(d->key, "stats") == 0 && (streq_ci(v, "hud") || streq_ci(v, "lite") || streq_ci(v, "full") || streq_ci(v, "graphs"))) {
+-        // native: `stats = hud` is stats on, in the HUD style
+-        s->stats = 1;
+-        s->stats_style = streq_ci(v, "hud") ? 1 : streq_ci(v, "lite") ? 2 : streq_ci(v, "graphs") ? 3 : 0;
+-        return 1;
++    if (d->type == SET_BOOL && strcmp(d->key, "stats") == 0) {
++        // A named style also switches stats on. Plain true/false keeps the selected style.
++        for (int i = 0; i < COG_STATS_CELLS - 1; i++) {
++            if (streq_ci(v, STATS_STYLE_NAMES[i])) {
++                s->stats = 1;
++                s->stats_style = i;
++                return 1;
++            }
++        }
+     }
+     if (d->type == SET_BOOL) {
+         if (!parse_bool(v, &x)) return 0;
+@@ -1923,6 +1929,7 @@ int settings_option_cell(const Settings* s, const SessionToggles* t, int option)
+     case COG_OPTION_SEAT: return -1;
+     case COG_OPTION_NOTICES: return clamp_int(s->notices, 0, 2);
+     case COG_OPTION_CLICK_STEADY: return clamp_int(s->click_steadiness, 0, 2);
++    case COG_OPTION_GAZE_OVERLAY: return s->gaze_overlay;
+     case COG_OPTION_FOVEATED: return settings_foveated_on(s);   // native (1.3.4): auto shows Off
+     case COG_OPTION_MOUSE_SWITCH: return s->mouse_switching != 0;   // native (lane laser-mouse): Off, On
+     case COG_OPTION_START_IN: return clamp_int(s->flatvr_start, 0, 2);   // native (lane flatvr-140)
+diff --git a/ui/settings.h b/ui/settings.h
+index 2e6771313630c3a8caf41caf09a3f8ee7e3ce4d1..331215bbc6a6bb28ea4c5ef5fc5851c16ea273c6 100644
+--- a/ui/settings.h
++++ b/ui/settings.h
+@@ -39,14 +39,14 @@ typedef struct {
+ #define ENV_ID_HOME_THEATER 4
+ #define ENV_ID_GRAND_CINEMA 5
+ #define ENV_ID_SYNTHWAVE 6
+-// Native (1.3.3, issue #6): depth_source's default, ZipDepth Full (zipdepth, index 0).
++// The Qt bundle defaults to ZipDepth Light. ZipDepth Full (zipdepth) stays at index 0.
+ // ZipDepth Light (zipdepth-light, index 7) is the same model at a smaller size;
+ // 1.4.0's zipdepth-int8 reads as it. EdgePad (edgepad, index 8) is another model;
+ // 1.5.0 and older do not know the name and read it as the default.
+ #define DEPTH_SOURCE_FULL 0
+ #define DEPTH_SOURCE_LIGHT 7
+ #define DEPTH_SOURCE_EDGEPAD 8
+-#define DEPTH_SOURCE_DEFAULT DEPTH_SOURCE_FULL
++#define DEPTH_SOURCE_DEFAULT DEPTH_SOURCE_LIGHT
+ // Native (1.3.4): [display] foveated, the Foveated rendering row. Only a choice somebody made is stored:
+ // auto (the default, written commented out) is what this release does when nobody chose, so a later
+ // release can change it for those who never touched the row. Auto is Off in 1.3.4 (owner's choice: it looked
+@@ -198,7 +198,7 @@ typedef struct Settings {
+     int passthrough_window;           // native (lane pass-160): an opening onto the real world in the void or a room
+     char passthrough_window_place[64];   // where it was left (xr_passwin.h passwinFormat, PASSWIN_TEXT_MAX), "" as it starts
+     int environment;       // 0 auto (void, or passthrough when passthrough is on), 1 passthrough, 2 void, 3 theater, 4 grand cinema, 5 synthwave
+-    int depth_source;      // 0 ZipDepth Full (the default), 1 off (flat), 2..6 test patterns, 7 ZipDepth Light, 8 EdgePad
++    int depth_source;      // 0 ZipDepth Full, 1 off (flat), 2..6 test patterns, 7 ZipDepth Light (default), 8 EdgePad
+     int env_res;           // ENV_RES_LOW..ULTRA
+     int env_res_auto;      // rooms drawn smaller while frames run long
+     int hand_hint_seen;
+@@ -223,7 +223,7 @@ typedef struct Settings {
+     int picture_filter;    // native (lane text-clarity): the curved or 3D picture's footprint filter
+     int chroma_from_luma;  // native (lane text-clarity): chroma sharpened from the luma in the warp
+     int stats;
+-    int stats_style;       // native: what the Stats overlay shows: 0 full lines, 1 HUD, 2 Lite one-liner, 3 graphs (xr_hud.h STATS_STYLE_)
++    int stats_style;       // native: what the Stats overlay shows: 0 full lines, 1 HUD, 2 Lite one-liner, 3 graphs, 4 Device (xr_hud.h STATS_STYLE_)
+     int stats_position;    // native (lane stats-view): 0 in front (the picture's corner), 1 on the left wrist, 2 the right, 3 both (xr_statswrist.h STATS_POS_)
+     int stats_wrist_side;  // native (lane stats-view): 0 the back of the wrist, 1 the inside (STATS_WRIST_)
+     int session_history;   // native (lane diag-160): the last streams of each PC and app kept, for the Graphs stats' History
+@@ -232,6 +232,7 @@ typedef struct Settings {
+     int glow;              // ambilight
+     int glow_level;        // percent, five percent steps
+     int glow_spread;       // native (issue #7): Room tab Glow spread, the glow's reach, percent of its most (GLOW_SPREAD_)
++    int gaze_overlay;      // Local diagnostics only. Does not grant permission to transmit gaze.
+     int foveated;          // native (1.3.4): Foveated rendering, FOVEATED_AUTO (never chosen), ON or OFF
+     int cpu_all_cores;     // native (1.4.0): Use all CPU cores, the client widens its CPUs to every online one (app/cpu_cores.h)
+     int vr_rate_restart;   // native (lane vrrate): a stream switched from Flat to VR starts again at VR's rate (once a switch)
+diff --git a/ui/ui_strings.h b/ui/ui_strings.h
+index 095b8c408f09aeb78e1b47738e7cb5465de8d843..5a9df318de2971cf30f4c0aa4ad0b4421080222f 100644
+--- a/ui/ui_strings.h
++++ b/ui/ui_strings.h
+@@ -62,6 +62,7 @@
+     X(ROW_NOTICES, "vr_panel_notices", "Notices") \
+     /* native (1.3.4): the Picture tab's Foveated rendering row (approved text) */ \
+     X(ROW_FOVEATED, "native_row_foveated", "Foveated rendering") \
++    X(ROW_GAZE_OVERLAY, "native_row_gaze_overlay", "Gaze overlay") \
+     /* native (lane laser-mouse): the Controls tab's Mouse switching row (PROPOSED text) */ \
+     X(ROW_MOUSE_SWITCH, "native_row_mouse_switch", "Mouse switching") \
+     X(ROW_CLICK_STEADY, "vr_panel_click_steadiness", "Click steadiness") \
+@@ -105,6 +106,7 @@
+     X(STATS_MINIMAL, "native_stats_minimal", "Minimal") \
+     /* native (lane stats-view): the Stats row's graphs and the Stats position row (PROPOSED text) */ \
+     X(STATS_GRAPHS, "native_stats_graphs", "Graphs") \
++    X(STATS_DEVICE, "native_stats_device", "Device") \
+     X(ROW_STATS_POS, "native_row_stats_position", "Stats position") \
+     X(STATS_FRONT, "native_stats_front", "In front") \
+     X(STATS_LEFT, "native_stats_left", "Left wrist") \
+@@ -333,7 +335,7 @@
+     X(TOAST_POINTER_MODE, "vr_toast_pointer_mode", "Pointer mode") \
+     X(TOAST_FOVEATED_OFF, "native_toast_foveated_off", "Foveated rendering off") \
+     X(TOAST_FOVEATED_ON, "native_toast_foveated_on", "Foveated rendering on") \
+-    X(TOAST_FOVEATED_MORE, "native_toast_foveated_more", "Applies from your next stream: Exit and start it again") \
++    X(TOAST_FOVEATED_MORE, "native_toast_foveated_more", "Disconnect and resume to apply this change") \
+     X(BATTERY, "vr_battery", "Battery %d%%") \
+     /* PC list and app list (upstream: pcview_*, applist_*) */ \
+     X(PC_ONLINE, "pcview_menu_header_online", "Online") \

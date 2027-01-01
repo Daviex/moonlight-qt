@@ -1,0 +1,941 @@
+diff --git a/tests/m4/test_place.c b/tests/m4/test_place.c
+index 463bf6fb30b0f7b91782215250701216f8bf7212..b1c7362e964ab0e9a8d577bbad19c1e9c451bddd 100644
+--- a/tests/m4/test_place.c
++++ b/tests/m4/test_place.c
+@@ -436,8 +436,31 @@ static void perApp(void) {
+     now += 900000000LL;
+     CHECK(xrLayoutFrame(c, s, now) == 1 && s->layout_count == 2);
+
++    // Closing before the debounce expires must replace the old layout on disk.
++    s->screen_distance_cm = 420;
++    now += 100000000LL;
++    CHECK(xrLayoutFrame(c, s, now) == 0);
++    s->screen_distance_cm = 430;
++    now += 100000000LL;
++    CHECK(xrLayoutFrame(c, s, now) == 0);
++    CHECK(xrLayoutFlush(c, s) == 1);
++    CHECK(xrLayoutFlush(c, s) == 0);
++    char* text = settings_to_text(s);
++    CHECK(text != NULL);
++    Settings reopened;
++    settings_defaults(&reopened);
++    settings_from_text(&reopened, text, NULL);
++    free(text);
++    kept = settings_layout_find(&reopened, c->layoutHash);
++    CHECK(kept != NULL && kept->distance_cm == 430);
++
+     // Switched off: nothing is kept and nothing is put back
++    s->screen_distance_cm = 440;
++    now += 100000000LL;
++    CHECK(xrLayoutFrame(c, s, now) == 0);
+     s->per_app = 0;
++    CHECK(xrLayoutFlush(c, s) == 0);
++    CHECK(settings_layout_find(s, c->layoutHash)->distance_cm == 430);
+     int count = s->layout_count;
+     s->screen_distance_cm = 250;
+     now += 100000000LL;
+diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
+index 4883087004651b9c177338ac71db00c18b2f2a99..be6aa82ff35c2484029c7b2ac6ec9f92bffe2eb4 100644
+--- a/tests/m4/test_prefs.c
++++ b/tests/m4/test_prefs.c
+@@ -17,8 +17,16 @@ static float frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() /
+ static void roundTripDefaults(void) {
+     Scene* s = scene_new();
+     Settings back = s->settings;
++    CHECK(back.stereo == 0 && back.depth_source == DEPTH_SOURCE_LIGHT);
+     xrSettingsFromCtx(s->ctx, &back);
+     CHECK(settings_equal(&back, &s->settings));
++    SettingsLoadInfo info;
++    settings_from_text(&back, "[3d]\nstereo=true\n[vr]\ndepth_source=zipdepth\n", &info);
++    CHECK(back.stereo == 1 && back.depth_source == DEPTH_SOURCE_FULL);
++    settings_from_text(&back, "[vr]\ndepth_source=midas\n", &info);
++    CHECK(back.stereo == 1 && back.depth_source == DEPTH_SOURCE_FULL);  // MiDaS migrated in 1.6
++    settings_from_text(&back, "[vr]\ndepth_source=zipdepth-int8\n", &info);
++    CHECK(back.stereo == 1 && back.depth_source == DEPTH_SOURCE_LIGHT);
+     scene_free(s);
+ }
+
+@@ -37,6 +45,8 @@ static void roundTripChanged(void) {
+     in.passthrough_window = 1;
+     snprintf(in.passthrough_window_place, sizeof(in.passthrough_window_place), "100 -400 -500 0 -393 0 800");
+     in.stats = 1;
++    in.stats_style = STATS_STYLE_DEVICE;
++    in.gaze_overlay = 1;
+     in.glow = 1;
+     in.glow_level = 35;
+     in.screen_light = 0;
+@@ -119,6 +129,7 @@ static void roundTripChanged(void) {
+     back.environment = in.environment;
+     xrSettingsFromCtx(ctx, &back);
+     CHECK(back.sharpening == 1 && back.supersampling == 2 && back.stats == 1 && back.glow == 1);
++    CHECK(back.stats_style == STATS_STYLE_DEVICE && back.gaze_overlay == 1);
+     CHECK(back.picture_filter == 0 && back.chroma_from_luma == 0);
+     CHECK(back.env_res_auto == 1 && back.steady_depth == 1 && back.swap_eyes == 1);
+     CHECK(back.passthrough_window == 1);   // native (lane pass-160): and nothing to write of a place nobody moved
+@@ -221,7 +232,19 @@ static void surroundingsRows(void) {
+     CHECK_NEAR(c->ambiIntensity, GLOW_LEVEL_DEFAULT / 100.0, 1e-6);
+     CHECK(c->pictureUnits[0] == 20);
+     c->bgDim = 60;
++    Settings def;
++    settings_defaults(&def);
++    c->sharpenMode = s.sharpening = 2;
++    c->supersampleMode = s.supersampling = 0;
++    c->foveated = s.foveated = FOVEATED_ON;
++    c->overlayVisible = s.stats = 1;
++    c->statsStyle = s.stats_style = STATS_STYLE_DEVICE;
++    c->gazeOverlay = s.gaze_overlay = 1;
++    c->warpRedraw = 0;
+     pictureReset(c);
++    CHECK(c->sharpenMode == def.sharpening && c->supersampleMode == def.supersampling);
++    CHECK(c->foveated == FOVEATED_AUTO && c->warpRedraw && !c->gazeOverlay);
++    CHECK(!c->overlayVisible && c->statsStyle == def.stats_style);
+     CHECK(c->bgDim == 60 && c->pictureUnits[0] == 0);
+     c->bgDim = 0;
+     s.bg_dim = 60;
+@@ -229,6 +252,9 @@ static void surroundingsRows(void) {
+     s.glow_level = 80;
+     s.picture_contrast = 130;
+     CHECK(xrStoreSetting(c, &s, SETTING_RESET_PICTURE, 0) == 1);
++    CHECK(s.sharpening == def.sharpening && s.supersampling == def.supersampling);
++    CHECK(s.foveated == FOVEATED_AUTO && !s.gaze_overlay && !s.stats && s.stats_style == def.stats_style);
++    CHECK(!xrStoreSetting(c, &s, SETTING_RESET_PICTURE, 0));
+     CHECK(s.picture_contrast == 100 && s.bg_dim == 60 && s.glow_spread == 85 && s.glow_level == 80);
+     s.picture_contrast = 130;
+     CHECK(xrStoreSetting(c, &s, SETTING_RESET_ROOM, 0) == 1);
+@@ -751,11 +777,32 @@ static void foveatedRow(void) {
+         xrSettingsFromCtx(c, &back);
+         CHECK(back.foveated == want);
+     }
++    // Only a change relative to the running stream needs a reconnection.
++    c->launcher = LAUNCHER_NONE;
++    noticeInit(&c->notices);
++    cogApplyOption(c, COG_OPTION_FOVEATED, 1);
++    CHECK(c->notices.count == 0);
++    cogApplyOption(c, COG_OPTION_FOVEATED, 0);
++    CHECK(c->notices.count == 1 && !noticePendingStreamChange(&c->notices.waiting[0]));
++    cogApplyOption(c, COG_OPTION_FOVEATED, 1);
++    CHECK(c->notices.count == 1 && noticePendingStreamChange(&c->notices.waiting[0]));
+     // Either cell pressed while it shows auto is a choice: stored as on or off
+     Settings fresh;
+     settings_defaults(&fresh);
+     CHECK(xrStoreSetting(c, &fresh, SETTING_FOVEATED, 1) == 1 && fresh.foveated == FOVEATED_ON);
+     CHECK(xrStoreSetting(c, &fresh, SETTING_FOVEATED, 0) == 1 && fresh.foveated == FOVEATED_OFF);
++    // The local readout still opens in front with stats off and a saved wrist position.
++    c->statsPosition = STATS_POS_LEFT;
++    c->statsStyle = STATS_STYLE_GRAPHS;
++    c->overlayVisible = 0;
++    c->streaming = 1;
++    c->overlayHasContent = 1;
++    c->overlayW = c->overlayH = 64;
++    CHECK(cogApplyOption(c, COG_OPTION_GAZE_OVERLAY, 1) == SETTING_GAZE_OVERLAY);
++    CHECK(xrStoreSetting(c, &fresh, SETTING_GAZE_OVERLAY, 1) && fresh.gaze_overlay);
++    CHECK(statsDrawn(c) && statsShown(c) && !statsWristShown(c) && !xrStatsKeys(c));
++    c->streaming = 0;
++    CHECK(!statsDrawn(c) && !statsShown(c));
+     scene_free(sc);
+ }
+
+@@ -810,6 +857,11 @@ static void flatVrRows(void) {
+     settings_defaults(&s);
+     xrApplySettings(c, &s);
+     CHECK(s.flatvr_start == 0 && s.flatvr_window == 1);
++    c->noFlatPrefs = 1;
++    CHECK(!cogRowLive(c, COG_TAB_PICTURE, COG_PICTURE_ROW_START_IN));
++    CHECK(!cogRowLive(c, COG_TAB_PICTURE, COG_PICTURE_ROW_FLAT_WINDOW));
++    CHECK(cogRowLive(c, COG_TAB_PICTURE, COG_PICTURE_ROW_GAZE_OVERLAY));
++    c->noFlatPrefs = 0;
+     CHECK(cogOptionCells(COG_OPTION_START_IN) == 3 && cogOptionCells(COG_OPTION_FLAT_WINDOW) == 2);
+     CHECK(cogOptionValue(c, COG_OPTION_START_IN, 0) == 0 && cogOptionValue(c, COG_OPTION_FLAT_WINDOW, 0) == 1);
+     float out[IN_SLOTS];
+@@ -1416,6 +1468,11 @@ static void bitrate300(void) {
+     CHECK(strcmp(why, "config.ini [stream] bitrate_wifi (Bitrate over Wi-Fi)") == 0);
+     CHECK(xrStreamBitrate(&s, MLXR_ABR_USB, 98000, 2560, 1440, 90, NULL, 0) == 450000);
+     CHECK(xrStreamBitrate(&s, MLXR_ABR_ADAPTER, 98000, 2560, 1440, 90, NULL, 0) == 98000);
++    // A stored standalone bitrate does not replace the per-game value during a Qt handoff.
++    settings_from_text(&s, "[stream]\ncodec = h264\nbitrate_wifi = 75000\n[screen]\nwidth_cm = 420\n", &info);
++    CHECK(s.codec == 3 && s.bitrate_wifi == 75000 && s.screen_width_cm == 420);
++    CHECK(xrStreamBitrate(NULL, MLXR_ABR_WIFI, 30000, 2560, 1440, 90, why, sizeof(why)) == 30000);
++    CHECK(xrStreamBitrate(&s, MLXR_ABR_WIFI, 30000, 2560, 1440, 90, NULL, 0) == 75000);
+     // nothing set: the default curve (which alone stops at 150 Mbps)
+     settings_defaults(&s);
+     CHECK(xrStreamBitrate(&s, MLXR_ABR_WIFI, 0, 2560, 1440, 90, why, sizeof(why)) == settings_default_bitrate_kbps(2560, 1440, 90));
+diff --git a/xr/mlxr_log.h b/xr/mlxr_log.h
+index d314f153e041f6c9f43b8aa21900b2d5a4e521e3..f6b0a85481c524246f28b3f8b91a37e9be54fa0e 100644
+--- a/xr/mlxr_log.h
++++ b/xr/mlxr_log.h
+@@ -6,3 +6,13 @@ void mlxr_logf(char level, const char* fmt, ...) __attribute__((format(printf, 2
+ #define MLOG_I(...) mlxr_logf('I', __VA_ARGS__)
+ #define MLOG_W(...) mlxr_logf('W', __VA_ARGS__)
+ #define MLOG_E(...) mlxr_logf('E', __VA_ARGS__)
++
++// Numeric-only session summary for the Qt launcher, independent of file logging.
++#include <stdio.h>
++#include <stdlib.h>
++
++static inline void qtDiagnostic(const char* field, int value) {
++    if (getenv("MLXR_QT_APP_NAME") == NULL) return;
++    fprintf(stdout, "MLXR_DIAG %s %d\n", field, value);
++    fflush(stdout);
++}
+diff --git a/xr/xr_assist.c b/xr/xr_assist.c
+index 99deb63770ab3d8d590d520c785ec1d703b375e6..966cdeccf83ddf09b15175f78405bb897c00d4bc 100644
+--- a/xr/xr_assist.c
++++ b/xr/xr_assist.c
+@@ -6,6 +6,7 @@
+ // xr/core/xr_access.c's. GPLv3.
+ #include "xr_renderer.h"
+ #include "xr_native.h"
++#include "mlxr_log.h"
+ #include <math.h>
+
+ // How long the eyes are watched for, focused, before the log says none came
+@@ -144,6 +145,7 @@ float xrAssistDotScale(const XrCtx* ctx) {
+ void xrGazeWatch(XrCtx* ctx, int64_t nowNs, int focused, int actionActive) {
+     if (ctx->gazeValid == 1 && !ctx->gazeSeen) {
+         ctx->gazeSeen = 1;
++        qtDiagnostic("gaze", 1);
+         LOGEV("eye gaze: the first tracked gaze pose arrived (location flags 0x%x, action active %d, "
+               "supportsEyeGazeInteraction %d)", ctx->gazeFlags, actionActive, ctx->gazeSupportFlag);
+         ctx->gazeReported = 1;
+diff --git a/xr/xr_input.c b/xr/xr_input.c
+index bf34d4c8c483972fb40a468be7f1a04e6300bbb0..64486fbfe29fd4a28b96e9d1f97e788c96136a8d 100644
+--- a/xr/xr_input.c
++++ b/xr/xr_input.c
+@@ -11,6 +11,7 @@
+ #include "../input/rumble.h"
+ #include "xr_pad_bridge.h"
+ #include "xr_renderer.h"
++#include "xr-uplink.h"
+ #include "xr_keyboard.h"
+ #include "xr_native.h"
+ #include "xr_host.h"
+@@ -3070,6 +3071,34 @@ static void readSources(XrCtx* ctx, InputFrame* f) {
+     int gazeSpace = head || ctx->aimSpaces[SRC_GAZE] != XR_NULL_HANDLE;
+     rayRowBegin(ctx, f);
+     readGazeValid(ctx);
++    // Project the tracked eyes, never the fallback head ray or a controller.
++    if ((atomic_load(&xrUplinkFeatures) & XR_ROI) || atomic_load(&xrShowRoi)) {
++        uint64_t sample = 0;
++        if (atomic_load(&xrUplinkAllowed) && ctx->gazeValid == 1 && gazeActionActive(ctx)
++                && f->xform.ok && ctx->sessionState == XR_SESSION_STATE_FOCUSED
++                && !ctx->stereoLive && !xrEyeCalUp(ctx)) {
++            XrPosef eye = ctx->gazeRaw;
++            if (ctx->eyeCal.model != EYECAL_MODEL_NONE)
++                eye.orientation = xrEyeCalCorrect(ctx, f->xform.head.orientation, eye.orientation);
++            if (intoFrame(&f->xform, &eye)) {
++                float u, v;
++                int hit;
++                if (ctx->split.live) {
++                    int i = xrSplitHit(ctx, eye, &u, &v);
++                    hit = i >= 0;
++                    if (hit) u = splitU(ctx->split.live, i, ctx->videoWidth, u);
++                }
++                else {
++                    hit = screenProject(eye, f->screenPose, ctx->screenWidth, f->height, f->radius, f->curved, &u, &v);
++                }
++                if (hit && u >= 0 && u <= 1 && v >= 0 && v <= 1) {
++                    xrZoomPointer(ctx, &u, &v);
++                    sample = xrPackUv(u, v, (uint64_t)nowNs() / 1000000);
++                }
++            }
++        }
++        atomic_store(&xrLatestUv, sample);
++    }
+     // Native (lane a11y-tab): the first gaze of the session, and the log line that says whether
+     // one came; then the Eyes pointer: the gaze while it is tracked, the head's ray once it has
+     // been lost for 200 ms, the gaze again after 300 ms tracked. A switch starts the smoothing
+@@ -4536,7 +4565,7 @@ static void updateCogPanel(XrCtx* ctx, InputFrame* f) {
+             roomSizeReset(ctx, f->out);
+         }
+         else if (onReset && ctx->triggerEdge[h] && face == COG_TAB_PICTURE) {
+-            // All four colours at once, written by the same road
++            // One update for the same picture controls as the Qt launcher
+             pictureReset(ctx);
+             f->out[IN_SETTING] = (float)SETTING_RESET_PICTURE;
+             f->out[IN_SETTING_VALUE] = 0.0f;
+diff --git a/xr/xr_layers.c b/xr/xr_layers.c
+index 081a2dd538fdbc3264217e3126ce03acd1927478..f2af45667dc067b463d0af99effd1c41ffbfd419 100644
+--- a/xr/xr_layers.c
++++ b/xr/xr_layers.c
+@@ -1881,6 +1881,11 @@ void xrBuildLayers(XrCtx* ctx, const XrFrameIn* in, XrFrameOut* out) {
+     if (layers->count > (uint32_t)ctx->maxLayerCount && statsWristShown(ctx) == HAND_COUNT) {
+         dropLayer(layers, &layers->wristStats[HAND_RIGHT]);
+     }
++    // Keep the next-stream instruction in preference to the panel clock.
++    if (layers->count > (uint32_t)ctx->maxLayerCount && noticePendingStreamChange(&ctx->notices.current)
++            && noticeShowing(&ctx->notices, frameNs)) {
++        dropLayer(layers, &layers->cogClock);
++    }
+     // Over the limit: upstream's order of what goes first (the toast, the
+     // controller models, the hover ring, the cog button, the clock strip)
+     if (layers->count > (uint32_t)ctx->maxLayerCount) {
+diff --git a/xr/xr_native.h b/xr/xr_native.h
+index 6b25d86c2182ffbeccc815dd8abf2268c8b64558..0eae2c308a3f84c04fc4b13cd5717df19ca7d742 100644
+--- a/xr/xr_native.h
++++ b/xr/xr_native.h
+@@ -107,6 +107,7 @@
+ // Native (lane onehand-160): the Controls tab's Pointing controller, [vr] point_hand (POINT_HAND_)
+ #define SETTING_POINT_HAND 89
+ #define SETTING_PASSWIN 90   // native (lane pass-160): the Room tab's Passthrough window, [vr] passthrough_window: 0 Off, 1 On
++#define SETTING_GAZE_OVERLAY 91   // Qt: local gaze and host feedback overlay
+ // Not upstream's: the knob's name for xr_display.c's log lines
+ #define PROP_REFRESH "the refresh knob"
+
+@@ -174,6 +175,9 @@ float xrCurveSetting(XrCtx* ctx);
+ // pulled, and the layout is kept per PC and app. Works on the settings the
+ // session saves. Returns 1 when they changed and want saving.
+ int xrLayoutFrame(XrCtx* ctx, Settings* s, int64_t nowNs);
++// Store a pending per-app layout before changing identity or ending the session.
++// Returns 1 if the caller needs to save the settings.
++int xrLayoutFlush(XrCtx* ctx, Settings* s);
+ // The PC and app now streaming, as the names the layout is keyed by (the
+ // worker thread calls this when a stream starts). NULL or empty app: none.
+ void xrSetStreamIdentity(const char* host, const char* app);
+@@ -702,6 +706,7 @@ void xrKeyboardToggle(XrCtx* ctx, const char* from);
+ // (--bitrate, the flat launcher's Video bitrate), else [stream] bitrate_kbps, else the default for width x height at
+ // fps; 500 kbps .. 500 Mbps. Logs one line, "stream bitrate: 300000 kbps (300 Mbps) over Wi-Fi, from the flat
+ // launcher's Video bitrate (--bitrate)"; `why` (may be NULL) gets the "from ..." part for the stream's own start line.
++// Pass NULL settings when the external launcher owns the effective bitrate.
+ int xrStreamBitrate(const Settings* s, int pathKind, int argKbps, int width, int height, int fps, char* why, size_t whyCap);
+
+ // ---- the context's defaults (xr_prefs.c) -----------------------------------
+diff --git a/xr/xr_panels.c b/xr/xr_panels.c
+index 5563b497bde083efb51ee000b46bed3952d512d8..e4fc0ffe8666e6a007cc5bc2097c365a7a9c051a 100644
+--- a/xr/xr_panels.c
++++ b/xr/xr_panels.c
+@@ -38,6 +38,7 @@
+ #define _GNU_SOURCE // pthread_setname_np
+ #include "xr_host.h"
+ #include "xr_native.h"
++#include "xr-uplink.h"
+ #include "xr_bugzip.h"
+ #include "xr_report.h"
+ #include "sentry.h"
+@@ -821,6 +822,7 @@ static void buildView(XrCtx* ctx, const Settings* live, UiView* v) {
+     int style = roomEffective(ctx);
+     v->room_env = style >= ROOM_STYLE_FIRST && style <= ROOM_STYLE_LAST ? ENV_ID_HOME_THEATER + style - 1 : -1;
+     v->curve_ok = ctx->cylinderSupported;
++    v->supersample_status = ctx->supersampleStatus;
+     v->stereo_ok = ctx->stereoMode != DEPTH_MODE_OFF;
+     v->stereo_source = ctx->stereoSource;
+     v->bar_show_aim = headAimCanAct(ctx);
+@@ -865,6 +867,7 @@ static void buildView(XrCtx* ctx, const Settings* live, UiView* v) {
+     v->steam_kb_why = xrSteamKbWhy(ctx);   // native (lane steamkb-160)
+     v->passwin_why = xrPassWinWhy(ctx);   // native (lane pass-160)
+     v->gun = ctx->lightgun.active;   // native (1.3.4): the light gun sets the pointer's rows
++    v->no_flat_prefs = ctx->noFlatPrefs;
+     v->cpu_all_already = ctx->cpuAllAlready;   // native (1.4.0)
+     v->pad = ctx->padLive;   // Native (lane wave3-cards): the pad card, and the first-run card's wording
+     v->access_eyes = xrAccessEyes(ctx);   // Native (lane a11y-tab): the Accessibility tab's eye line
+@@ -912,7 +915,7 @@ static UiHover cogHover(XrCtx* ctx) {
+ typedef struct {
+     Settings s;
+     SessionToggles t;
+-    int tab, curveOk, stereoOk, showAim, roomEnv;
++    int tab, curveOk, stereoOk, showAim, roomEnv, supersampleStatus;
+     UiHover hover;
+     int gun;            // native (1.3.4)
+     int steamKbWhy;     // native (lane steamkb-160)
+@@ -939,6 +942,7 @@ static void updateCog(XrCtx* ctx, XrPanels* p, const UiView* base) {
+     k.t = v.session;
+     k.tab = v.cog_tab;
+     k.curveOk = v.curve_ok;
++    k.supersampleStatus = v.supersample_status;
+     k.stereoOk = v.stereo_ok;
+     k.showAim = v.bar_show_aim;
+     k.roomEnv = v.room_env;
+@@ -1699,8 +1703,14 @@ static void toastText(XrCtx* ctx, int kind, int arg, char* text, size_t cap, con
+     // Native (1.3.4, owner's text): the change waits for the next stream
+     case TOAST_FOVEATED_OFF:
+     case TOAST_FOVEATED_ON:
+-        snprintf(text, cap, "%s", ui_str(kind == TOAST_FOVEATED_ON ? UIS_TOAST_FOVEATED_ON : UIS_TOAST_FOVEATED_OFF));
+-        if (arg) *more = ui_str(UIS_TOAST_FOVEATED_MORE);
++        if (strcmp(ui_lang_code(ui_str_lang_current()), "it") == 0) {
++            snprintf(text, cap, "%s", kind == TOAST_FOVEATED_ON ? "Foveazione attivata" : "Foveazione disattivata");
++            if (arg) *more = "Disconnetti e riprendi lo streaming per applicare la modifica";
++        }
++        else {
++            snprintf(text, cap, "%s", ui_str(kind == TOAST_FOVEATED_ON ? UIS_TOAST_FOVEATED_ON : UIS_TOAST_FOVEATED_OFF));
++            if (arg) *more = ui_str(UIS_TOAST_FOVEATED_MORE);
++        }
+         break;
+     default: text[0] = '\0'; break;
+     }
+@@ -1833,15 +1843,39 @@ static void updateOverlay(XrCtx* ctx, XrPanels* p, const char* statsText, int64_
+             || ctx->padMode || ctx->motion.live) {
+         diagViewLive(&ctx->diagView);
+     }
+-    if (statsText == NULL || !statsDrawn(ctx)) {
++    if (!statsDrawn(ctx)) {
+         return;
+     }
+-    if (ctx->statsStyle == STATS_STYLE_GRAPHS) {
++    if (ctx->overlayVisible && ctx->statsStyle == STATS_STYLE_GRAPHS) {
+         updateGraphs(ctx, p, now);
+         return;
+     }
++    char combined[1024];
++    if (ctx->gazeOverlay && ctx->streaming) {
++        const XrRoiFeedback roi = xrRoiFeedback();
++        const int it = strcmp(ui_lang_code(ui_str_lang_current()), "it") == 0;
++        const char* local = roi.tracking ? (it ? "Sguardo: punto azzurro" : "Gaze: cyan dot")
++                                         : (it ? "Sguardo: assente" : "Gaze: no signal");
++        const char* host = !roi.enabled ? (it ? "Invio disattivato" : "Sharing off")
++                         : !roi.negotiated ? (it ? "Feedback non supportato" : "Feedback unsupported")
++                         : !roi.fresh ? (it ? "In attesa di dati" : "Waiting for data")
++                         : roi.active ? (it ? "Cerchio verde" : "Green ring")
++                                      : (it ? "Inattiva" : "Inactive");
++        char count[48] = "";
++        if (roi.fresh && roi.totalFrames) {
++            snprintf(count, sizeof(count), "  %.1f%% %s", 100.0 * roi.activeFrames / roi.totalFrames,
++                     it ? "dei frame" : "of frames");
++        }
++        const char* rest = ctx->overlayVisible && statsText ? statsText : "";
++        snprintf(combined, sizeof(combined), "%s\nROI PC: %s%s%s%.820s", local, host, count,
++                 *rest ? "\n" : "", rest);
++        statsText = combined;
++    }
++    else if (statsText == NULL) {
++        return;
++    }
+     char key[1600];
+-    int wrist = ctx->statsPosition != STATS_POS_FRONT;
++    int wrist = ctx->overlayVisible && ctx->statsPosition != STATS_POS_FRONT;
+     int len = snprintf(key, sizeof(key), "%d%s", wrist, statsText);
+     if (!keyChanged(p, ATLAS_OVERLAY, key, len < (int)sizeof(key) ? len + 1 : (int)sizeof(key))) {
+         return;
+diff --git a/xr/xr_place.c b/xr/xr_place.c
+index 1fd8fb0c643b5ebf06bec3f0042bc18c0e91521a..002729fec08841ad4373eaa1b086e6b9bc92c60b 100644
+--- a/xr/xr_place.c
++++ b/xr/xr_place.c
+@@ -594,6 +594,18 @@ static void lookFrame(XrCtx* ctx, Settings* s, int over) {
+                                                                                    : "this app has none, the general settings");
+ }
+
++int xrLayoutFlush(XrCtx* ctx, Settings* s) {
++    if (!ctx->layoutPending) return 0;
++    ctx->layoutPending = 0;
++    if (!ctx->layoutHash || !s->per_app) return 0;
++    AppLayout seen;
++    seenGet(ctx, &seen);
++    if (!settings_layout_store(s, ctx->layoutHash, &seen)) return 0;
++    LOGEV("layout kept for this app: %d cm away, %d cm wide, zoom %d%%", seen.distance_cm, seen.width_cm,
++          seen.zoom);
++    return 1;
++}
++
+ // A new stream's PC and app: what was kept for the last one is written first,
+ // then the layout kept for this one, if there is one, is put in force. An app
+ // with none starts from what is in force.
+@@ -610,13 +622,7 @@ static int identityFrame(XrCtx* ctx, Settings* s) {
+         return 0;
+     }
+     ctx->identityGen = gen;
+-    int changed = 0;
+-    if (ctx->layoutHash && ctx->layoutPending && s->per_app) {
+-        AppLayout was;
+-        seenGet(ctx, &was);
+-        changed |= settings_layout_store(s, ctx->layoutHash, &was);
+-    }
+-    ctx->layoutPending = 0;
++    int changed = xrLayoutFlush(ctx, s);
+     ctx->layoutHash = settings_app_hash(host, app);
+     lookFrame(ctx, s, over);   // before the layout, which leaves the look's own alone
+     const AppLayout* kept = s->per_app ? settings_layout_find(s, ctx->layoutHash) : NULL;
+@@ -656,13 +662,7 @@ static int syncFrame(XrCtx* ctx, Settings* s, int64_t now) {
+         ctx->layoutDirtyNs = now;
+     }
+     if (ctx->layoutPending && now - ctx->layoutDirtyNs >= LAYOUT_DEBOUNCE_NS) {
+-        ctx->layoutPending = 0;
+-        seenGet(ctx, &seen);
+-        if (settings_layout_store(s, ctx->layoutHash, &seen)) {
+-            LOGEV("layout kept for this app: %d cm away, %d cm wide, zoom %d%%", seen.distance_cm, seen.width_cm,
+-                  seen.zoom);
+-            return 1;
+-        }
++        return xrLayoutFlush(ctx, s);
+     }
+     return 0;
+ }
+diff --git a/xr/xr_prefs.c b/xr/xr_prefs.c
+index d23e72cc2d238a94efee74346edd6ef23d26a1da..e4593e3c172e10372daaf7a1ec2d365d94d5afd9 100644
+--- a/xr/xr_prefs.c
++++ b/xr/xr_prefs.c
+@@ -347,7 +347,7 @@ void xrLanguageStart(const Settings* s) {
+ void xrApplySettings(XrCtx* ctx, const Settings* s) {
+     xrLanguageStart(s);
+     ctx->overlayVisible = s->stats;
+-    ctx->statsStyle = s->stats_style >= STATS_STYLE_FULL && s->stats_style <= STATS_STYLE_GRAPHS ? s->stats_style : STATS_STYLE_FULL;
++    ctx->statsStyle = s->stats_style >= STATS_STYLE_FULL && s->stats_style <= STATS_STYLE_DEVICE ? s->stats_style : STATS_STYLE_FULL;
+     // Native (lane stats-view)
+     ctx->statsPosition = s->stats_position >= STATS_POS_LEFT && s->stats_position <= STATS_POS_BOTH ? s->stats_position : STATS_POS_FRONT;
+     xrHostPosition(ctx, s->pc_keys_position);   // native (lane deck-160)
+@@ -361,6 +361,7 @@ void xrApplySettings(XrCtx* ctx, const Settings* s) {
+     ctx->ambilightOn = s->glow;
+     ctx->ambiIntensity = (float)s->glow_level / 100.0f;
+     ctx->glowSpread = s->glow_spread;   // native (issue #7)
++    ctx->gazeOverlay = s->gaze_overlay;
+     ctx->foveated = s->foveated;   // native (1.3.4): the row's value; the layer was set at the start
+     ctx->flatvrStart = s->flatvr_start;   // native (lane flatvr-140)
+     ctx->flatvrWindow = s->flatvr_window;
+@@ -552,6 +553,7 @@ void xrSettingsFromCtx(XrCtx* ctx, Settings* s) {
+     s->glow = ctx->ambilightOn;
+     s->glow_level = iround(ctx->ambiIntensity * 100.0f);
+     s->glow_spread = ctx->glowSpread;   // native (issue #7)
++    s->gaze_overlay = ctx->gazeOverlay;
+     s->foveated = ctx->foveated;
+     s->flatvr_start = ctx->flatvrStart;   // native (lane flatvr-140): flatvr.ini's, not config.ini's
+     s->flatvr_window = ctx->flatvrWindow;
+@@ -735,7 +737,18 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+     case SETTING_PICTURE_CONTRAST: s->picture_contrast = value; break;
+     case SETTING_PICTURE_GAMMA: s->picture_gamma = value; break;
+     case SETTING_PICTURE_SATURATION: s->picture_saturation = value; break;
+-    case SETTING_RESET_PICTURE: settings_reset_picture(s); break;
++    case SETTING_RESET_PICTURE: {
++        Settings d;
++        settings_defaults(&d);
++        settings_reset_picture(s);
++        s->sharpening = d.sharpening;
++        s->supersampling = d.supersampling;
++        s->foveated = d.foveated;
++        s->gaze_overlay = d.gaze_overlay;
++        s->stats = d.stats;
++        s->stats_style = d.stats_style;
++        break;
++    }
+     case SETTING_RESET_ROOM: settings_reset_room(s); break;
+     case SETTING_BG_DIM: s->bg_dim = value; break;
+     case SETTING_GLOW_SPREAD: s->glow_spread = value; break;   // native (issue #7)
+@@ -758,6 +771,7 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+     case SETTING_HDR_SATURATION:
+         s->hdr_saturation = value < HDR_SATURATION_MIN ? HDR_SATURATION_MIN : value > HDR_SATURATION_MAX ? HDR_SATURATION_MAX : value;
+         break;
++    case SETTING_GAZE_OVERLAY: s->gaze_overlay = value != 0; break;
+     case SETTING_FOVEATED:   // native (1.3.4): the row's cell, a choice made: 0 off, 1 on (auto is never chosen)
+         s->foveated = value != 0 ? FOVEATED_ON : FOVEATED_OFF;
+         break;
+@@ -797,9 +811,9 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+
+ int xrStreamBitrate(const Settings* s, int pathKind, int argKbps, int width, int height, int fps, char* why, size_t whyCap) {
+     int overrides[MLXR_ABR_KINDS];
+-    settings_abr_overrides(s, overrides);
+-    MlxrAbrStart st = mlxr_abr_start(pathKind, argKbps, s->bitrate_kbps, settings_default_bitrate_kbps(width, height, fps),
+-                                     overrides);
++    if (s) settings_abr_overrides(s, overrides);
++    MlxrAbrStart st = mlxr_abr_start(pathKind, argKbps, s ? s->bitrate_kbps : 0, settings_default_bitrate_kbps(width, height, fps),
++                                     s ? overrides : NULL);
+     char line[256];
+     mlxr_abr_start_line(&st, line, sizeof(line));
+     MLOG_I("%s", line);
+diff --git a/xr/xr_renderer.h b/xr/xr_renderer.h
+index 91eea25666014015db5fa0f4de3f8056662572ea..5cacdbbe6a1b7ca8fbdda6e56d58a5554a98beb1 100644
+--- a/xr/xr_renderer.h
++++ b/xr/xr_renderer.h
+@@ -449,7 +449,7 @@ typedef struct XrCtx {
+     int overlayHasContent;
+     int overlayVisible;
+     // Native (lane wave3-hud): what the overlay shows (STATS_STYLE_ from xr_hud.h: full lines, HUD,
+-    // Lite), and what the clock strip over the cog shows beside the time: the headset battery
++    // Lite, Graphs, Device), and what the clock strip over the cog shows beside the time: the headset battery
+     // (present, percent, charging; a machine with none shows nothing) and the slow connection badge
+     int statsStyle;
+     // Native (lane streaming-160): the lower bitrate offer, which takes the exit prompt's sheet while it is up
+@@ -485,6 +485,7 @@ typedef struct XrCtx {
+     // sharpen, SteamVR has no layer settings) and supersampling (stored only)
+     int sharpenMode;
+     int supersampleMode;
++    int supersampleStatus;
+     // Native (lane text-clarity): [display] picture_filter and chroma_from_luma
+     // as config.ini has them (MLXR_PICTURE_FILTER and MLXR_CHROMA_FROM_LUMA
+     // override them where they are used, xr_session.c, and are never saved)
+@@ -784,6 +785,8 @@ typedef struct XrCtx {
+     int exitRequested;
+     char exitReason[96];
+     int everFocused;
++    int startupWorn;
++    int64_t startupVisibleNs;
+     int64_t waitingSinceNs;
+     int64_t waitingLoggedNs;
+     int sessionBegins;
+@@ -973,6 +976,7 @@ typedef struct XrCtx {
+     int hintKind;
+     // Native (1.3.4): [display] foveated as the Picture tab's row has it (FOVEATED_*), for the next stream
+     int foveated;
++    int gazeOverlay;
+     // Native (lane flatvr-140): flatvr.ini's start_mode and flat_window as the Picture tab's rows have them
+     int flatvrStart;
+     int flatvrWindow;
+@@ -980,6 +984,7 @@ typedef struct XrCtx {
+     // CPU already (app/main.c, xr_app_set_cpu_all_already), which hides the row
+     int cpuAllCores;
+     int cpuAllAlready;
++    int noFlatPrefs;
+     // Native (lane vrrate): [display] vr_rate_restart as the Screen tab's Match rate in VR row has it
+     int vrRateRestart;
+     // Native (lane hdr10): [stream] ten_bit, hdr, hdr_white, hdr_black and hdr_saturation as the Picture tab's rows have
+diff --git a/xr/xr_session.c b/xr/xr_session.c
+index 17c79f4fef89238be6487536fa02de9fec4275b7..b3ddd641548b471ad72206d0ec6b7502060f234e 100644
+--- a/xr/xr_session.c
++++ b/xr/xr_session.c
+@@ -31,6 +31,8 @@
+ #include "../stream/pacer.h"
+ #include "../video/vk_import.h"
+ #include "mlxr_log.h"
++#include "xr-uplink.h"
++#include "xr-proc.h"
+ #include "xr_native.h"
+ #include "xr_host.h"
+ #include "xr_keyboard.h"
+@@ -949,7 +951,10 @@ static int curvePicture(XrCtx* ctx, XrCurve* cv, int w, int h, int pics, int kee
+     // Capped at 4 levels (1x..1/8x, e.g. 2560->320 px): panel.frag never reads
+     // past mip 3 at normal viewing sizes, cutting blit barriers on tiled GPUs.
+     uint32_t mips = 1;
+-    for (int m = w > h ? w : h; m > 1 && mips < 4; m >>= 1) mips++;
++    // The flat supersampler reads only LOD 0. Only the projection panel needs the chain.
++    if (cv->mode == 1) {
++        for (int m = w > h ? w : h; m > 1 && mips < 4; m >>= 1) mips++;
++    }
+     for (int i = 0; i < pics; i++) {
+         if (curvePictureMake(vk, &cv->pic[i], w, h, mips) != 0) {
+             curveFreePicture(vk, cv);
+@@ -1580,6 +1585,15 @@ static void recordWarp(XrCtx* ctx, Video* vd, MlxrPasses* passes, VkCommandBuffe
+     vd->drawnFade = ctx->pictureFade;
+     vd->drawnCorner = ctx->pictureCorner;
+     vd->drawnCornerSplit = ctx->split.live;
++    if (ctx->gazeOverlay && ctx->streaming && dd.eyes == 1 && !ctx->stereoLive) {
++        XrRoiFeedback roi = xrRoiFeedback();
++        w.gazeDot = roi.tracking;
++        w.gazeRing = roi.fresh && roi.active;
++        w.gazeU = roi.localX / 65535.f;
++        w.gazeV = roi.localY / 65535.f;
++        w.hostU = roi.x / 65535.f;
++        w.hostV = roi.y / 65535.f;
++    }
+     xrDepthRecordWarpEyes(ctx, cmd, tg, &w, &dd);
+     if (curve != NULL) {
+         if (dd.eyes == 2) {
+@@ -1776,6 +1790,7 @@ static int superWanted(XrCtx* ctx, const Video* vd, XrSuper* ss, int curvedNow)
+ // swapchain; *key is what it counts as for videoStale
+ static XrCurve* pictureWay(XrCtx* ctx, const Video* vd, XrCurve* curve, XrSuper* ss, int curvedNow, int shouldRender,
+                            int* ssNow, int* key) {
++    ss->ratio = 0.0f;
+     *ssNow = shouldRender && superWanted(ctx, vd, ss, curvedNow);
+     *key = curvedNow ? 1 : *ssNow ? 2 + ((ss->wantW << 4) | ctx->supersampleMode) : 0;
+     ss->pic.mode = *key;
+@@ -2074,6 +2089,12 @@ static void runtimeEnded(XrCtx* ctx, const char* what) {
+ static void handleSessionStateChange(XrCtx* ctx, XrSessionState newState, const XrAppHooks* hk) {
+     LOGEV("session state %d -> %d", ctx->sessionState, newState);
+     xrSteamKbSession(ctx, ctx->sessionState, newState);   // native (lane steamkb-160)
++    // Give Steam a moment to dock the flat window. Only the first visible
++    // transition is eligible, never a resume after focus loss or headset removal.
++    if (newState == XR_SESSION_STATE_VISIBLE && !ctx->everFocused && !ctx->startupVisibleNs)
++        ctx->startupVisibleNs = nowNs();
++    else if (newState != XR_SESSION_STATE_VISIBLE && ctx->startupVisibleNs > 0)
++        ctx->startupVisibleNs = -1;
+     ctx->sessionState = newState;
+     ctx->focusSaid = xrSteamKbFocus(ctx);
+     if (hk->focus) hk->focus(hk->user, ctx->focusSaid);
+@@ -2151,6 +2172,8 @@ static void pollEvents(XrCtx* ctx, const XrAppHooks* hk) {
+                 const XrEventDataUserPresenceChangedEXT* up = (const XrEventDataUserPresenceChangedEXT*)&event;
+                 LOGEV("user presence: headset %s", up->isUserPresent ? "on" : "off");
+                 ctx->headsetOff = !up->isUserPresent;
++                ctx->startupWorn = up->isUserPresent;
++                if (!up->isUserPresent && ctx->startupVisibleNs > 0) ctx->startupVisibleNs = -1;
+                 if (hk->presence) hk->presence(hk->user, up->isUserPresent ? 1 : 0);
+                 break;
+             }
+@@ -2244,11 +2267,12 @@ static void gpuSwitchesAtStart(const XrExtensionProperties* exts, uint32_t n, co
+         }
+     }
+     const char* off = getenv("DISABLE_VULKAN_FDM_INJECTION_LAYER");
++    qtDiagnostic("fdm", !layerThere ? 0 : off && *off ? 1 : 2);
+     atomic_store(&g_fdmOffByEnv, byEnv);
+     atomic_store(&g_fdmOffApplied, off != NULL && off[0] != 0);
+     LOGEV("gpu144: Valve fdm_injection layer %s%s (by %s; MLXR_FDM_LAYER=%s); XR_FB_foveation %s, "
+-          "XR_FB_foveation_vulkan %s (not used: the layer already foveates our eye-height passes)",
+-          layerThere ? "installed" : "not found", layerThere ? (off && *off ? ", turned off" : ", on") : "",
++          "XR_FB_foveation_vulkan %s (not used; Vulkan injection is separate)",
++          layerThere ? "installed" : "not found", layerThere ? (off && *off ? ", turned off" : ", requested") : "",
+           fdmWhy, fdm ? fdm : "unset", offered(exts, n, "XR_FB_foveation") ? "offered" : "absent",
+           offered(exts, n, "XR_FB_foveation_vulkan") ? "offered" : "absent");
+     LOGEV("gpu144: switches MLXR_CURVE_ONEPASS=%d (room, glow, picture and models in one rendering per eye), "
+@@ -2425,6 +2449,8 @@ static int initInstance(XrCtx* ctx, const Settings* s) {
+             && ncv > 0) {
+         ctx->recommendedEyeWidth = (int)cv[0].recommendedImageRectWidth;
+         ctx->recommendedEyeHeight = (int)cv[0].recommendedImageRectHeight;
++        qtDiagnostic("eye_width", ctx->recommendedEyeWidth);
++        qtDiagnostic("eye_height", ctx->recommendedEyeHeight);
+         ctx->maxEyeWidth = (int)cv[0].maxImageRectWidth;
+         ctx->maxEyeHeight = (int)cv[0].maxImageRectHeight;
+     }
+@@ -2446,6 +2472,7 @@ typedef struct Host {
+     char statsText[1536]; // Native: was 512, which cut the last lines off once the app, perf and depth lines grew
+     int64_t statsNs;
+     uint64_t statsFrames, statsVideo;   // the run's frames and pictures then
++    int statsTextStyle;
+     char clockText[32];
+     time_t clockAt;       // the second clockText was written in (0: not yet)
+     // Native (lane wave3-hud): the headset battery (read every 30 s), the stream's figures a second at a time
+@@ -2985,8 +3012,8 @@ static void perfRow(Host* h, int64_t now, uint64_t videoFrames) {
+     MlxrHudCum cum;
+     memset(&cum, 0, sizeof(cum));
+     // Native: with [debug] perf_log, all through a stream, stats on or not
+-    if ((!ctx->overlayVisible && !h->cfg->settings->perf_log) || !atomic_load(&g_streaming)
+-            || h->cfg->hooks.hud == NULL) {
++    if (((!ctx->overlayVisible || ctx->statsStyle == STATS_STYLE_DEVICE) && !h->cfg->settings->perf_log)
++            || !atomic_load(&g_streaming) || h->cfg->hooks.hud == NULL) {
+         perfClose(h);
+         h->perfNs = 0;
+         return;
+@@ -3277,11 +3304,20 @@ static void updateTexts(Host* h, int64_t now, uint64_t frames, uint64_t videoFra
+     }
+     perfRow(h, now, videoFrames);
+     fitFrame(h, now);
+-    if (!ctx->overlayVisible || now - h->statsNs < 1000000000LL) {
++    if (!ctx->overlayVisible || (ctx->statsStyle == h->statsTextStyle && now - h->statsNs < 1000000000LL)) {
+         return;
+     }
+     double secs = h->statsNs > 0 ? (now - h->statsNs) / 1e9 : 1.0;
+     h->statsNs = now;
++    h->statsTextStyle = ctx->statsStyle;
++    // Reuse the clock and heat guard samples. No extra sysfs reads, timing queries or CSV.
++    if (ctx->statsStyle == STATS_STYLE_DEVICE) {
++        mlxr_hud_device(ctx->batteryPresent ? ctx->batteryPercent : -1, ctx->batteryCharging,
++                        &h->heatNow, h->statsText, sizeof(h->statsText));
++        h->statsFrames = frames;
++        h->statsVideo = videoFrames;
++        return;
++    }
+     metricsEnsure(h);
+     xrMetricsSample(ctx, &h->comp);
+     // Native (lane wave3-hud): the HUD and Lite styles, while a stream gives figures
+@@ -3644,6 +3680,7 @@ int xr_app_run(const XrAppConfig* cfg) {
+     // layer), so the Screen tab's Curve row is live
+     ctx->cylinderSupported = 1;
+     ctx->flatAvailable = g_flatCapable; // native (lane flatvr-140): Switch to Flat on the exit prompt
++    ctx->noFlatPrefs = cfg->hooks.flatVrPrefs == NULL;
+     ctx->cpuAllAlready = g_cpuAllAlready; // native (1.4.0): hides the Picture tab's Use all CPU cores
+     // M6: the depth model's engine (when the depth library is built in) and
+     // where its model files are, both before the settings pick the 3D mode
+@@ -3767,6 +3804,8 @@ int xr_app_run(const XrAppConfig* cfg) {
+     if (host.sampler == NULL) {
+         LOGW("stats: the sampler's thread did not start");
+     }
++    xrProcStart();
++    xrProcRequest(4900);
+     double start = nowNs() / 1e9, lastStats = start;
+     uint64_t frames = 0, framesWindow = 0, videoWindow = 0, videoFrames = 0;
+     int64_t endNsSum = 0, endNsMax = 0;
+@@ -3778,6 +3817,7 @@ int xr_app_run(const XrAppConfig* cfg) {
+     // returns, how far ahead of display the poses are, and how long a decoded
+     // picture takes from the decoder to photons
+     int latMoves = 0, latLeadN = 0, latVidN = 0;
++    uint64_t qtVideoNs = 0, qtVideoFrames = 0;
+     // Native (lane perf): 0 newest, 1 smooth (moonlight-qt's Pacer), 2 or
+     // unset low latency (pacer.h)
+     const char* pacingEnv = getenv("MLXR_VIDEO_PACING");
+@@ -3809,6 +3849,7 @@ int xr_app_run(const XrAppConfig* cfg) {
+     g_vrInputCfg = cfg;
+     flatwin_set_idle_input(vrWindowInput, NULL);
+     xrSteamKbStart(ctx, cfg->hooks.steamKey, cfg->hooks.steamText, cfg->hooks.user);   // native (lane steamkb-160)
++    int64_t lastGazeDraw = 0;
+     while (!ctx->exitRequested) {
+         mlxr_crash_heartbeat();   // native (lane sentry-reports, 1.4.0): a loop that stops here is a freeze
+         // Native (lane flatvr-140): once the flat window exists this thread pumps SDL's events (X11 wants the thread
+@@ -3892,6 +3933,13 @@ int xr_app_run(const XrAppConfig* cfg) {
+         }
+         int64_t now = nowNs();
+
++        if (ctx->startupVisibleNs > 0 && now - ctx->startupVisibleNs >= 800000000LL) {
++            if (now - ctx->startupVisibleNs < 1500000000LL && ctx->startupWorn &&
++                !ctx->everFocused && ctx->sessionState == XR_SESSION_STATE_VISIBLE)
++                qtDiagnostic("startup_dashboard", 1);
++            ctx->startupVisibleNs = -1;
++        }
++
+         // The last frame's GPU work is done: the atlas copy and the staging
+         // buffers are free to write. Native (lane gpu-144): how long that holds the loop, which is
+         // the GPU running over the frame (a wait here eats the time the CPU has to record).
+@@ -3996,6 +4044,17 @@ int xr_app_run(const XrAppConfig* cfg) {
+         xrStatsWristFrame(ctx, now);   // native (lane stats-view)
+         ctx->playStartNs = atomic_load(&g_playStartNs);
+         xrWristGlanceFrame(ctx, now);   // native (lane wristglance-160)
++        // A paused desktop can reuse its last video picture. Refresh its
++        // diagnostic marks at most 30 times/s without changing the stream.
++        int showGaze = ctx->gazeOverlay && ctx->streaming;
++        if (atomic_load(&xrShowRoi) != showGaze) {
++            atomic_store(&xrShowRoi, showGaze);
++            ctx->warpRedraw = 1;
++        }
++        if (showGaze && now - lastGazeDraw >= 33333333) {
++            ctx->warpRedraw = 1;
++            lastGazeDraw = now;
++        }
+         updateTexts(&host, now, frames, videoFrames);
+         xrPanelsUpdate(ctx, &host.live, &lv, host.statsText, host.clockText, now);
+         // Native (1.6.0): a panel that opens lets go of what a gamepad's trackpad holds (pad_trackpad = mouse)
+@@ -4314,6 +4373,8 @@ int xr_app_run(const XrAppConfig* cfg) {
+                 int64_t v = displayMonoNs - (int64_t)shownSubmitNs;
+                 if (v < 2000000000LL) {
+                     latVidNsSum += v;
++                    qtVideoNs += (uint64_t)v;
++                    qtVideoFrames++;
+                     if (v > latVidNsMax) latVidNsMax = v;
+                     latVidN++;
+                     int64_t show = takenNs > 0 && displayMonoNs > takenNs ? displayMonoNs - takenNs : 0;
+@@ -4345,6 +4406,17 @@ int xr_app_run(const XrAppConfig* cfg) {
+         memset(&fout, 0, sizeof(fout));
+         if (fs.shouldRender) {
+             ctx->atlasAcquiredNow = atlasAcquired; // native (lane beam-order)
++            // The panel consumes the last rendered frame. Never infer activity from the saved mode.
++            int status = ctx->supersampleMode <= 0 ? MLXR_SS_OFF :
++                         fin.picture ? MLXR_SS_ACTIVE :
++                         curvedNow || ctx->stereoLive ? MLXR_SS_PROJECTED :
++                         ss.ratio > 0.0f && ss.ratio < SUPER_MIN_RATIO ? MLXR_SS_SIZE : MLXR_SS_UNAVAILABLE;
++            if (status != ctx->supersampleStatus) {
++                ctx->supersampleStatus = status;
++                LOGEV("supersampling: %s (mode %d)", status == MLXR_SS_ACTIVE ? "active" :
++                      status == MLXR_SS_OFF ? "off" : status == MLXR_SS_PROJECTED ? "flat 2D only" :
++                      status == MLXR_SS_SIZE ? "not minified enough" : "unavailable", ctx->supersampleMode);
++            }
+             xrBuildLayers(ctx, &fin, &fout);
+         }
+         // (not over the lower bitrate offer: lane streaming-160)
+@@ -4399,6 +4471,7 @@ int xr_app_run(const XrAppConfig* cfg) {
+             xrRoomTakeCounts(&roomDrawn, &roomStale);
+             char byDevice[256];
+             sysSamplerDevices(host.sampler, byDevice, sizeof(byDevice));
++            xrProcSeal();
+             LOGEV("xr: timing: xrEndFrame %.2f ms avg (max %.2f) over %llu frames; room drawn on %d, kept an older "
+                   "image on %d; GPU by device in this process: %s",
+                   framesWindow ? endNsSum / 1e6 / (double)framesWindow : 0.0, endNsMax / 1e6,
+@@ -4529,6 +4602,7 @@ int xr_app_run(const XrAppConfig* cfg) {
+             endNsSum = endNsMax = 0;
+             framesWindow = videoWindow = 0;
+             lastStats = t;
++            xrProcRequest(4900);
+         }
+     }
+     flatwin_set_idle_input(NULL, NULL);   // native (lane fullkb): what it held is let go
+@@ -4537,9 +4611,14 @@ int xr_app_run(const XrAppConfig* cfg) {
+     rc = 0;
+     // Native (lane flatvr-140): the session ended for a switch to the flat window (a quit asked meanwhile wins)
+     if (atomic_load(&g_switchTo) == XR_APP_SWITCH_FLAT && !atomic_load(&g_quit)) rc = XR_APP_SWITCH_FLAT;
++    // Estimate from the OpenXR prediction, weighted per new video frame.
++    if (qtVideoFrames) qtDiagnostic("display_ms", (int)(qtVideoNs / 1e6 / qtVideoFrames + 0.5));
+     LOGEV("session ended after %llu frames", (unsigned long long)frames);
+
+ fail:;
++    // The last drag can end less than one debounce interval before disconnect.
++    if (xrLayoutFlush(ctx, cfg->settings)) saveSettings(&host, "final app layout");
++    xrProcStop();
+     // Native (lane flatvr-140): in a run that can switch, the device, the passes and the picture's source stay for
+     // the next presenter (xr_core_shutdown at the end of the process). Only this session's own things go.
+     int keepCore = g_core.made && vk.device == g_core.vk.device;
+diff --git a/xr/xr_ui.c b/xr/xr_ui.c
+index 314bdc0cce75228f2d2264aa3bea986a84e1e9da..4e1e51bf6185eef37cf3258a9a0765447d239360 100644
+--- a/xr/xr_ui.c
++++ b/xr/xr_ui.c
+@@ -187,6 +187,7 @@ static CogState cogStateOf(XrCtx* ctx) {
+         .stereoOk = ctx->stereoMode != DEPTH_MODE_OFF,
+         .stereoSource = ctx->stereoSource,
+         .gun = ctx->lightgun.active,
++        .noFlatPrefs = ctx->noFlatPrefs,
+         .cpuAllAlready = ctx->cpuAllAlready,   // native (1.4.0)
+         .hdrOn = ctx->hdrOn,   // native (lane hdr10)
+         // native (lane screens-160)
+@@ -424,7 +425,9 @@ void kbPlace(XrCtx* ctx) {
+ // Native (owner's request): the stats window. Shown when the setting is on and
+ // its lines have been drawn.
+ int statsShown(XrCtx* ctx) {
+-    return ctx->statsPosition == STATS_POS_FRONT && ctx->overlayVisible && ctx->overlayHasContent && ctx->overlayW > 0 && ctx->overlayH > 0;
++    // With stats off the gaze readout stays in front, regardless of the stored wrist preference.
++    int front = ctx->overlayVisible ? ctx->statsPosition == STATS_POS_FRONT : ctx->gazeOverlay && ctx->streaming;
++    return front && ctx->overlayHasContent && ctx->overlayW > 0 && ctx->overlayH > 0;
+ }
+
+ // Native (lane stats-view)
+@@ -441,8 +444,9 @@ int statsWristShown(XrCtx* ctx) {
+ }
+
+ int statsDrawn(XrCtx* ctx) {
+-    return ctx->overlayVisible && (ctx->statsPosition == STATS_POS_FRONT
+-                                   || ctx->statsWrist[HAND_LEFT].nearly || ctx->statsWrist[HAND_RIGHT].nearly);
++    if (!ctx->overlayVisible) return ctx->gazeOverlay && ctx->streaming;
++    return ctx->statsPosition == STATS_POS_FRONT
++            || ctx->statsWrist[HAND_LEFT].nearly || ctx->statsWrist[HAND_RIGHT].nearly;
+ }
+
+ int xrStatsHistoryOn(XrCtx* ctx) {
+@@ -450,7 +454,7 @@ int xrStatsHistoryOn(XrCtx* ctx) {
+ }
+
+ int xrStatsKeys(XrCtx* ctx) {
+-    if (ctx->statsStyle != STATS_STYLE_GRAPHS || ctx->statsPosition != STATS_POS_FRONT || ctx->padMode
++    if (!ctx->overlayVisible || ctx->statsStyle != STATS_STYLE_GRAPHS || ctx->statsPosition != STATS_POS_FRONT || ctx->padMode
+             || ctx->motion.live) {
+         return 0;
+     }
+@@ -1217,6 +1221,7 @@ static void screenSlider(XrCtx* ctx, int slider, float pu) {
+ // does not keep: it arrives with the frame, and reading it back means the ring
+ // still tells the truth if something outside the panel changes it.
+ int cogOptionValue(XrCtx* ctx, int option, int headLocked) {
++    if (option == COG_OPTION_GAZE_OVERLAY) return ctx->gazeOverlay;
+     if (option == COG_OPTION_SHARPEN) {
+         return ctx->sharpenMode;
+     }
+@@ -1327,7 +1332,7 @@ int cogApplyOption(XrCtx* ctx, int option, int cell) {
+             ctx->statsStyle = STATS_STYLE_FULL + cell - 1;
+         }
+         LOGEV("stats %s from the panel", cell == 0 ? "off" : cell == 1 ? "full" : cell == 2 ? "compact"
+-              : cell == 3 ? "minimal" : "graphs");
++              : cell == 3 ? "minimal" : cell == 4 ? "graphs" : "device");
+         return SETTING_STATS;
+     }
+     if (option == COG_OPTION_STATS_POS) {
+@@ -1554,14 +1559,20 @@ int cogApplyOption(XrCtx* ctx, int option, int cell) {
+         LOGEV("mouse switching %s from the panel", cell != 0 ? "on" : "off");
+         return SETTING_MOUSE_SWITCH;
+     }
++    if (option == COG_OPTION_GAZE_OVERLAY) {
++        ctx->gazeOverlay = cell != 0;
++        ctx->warpRedraw = 1;
++        return SETTING_GAZE_OVERLAY;
++    }
+     if (option == COG_OPTION_FOVEATED) {
+         // Native (1.3.4): stored as a choice (on or off, never auto again), taken from the next stream:
+         // Valve's layer is set up with the OpenXR instance
++        int changed = cogOptionValue(ctx, option, 0) != (cell != 0);
+         ctx->foveated = cell != 0 ? FOVEATED_ON : FOVEATED_OFF;
+         LOGEV("foveated rendering %s from the panel, from the next stream", cell != 0 ? "on" : "off");
+         // Native (1.3.4, owner's request): said on the toast mid-stream, with how to get it when it differs
+         // from what this stream runs. Not over the headset's own list: the stream it starts takes it.
+-        if (ctx->launcher == LAUNCHER_NONE) {
++        if (changed && ctx->launcher == LAUNCHER_NONE) {
+             int on = cell != 0;
+             noticePush(&ctx->notices, on ? TOAST_FOVEATED_ON : TOAST_FOVEATED_OFF,
+                        ctx->foveatedStartKnown && on != ctx->foveatedStartOn);
+@@ -2164,9 +2175,21 @@ void pictureSet(XrCtx* ctx, int row, int units) {
+     ctx->gradeOn = !pictureNeutral(ctx->pictureUnits);
+ }
+
+-// The Picture tab's reset: all four back to the picture as streamed, which
+-// turns the grade off
++// Match Qt Picture. Keep codec, network, CPU and notification options
++// independent, even when the native panel places them under the same tab.
+ void pictureReset(XrCtx* ctx) {
++    Settings d;
++    settings_defaults(&d);
++    ctx->sharpenMode = d.sharpening;
++    ctx->supersampleMode = d.supersampling;
++    ctx->overlayVisible = d.stats;
++    ctx->statsStyle = d.stats_style;
++    ctx->gazeOverlay = d.gaze_overlay;
++    // Keep the normal next-stream reminder, but store Auto so the next
++    // release's default can be picked up.
++    cogApplyOption(ctx, COG_OPTION_FOVEATED, FOVEATED_AUTO_IS_ON);
++    ctx->foveated = d.foveated;
++    ctx->warpRedraw = 1;
+     for (int row = 0; row < PICTURE_VALUES; row++) {
+         pictureSet(ctx, row, pictureDefault(row));
+     }

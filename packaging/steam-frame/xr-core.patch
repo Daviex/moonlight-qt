@@ -1,0 +1,380 @@
+diff --git a/tests/m4/test_hud.c b/tests/m4/test_hud.c
+index 8ca7c12ff69ed4eae7279d58257bf69f4ae08c00..863b786c9d1bd6160f26ed3445ad525011b3d6e4 100644
+--- a/tests/m4/test_hud.c
++++ b/tests/m4/test_hud.c
+@@ -367,6 +367,12 @@ static void testStyle(void) {
+         xrStoreSetting(c, &st, (int)out[IN_SETTING], (int)out[IN_SETTING_VALUE]);
+         CHECK(st.stats == (cell > 0) && st.stats_style == (cell > 0 ? cell - 1 : STATS_STYLE_FULL));
+     }
++    st.stats_style = STATS_STYLE_DEVICE;
++    xrApplySettings(c, &st);
++    CHECK(c->statsStyle == STATS_STYLE_DEVICE && !c->overlayVisible);
++    CHECK(xrStoreSetting(c, &st, SETTING_STATS, 1 + STATS_STYLE_DEVICE));
++    CHECK(xrStoreSetting(c, &st, SETTING_STATS, 0));
++    CHECK(!st.stats && st.stats_style == STATS_STYLE_DEVICE);
+     // a style out of range is the full lines
+     st.stats_style = 7;
+     xrApplySettings(c, &st);
+diff --git a/tests/xrcore/test_controller.c b/tests/xrcore/test_controller.c
+index 571e6ab29b3a5f49cc80001e5beddeaa5a0d5451..c930866b7f58ece69933ea3afd95c206f11ad5f6 100644
+--- a/tests/xrcore/test_controller.c
++++ b/tests/xrcore/test_controller.c
+@@ -364,6 +364,16 @@ static void testModelCandidates(void) {
+     touch(models, "controller.room");
+     CHECK(controllerModelCandidates(CONTROLLER_MODEL_FRAME, assets, user, c) == 0);
+
++    // Simulate a read-only bundle with a separate local model cache.
++    CHECK(setenv("MLXR_FRAME_MODELS_DIR", user, 1) == 0);
++    touch(user, "frame_controller_left.model");
++    CHECK(controllerModelCandidates(CONTROLLER_MODEL_FRAME, assets, user, c) == 0);
++    touch(user, "frame_controller_right.model");
++    CHECK(controllerModelCandidates(CONTROLLER_MODEL_FRAME, assets, user, c) == 1);
++    CHECK(strncmp(c[0].path[0], user, strlen(user)) == 0);
++    CHECK(endsWith(c[0].path[1], "/frame_controller_right.model"));
++    unsetenv("MLXR_FRAME_MODELS_DIR");
++
+     // The Frame's textured pair is first; one half there is still the pair (the loader refuses it)
+     touch(models, "frame_controller_left.model");
+     listed(CONTROLLER_MODEL_FRAME, assets, user, got, sizeof(got));
+diff --git a/tests/xrcore/test_hud.c b/tests/xrcore/test_hud.c
+index 1dd3718513c208a98757c8763c67d93fc896bb26..c7e1315faee8fb2b7a5accef2d492b2bb04a5cbf 100644
+--- a/tests/xrcore/test_hud.c
++++ b/tests/xrcore/test_hud.c
+@@ -429,8 +429,26 @@ static void testVideoWords(void) {
+     CHECK(strcmp(w, "AV1, 10-bit") == 0);
+ }
+
++static void testDevice(void) {
++    char text[100];
++    HeatReading heat = { .valid = 1, .haveCpu = 1, .haveGpu = 1, .cpuC = 61.8f, .gpuC = 50.2f };
++    mlxr_hud_device(87, 0, &heat, text, sizeof(text));
++    CHECK(!strcmp(text, "Battery 87% | CPU 62 \xC2\xB0" "C | GPU 50 \xC2\xB0" "C"));
++    heat.haveGpu = 0;
++    mlxr_hud_device(0, 1, &heat, text, sizeof(text));
++    CHECK(!strcmp(text, "Battery 0% charging | CPU 62 \xC2\xB0" "C | GPU --"));
++    mlxr_hud_device(-1, 0, NULL, text, sizeof(text));
++    CHECK(!strcmp(text, "Battery -- | CPU -- | GPU --"));
++    heat.valid = 0;
++    mlxr_hud_device(100, 0, &heat, text, sizeof(text));
++    CHECK(!strcmp(text, "Battery 100% | CPU -- | GPU --"));
++    mlxr_hud_device(45, 0, &heat, text, 4);
++    CHECK(!strcmp(text, "Bat"));
++}
++
+ int main(void) {
+     testVideoWords();
++    testDevice();
+     testWindow();
+     testWords();
+     testSlow();
+diff --git a/tests/xrcore/test_layout.c b/tests/xrcore/test_layout.c
+index c648d8b328ff9b0af4a18df1ead89aabc974de40..114ef259592279055d3ea4143f8df8e612d5134f 100644
+--- a/tests/xrcore/test_layout.c
++++ b/tests/xrcore/test_layout.c
+@@ -588,7 +588,7 @@ static void testThePresetAccent(void) {
+ // bands apart and every cell drawn inside its own band, clear of the reset
+ // button where there is one and with a gap between neighbouring thumbs
+ static void testTheRowsFit(void) {
+-    static const int COUNTS[COG_TAB_COUNT] = { 12, 10, 20, 13, 18, 5, 0 };
++    static const int COUNTS[COG_TAB_COUNT] = { 12, 10, 21, 13, 18, 5, 0 };
+     static const int RESET[COG_TAB_COUNT] = { 1, 1, 1, 1, 0, 0, 0 };
+     for (int tab = 0; tab < COG_TAB_COUNT; tab++) {
+         CHECK(cogTabRowCount(tab) == COUNTS[tab]);
+@@ -627,7 +627,7 @@ static void testTheRowsFit(void) {
+         { COG_TAB_PICTURE, 4, COG_OPTION_SHARPEN, 3 },
+         { COG_TAB_PICTURE, 5, COG_OPTION_SUPERSAMPLE, 3 },
+         { COG_TAB_PICTURE, 6, COG_OPTION_FOVEATED, 2 },
+-        { COG_TAB_PICTURE, 7, COG_OPTION_STATS, 5 },
++        { COG_TAB_PICTURE, 7, COG_OPTION_STATS, 6 },
+         { COG_TAB_PICTURE, 8, COG_OPTION_STATS_POS, 4 },   // native (lane stats-view)
+         { COG_TAB_PICTURE, 9, COG_OPTION_NOTICES, 3 },
+         { COG_TAB_PICTURE, 10, COG_OPTION_START_IN, 3 },
+@@ -636,7 +636,8 @@ static void testTheRowsFit(void) {
+         { COG_TAB_PICTURE, 13, COG_OPTION_HDR, 2 },
+         { COG_TAB_PICTURE, 17, COG_OPTION_HOTSPOT, 2 },   // native (lane flatfix2)
+         { COG_TAB_PICTURE, 18, COG_OPTION_SPLIT, 4 },   // native (lane screens-160)
+-        { COG_TAB_PICTURE, 19, COG_OPTION_CPU_CORES, 2 },
++        { COG_TAB_PICTURE, 19, COG_OPTION_GAZE_OVERLAY, 2 },
++        { COG_TAB_PICTURE, 20, COG_OPTION_CPU_CORES, 2 },
+         { COG_TAB_CONTROLS, 0, COG_OPTION_GAMEPAD, 2 },
+         { COG_TAB_CONTROLS, 1, COG_OPTION_MOUSE_MODE, 2 },
+         { COG_TAB_CONTROLS, 2, COG_OPTION_CONTROLLERS, 3 },
+@@ -687,7 +688,8 @@ static void testTheRowsFit(void) {
+     CHECK(COG_PICTURE_ROW_FOVEATED == 6 && COG_PICTURE_ROW_FLAT_WINDOW == 11 && COG_PICTURE_ROW_TEN_BIT == 12
+           && COG_PICTURE_ROW_HDR == 13 && COG_PICTURE_ROW_HDR_WHITE == 14 && COG_PICTURE_ROW_HDR_BLACK == 15
+           && COG_PICTURE_ROW_HDR_SATURATION == 16 && COG_PICTURE_ROW_HOTSPOT == 17
+-          && COG_PICTURE_ROW_SPLIT == 18 && COG_PICTURE_ROW_CPU_CORES == 19 && COG_PICTURE_ROW_COUNT == 20);
++          && COG_PICTURE_ROW_SPLIT == 18 && COG_PICTURE_ROW_GAZE_OVERLAY == 19
++          && COG_PICTURE_ROW_CPU_CORES == 20 && COG_PICTURE_ROW_COUNT == 21);
+     CHECK(COG_ROW3D_SWITCH == 0 && COG_ROW3D_SOURCE == 1 && COG_ROW3D_MODEL == 2 && COG_ROW3D_PRESET == 3
+           && COG_ROW3D_SEPARATION == 4 && COG_ROW3D_CONVERGENCE == 5 && COG_ROW3D_EDGE == 6 && COG_ROW3D_BALANCE == 10
+           && COG_ROW3D_STEADY == 11 && COG_ROW3D_SWAP == 12);
+@@ -753,6 +755,11 @@ static void testWhichRowsAreLive(void) {
+         CHECK(cogResetLive(&s, COG_TAB_PICTURE));
+         s.cpuAllAlready = 0;
+         CHECK(cogRowWhy(&s, COG_TAB_PICTURE, COG_PICTURE_ROW_CPU_CORES) == COG_LIVE);
++        s.noFlatPrefs = 1;
++        CHECK(cogRowWhy(&s, COG_TAB_PICTURE, COG_PICTURE_ROW_START_IN) == COG_DEAD_HIDDEN);
++        CHECK(cogRowWhy(&s, COG_TAB_PICTURE, COG_PICTURE_ROW_FLAT_WINDOW) == COG_DEAD_HIDDEN);
++        CHECK(cogRowWhy(&s, COG_TAB_PICTURE, COG_PICTURE_ROW_GAZE_OVERLAY) == COG_LIVE);
++        CHECK(cogRowWhy(&s, COG_TAB_PICTURE, COG_PICTURE_ROW_STATS_POS) == COG_LIVE);
+     }
+     // Native (lane screens-160): what keeps the split away, the room first, and what it keeps away itself, only while
+     // it shows
+diff --git a/tests/xrcore/test_notice.c b/tests/xrcore/test_notice.c
+index 6163a275da49d3e785247d8859b5e7193e60207b..0ebb0f889db0464208feea88fd281d3634ad50c2 100644
+--- a/tests/xrcore/test_notice.c
++++ b/tests/xrcore/test_notice.c
+@@ -288,6 +288,25 @@ static void testNoticeOfTheSameKindReplacesAtOnce(void) {
+     CHECK(TOAST_POINTER_MODE == TOAST_GAMEPAD_MODE + 1);
+ }
+
++static void testNextStreamNotice(void) {
++    NoticeBoard board;
++    noticeInit(&board);
++    Notice up = { 0 };
++    noticeSetLevel(&board, NOTICES_IMPORTANT);
++    noticePush(&board, TOAST_FOVEATED_ON, 1);
++    CHECK(noticeAdvance(&board, 0, 0, &up) && noticePendingStreamChange(&up));
++    CHECK(noticeShowing(&board, 3500 * MS));
++    CHECK(!noticeShowing(&board, 4000 * MS));
++    noticePush(&board, TOAST_FOVEATED_OFF, 0);
++    CHECK(noticeAdvance(&board, 3501 * MS, 0, &up) && !noticePendingStreamChange(&up));
++    CHECK(!noticeShowing(&board, 3501 * MS + NOTICE_SHOW_NS));
++    noticePush(&board, TOAST_RATE, 90);
++    CHECK(board.count == 0);
++    noticeSetLevel(&board, NOTICES_OFF);
++    noticePush(&board, TOAST_FOVEATED_OFF, 1);
++    CHECK(board.count == 0);
++}
++
+ static void testAnotherKindWaitsItsTurn(void) {
+     NoticeBoard board;
+     noticeInit(&board);
+@@ -443,6 +462,7 @@ int main(void) {
+     testNoticeShowsForItsTime();
+     testALongNoticeIsReadToItsEnd();
+     testNoticeOfTheSameKindReplacesAtOnce();
++    testNextStreamNotice();
+     testAnotherKindWaitsItsTurn();
+     testTheSplashHoldsThemBack();
+     testTheQueueDropsItsOldest();
+diff --git a/xr/core/xr_controller.c b/xr/core/xr_controller.c
+index cdbf35b3568303bb0d581bc6a042add01b5e729d..a00e5417b54725ded417057993f0d57d193d62bc 100644
+--- a/xr/core/xr_controller.c
++++ b/xr/core/xr_controller.c
+@@ -150,9 +150,15 @@ int controllerModelCandidates(int kind, const char* assetsDir, const char* userD
+     }
+     snprintf(dir, sizeof(dir), "%s/models", assetsDir);
+     switch (kind) {
+-    case CONTROLLER_MODEL_FRAME:
++    case CONTROLLER_MODEL_FRAME: {
++        // AppImages are read-only. Use the complete pair generated from this
++        // headset's SteamVR assets before trying the native installation.
++        const char* models = getenv("MLXR_FRAME_MODELS_DIR");
++        if (models && models[0] == '/')
++            addModelPair(out, &n, CONTROLLER_MODEL_FRAME, models, "frame_controller", 1);
+         addFrameChain(out, &n, assetsDir);
+         break;
++    }
+     case CONTROLLER_MODEL_GUN:
+         // A gun of the user's own (both halves) wins over the bundled one
+         if (userDir != NULL && *userDir != '\0') {
+diff --git a/xr/core/xr_hud.c b/xr/core/xr_hud.c
+index f486005bb3b16d62211ba671f0cce612c7f3062b..1758aa03c7e18fe8532670b5dc62403d4305a637 100644
+--- a/xr/core/xr_hud.c
++++ b/xr/core/xr_hud.c
+@@ -4,6 +4,20 @@
+ #include <stdio.h>
+ #include <string.h>
+
++void mlxr_hud_device(int percent, int charging, const HeatReading* heat, char* buf, size_t cap) {
++    char battery[24] = "--", cpu[16] = "--", gpu[16] = "--";
++    if (percent >= 0 && percent <= 100) {
++        snprintf(battery, sizeof(battery), "%d%%%s", percent, charging ? " charging" : "");
++    }
++    if (heat && heat->valid && heat->haveCpu) {
++        snprintf(cpu, sizeof(cpu), "%.0f \xC2\xB0" "C", (double)heat->cpuC);
++    }
++    if (heat && heat->valid && heat->haveGpu) {
++        snprintf(gpu, sizeof(gpu), "%.0f \xC2\xB0" "C", (double)heat->gpuC);
++    }
++    snprintf(buf, cap, "Battery %s | CPU %s | GPU %s", battery, cpu, gpu);
++}
++
+ static double sub(double a, double b) {
+     return a > b ? a - b : 0.0;
+ }
+diff --git a/xr/core/xr_hud.h b/xr/core/xr_hud.h
+index 29e519976928e8c271916362f0fdddc4d32b6f4c..4cfbf28aab45cf9ef0cf08d9fcf1c76d6f884ce7 100644
+--- a/xr/core/xr_hud.h
++++ b/xr/core/xr_hud.h
+@@ -10,12 +10,14 @@
+
+ #include <stddef.h>
+ #include <stdint.h>
++#include "xr_heat.h"
+
+ // What the Stats overlay shows (Settings.stats_style)
+ #define STATS_STYLE_FULL 0   // every line the session writes (the overlay as it was)
+ #define STATS_STYLE_HUD  1   // latency, network, decode, rate in a few lines
+ #define STATS_STYLE_LITE 2   // speed / latency / decode / loss / fps on one line
+ #define STATS_STYLE_GRAPHS 3 // the frame time and the headset's load as graphs (xr_statsgraph.h, ui/panel_stats.c)
++#define STATS_STYLE_DEVICE 4 // headset sensors only, independent of stream statistics
+
+ // Native (lane streaming-160): the codec the PC's video is in (MlxrHudCum.codec)
+ #define MLXR_HUD_CODEC_NONE 0
+@@ -23,6 +25,9 @@
+ #define MLXR_HUD_CODEC_HEVC 2
+ #define MLXR_HUD_CODEC_AV1  3
+
++// A negative battery percentage means the headset did not supply a reading.
++void mlxr_hud_device(int percent, int charging, const HeatReading* heat, char* buf, size_t cap);
++
+ // The stream's running totals, read at one moment. Every counter only goes
+ // up within a stream; the window is the difference of two readings.
+ typedef struct MlxrHudCum {
+diff --git a/xr/core/xr_layout.c b/xr/core/xr_layout.c
+index ebf1b0ceb4a5bd9d38ae6c7d02afafc25d4069a8..1cd79fe790b9d5946feaad8f283feb089e544111 100644
+--- a/xr/core/xr_layout.c
++++ b/xr/core/xr_layout.c
+@@ -646,6 +646,7 @@ static const CogRow DISPLAY_ROWS[COG_PICTURE_ROW_COUNT] = {
+     [COG_PICTURE_ROW_HDR_SATURATION] = TRACK(COG_HDR_SAT_UNIT_MAX - COG_HDR_SAT_UNIT_MIN),
+     [COG_PICTURE_ROW_HOTSPOT] = OPTION(COG_OPTION_HOTSPOT, COG_HOTSPOT_CELLS),   // native (lane flatfix2)
+     [COG_PICTURE_ROW_SPLIT] = OPTION(COG_OPTION_SPLIT, COG_SPLIT_CELLS),   // native (lane screens-160)
++    [COG_PICTURE_ROW_GAZE_OVERLAY] = OPTION(COG_OPTION_GAZE_OVERLAY, 2),
+     [COG_PICTURE_ROW_CPU_CORES] = OPTION(COG_OPTION_CPU_CORES, COG_CPU_CORES_CELLS),
+ };
+
+@@ -713,7 +714,7 @@ static const CogTab TABS[COG_TAB_COUNT] = {
+     [COG_TAB_ROOM] = { ROOM_ROWS, COG_ROOM_ROW_COUNT, COG_ROOM_ROW_V0, COG_ROOM_ROW_STEP, COG_ROOM_ROW_HALF,
+                        COG_ROOM_CELL_HALF, 0.07f, 1 },
+     [COG_TAB_PICTURE] = { DISPLAY_ROWS, COG_PICTURE_ROW_COUNT, COG_PICTURE_ROW_V0, COG_PICTURE_ROW_STEP,
+-                          COG_PICTURE_ROW_HALF, COG_PICTURE_CELL_HALF, 0.038f, 1 },   // expanded panel: twenty rows
++                          COG_PICTURE_ROW_HALF, COG_PICTURE_CELL_HALF, 0.036f, 1 },   // expanded panel: twenty-one rows
+     [COG_TAB_3D] = { DEPTH_ROWS, COG_ROW3D_COUNT, COG_3D_ROW_V0, COG_3D_ROW_STEP, COG_3D_ROW_HALF, COG_3D_CELL_HALF,
+                      0.052f, 1 },   // lane depth3d-160: thirteen rows
+     [COG_TAB_CONTROLS] = { CONTROLS_ROWS, COG_CONTROLS_ROW_COUNT, COG_CONTROLS_ROW_V0, COG_CONTROLS_ROW_STEP,
+@@ -815,6 +816,8 @@ int cogRowWhy(const CogState* state, int tab, int row) {
+         return row == COG_SLIDER_CURVE && !state->curveOk ? COG_DEAD_NO_CURVE : COG_LIVE;
+     }
+     if (tab == COG_TAB_PICTURE) {
++        if (state->noFlatPrefs && (row == COG_PICTURE_ROW_START_IN || row == COG_PICTURE_ROW_FLAT_WINDOW))
++            return COG_DEAD_HIDDEN;
+         // Native (1.4.0): Use all CPU cores, only where the session left out some of the CPUs
+         if (row == COG_PICTURE_ROW_CPU_CORES && state->cpuAllAlready) return COG_DEAD_HIDDEN;
+         // Native (lane hdr10): HDR is 10-bit too (10-bit video greyed, On); HDR brightness only with HDR
+diff --git a/xr/core/xr_layout.h b/xr/core/xr_layout.h
+index 10bdd4c8ba14882aeac9688c9f675019b57275f0..3b47d1e6002533f46f3fcd3a80f2e11350b57016 100644
+--- a/xr/core/xr_layout.h
++++ b/xr/core/xr_layout.h
+@@ -259,6 +259,7 @@ typedef struct CogState {
+     int stereoOk;       // the stream has a stereo mode
+     int stereoSource;   // STEREO_SOURCE_*
+     int gun;            // the light gun's policy sets the pointer
++    int noFlatPrefs;
+     int cpuAllAlready;  // native (1.4.0): the session gave the client every CPU (Use all CPU cores is hidden)
+     int hdrOn;          // native (lane hdr10): HDR is on (10-bit video greyed On; the PC's SDR brightness live)
+     // Native (lane screens-160): what else keeps [screen] split from showing, and whether it does
+diff --git a/xr/core/xr_notice.c b/xr/core/xr_notice.c
+index be8486d489dd8230d2c2a60c7445c2e9dc8c70e8..fe96644e066b9dffc6130574df37ab94c458c049 100644
+--- a/xr/core/xr_notice.c
++++ b/xr/core/xr_notice.c
+@@ -143,7 +143,13 @@ int noticeGroup(int kind) {
+     }
+ }
+
++int noticePendingStreamChange(const Notice* n) {
++    return noticeGroup(n->kind) == TOAST_FOVEATED_OFF && n->arg != 0;
++}
++
+ static int64_t showFor(const Notice* n) {
++    // Leave time to read the second line. A reversal can still replace it immediately.
++    if (noticePendingStreamChange(n)) return 4000000000LL;
+     return n->showNs > 0 ? n->showNs : NOTICE_SHOW_NS;
+ }
+
+diff --git a/xr/core/xr_notice.h b/xr/core/xr_notice.h
+index f68d85db730148b0ded11c710bfdc85044318e38..b44875097ff835cfc6492398be38640e55b8ad5f 100644
+--- a/xr/core/xr_notice.h
++++ b/xr/core/xr_notice.h
+@@ -126,6 +126,9 @@ void noticeSetLevel(NoticeBoard* board, int level);
+ // back, two display rates, two messages
+ int noticeGroup(int kind);
+
++// A setting that still differs from what this stream started with.
++int noticePendingStreamChange(const Notice* n);
++
+ // Queued to be said, unless the board's level leaves it out. One about the
+ // same thing already waiting is replaced where it stands.
+ void noticePush(NoticeBoard* board, int kind, int arg);
+diff --git a/xr/core/xr_shared.h b/xr/core/xr_shared.h
+index 56f2ffbccccec5a7db76fec64a9792a8dbcda210..7c897316393bffd98203376afa89fa732029bfa1 100644
+--- a/xr/core/xr_shared.h
++++ b/xr/core/xr_shared.h
+@@ -249,7 +249,7 @@
+ // nothing. Every frame. As many as COG_OPTION_COUNT below, which the native
+ // side checks when it builds.
+ #define IN_MARKS    (IN_CLICK + 1)
+-#define MARK_VALUES 37
++#define MARK_VALUES 38
+ // 1 while the settings panel is up, fading out included, so Java keeps the
+ // clock line over it up to the minute
+ #define IN_COG_OPEN (IN_MARKS + MARK_VALUES)
+@@ -356,7 +356,7 @@
+ // Settings the panel can hand back to Java to be applied and stored
+ #define SETTING_SHARPEN 0
+ // The Picture tab's Stats row, its cell: 0 off (the style stays), 1 Full, 2
+-// Compact, 3 Minimal, stored as stats and stats_style
++// Compact, 3 Minimal, 4 Graphs, 5 Device, stored as stats and stats_style
+ #define SETTING_STATS   1
+ #define SETTING_SEPARATION 2
+ #define SETTING_CONVERGENCE 3
+@@ -823,14 +823,15 @@
+ #define COG_PICTURE_ROW_HOTSPOT 17
+ // Native (lane screens-160): Split screen (Off, Two, Three, Wide centre; [screen] split, at once)
+ #define COG_PICTURE_ROW_SPLIT 18
++#define COG_PICTURE_ROW_GAZE_OVERLAY 19
+ // Native (1.4.0): Use all CPU cores, last so that where it is hidden (the session gave every CPU) it leaves no gap
+-#define COG_PICTURE_ROW_CPU_CORES 19
+-#define COG_PICTURE_ROW_COUNT 20
+-// Twenty rows over the reset button on the expanded 1024x912 panel (~36 px/row). The last row's band ends at 0.9000.
++#define COG_PICTURE_ROW_CPU_CORES 20
++#define COG_PICTURE_ROW_COUNT 21
++// Twenty-one rows over the reset button on the expanded 1024x912 panel (~34 px/row). The last row's band ends at 0.9000.
+ #define COG_PICTURE_ROW_V0 0.1355f
+-#define COG_PICTURE_ROW_STEP 0.0392f
+-#define COG_PICTURE_ROW_HALF 0.0195f
+-#define COG_PICTURE_CELL_HALF 0.0170f
++#define COG_PICTURE_ROW_STEP 0.0373f
++#define COG_PICTURE_ROW_HALF 0.0185f
++#define COG_PICTURE_CELL_HALF 0.0162f
+
+ // Controls tab rows, in the order they are drawn: Mode (Pointer or Gamepad,
+ // what the controllers are, the bar's button for the session), what the ray
+@@ -876,6 +877,9 @@
+ // setting, not where its row is (xr_layout.h cogRowOption says which tab and
+ // row). Head aim's and the gamepad's are the bar's buttons for the session, so
+ // they are not stored.
++// Actual supersampling result of the last rendered frame, independent of the saved mode.
++enum { MLXR_SS_OFF, MLXR_SS_ACTIVE, MLXR_SS_PROJECTED, MLXR_SS_SIZE, MLXR_SS_UNAVAILABLE };
++
+ #define COG_OPTION_SHARPEN 0
+ #define COG_OPTION_SUPERSAMPLE 1
+ #define COG_OPTION_STATS   2
+@@ -934,11 +938,12 @@
+ // Native (lane onehand-160): Pointing controller (Either, Right, Left), [vr] point_hand, at once
+ #define COG_OPTION_POINT_HAND 35
+ #define COG_OPTION_PASSWIN 36   // native (lane pass-160): Passthrough window: Off, On
+-#define COG_OPTION_COUNT   37
++#define COG_OPTION_GAZE_OVERLAY 37
++#define COG_OPTION_COUNT   38
+ #define COG_SHARPEN_CELLS 3
+ #define COG_SUPERSAMPLE_CELLS 3
+-// Off, then the stats window's styles: Full, Compact, Minimal, Graphs (stats_style full, hud, lite, graphs)
+-#define COG_STATS_CELLS   5
++// Off, then the stats window's styles: Full, Compact, Minimal, Graphs, Device (stats_style full, hud, lite, graphs, device)
++#define COG_STATS_CELLS   6
+ #define COG_STATS_POS_CELLS 4
+ #define COG_MOUSE_MODE_CELLS 2
+ // Off, On and Follow

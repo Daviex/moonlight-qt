@@ -1,22 +1,22 @@
 diff --git a/app/launcher.c b/app/launcher.c
-index b5534e7..e2a144b 100644
+index 1cce4769ef788bf7aaec150aaf822640919493f4..35658bd77337b3df5ca3c52786f1cd738d652b26 100644
 --- a/app/launcher.c
 +++ b/app/launcher.c
 @@ -1,7 +1,10 @@
  // Moonlight XR Native: the launcher's state machine (see launcher.h). GPLv3.
  #include "launcher.h"
- 
+
 +#include <errno.h>
 +#include <limits.h>
  #include <stdio.h>
 +#include <stdlib.h>
  #include <string.h>
- 
+
  const char* launcher_state_name(LaunchState s) {
 @@ -69,6 +72,19 @@ void launcher_apps(Launcher* l, int pc, const LaunchApp* apps, int n, int ok) {
      if (l->appPage * UI_LIST_ROWS >= l->appCount) l->appPage = 0;
  }
- 
+
 +// A Qt handoff already carries a host-issued ID from the full, authenticated app list.
 +int launcher_handoff_id(const char* app) {
 +    if (!app || app[0] < '0' || app[0] > '9') return 0;
@@ -30,64 +30,152 @@ index b5534e7..e2a144b 100644
 +    return currentGame != 0 && currentGame != requested;
 +}
 +
- void launcher_autostart(Launcher* l, int pc, int appId) {
-     if (pc < 0 || pc >= l->pcCount) return;
+ int launcher_autostart(Launcher* l, int pc, int appId) {
+     if (pc < 0 || pc >= l->pcCount || l->state != LAUNCH_STARTING) return 0;
      l->pc = pc;
 diff --git a/app/launcher.h b/app/launcher.h
-index d88b090..6a270bb 100644
+index 81c61c686a5a94ce109e88db1dbd22164e034b53..95069cbefe82c34d655b731a673c5dbb98cb8830 100644
 --- a/app/launcher.h
 +++ b/app/launcher.h
-@@ -82,6 +82,8 @@ void launcher_hosts(Launcher* l, const LaunchPc* pcs, int n);
+@@ -81,6 +81,9 @@ void launcher_init_file(Launcher* l);
+ void launcher_hosts(Launcher* l, const LaunchPc* pcs, int n);
  void launcher_pc_status(Launcher* l, int pc, int online, int paired, int currentGame);
  void launcher_apps(Launcher* l, int pc, const LaunchApp* apps, int n, int ok);
- // --host/--app: launch this as soon as the hosts are known (by the worker)
++// Qt supplies the authenticated app ID and handles confirmation before switching apps.
 +int launcher_handoff_id(const char* app);
 +int launcher_handoff_conflicts(int currentGame, int requested);
- void launcher_autostart(Launcher* l, int pc, int appId);
- void launcher_stream_started(Launcher* l);
- void launcher_stream_failed(Launcher* l, const char* why);
+ // --host/--app: launch this as soon as the hosts are known (by the worker). 0, and nothing changed, when the start
+ // was given up meanwhile (Disconnect or Exit: no longer LAUNCH_STARTING)
+ int launcher_autostart(Launcher* l, int pc, int appId);
 diff --git a/app/main.c b/app/main.c
-index 6f643d1..46bb6fa 100644
+index 9dce7f72d7ccf91dffb7c76358e4ea7b59c7e5bb..eab2fc3a415edd0c257ef4b9ea642a73ca847eda 100644
 --- a/app/main.c
 +++ b/app/main.c
-@@ -203,7 +203,7 @@ static struct {
+@@ -90,6 +90,9 @@
+ #include "../stream/reconnect.h"
+ #include "../stream/lower_rate.h"
+ #include "../stream/session.h"
++#ifdef MLXR_HAVE_PYROWAVE
++#include "pyrowave-frame.h"
++#endif
+ #include "../stream/vr_keyboard.h"
+ #include "../xr/core/xr_presence.h"
+ #include "../xr/core/xr_rate.h"
+@@ -222,10 +225,11 @@ static struct {
      const char* mode;
      const char* network;
      int bitrate, h264Only, hevcOnly, wake, swDecode;
 -    int exitToCaller, packetSize, audio; // audio: 0 stereo (default), 1 5.1, 2 7.1
-+    int qtHandoff, qtHevcOnly, exitToCaller, packetSize, audio; // audio: 0 stereo (default), 1 5.1, 2 7.1
++    int qtHandoff, qtHevcOnly, qtPyroWave, exitToCaller, packetSize, audio; // audio: 0 stereo (default), 1 5.1, 2 7.1
      double seconds;
      // Native (lane artemis-settings): the flat launcher's Artemis-style settings
      int virtualDisplay, scaleFactor, refreshX1000, noSops, localAudio, fullRange, clipboardSync, fpsMatch;
-@@ -1505,6 +1505,17 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
-         g_rcFatal = 1;
++    int qtLinkRates;
+     int clipboardKeyStdin; // native (lane clipseal)
+     // Native (lane flat-vr): the dev-only window check (app/flat_spike.c), kept out of the usage text
+     int flatSpike, spikeResize;
+@@ -304,10 +308,13 @@ static void updateKeyboard(void) {
+
+ // Sound follows the session: quiet while the dashboard or a system menu is up (not focused) and while the
+ // headset is off. Native (lane wave3-session): the headset-off half comes from XR_EXT_user_presence.
++#include "xr-uplink.h"
+ static void applyMute(void) {
+     int muted = !g_focused || atomic_load(&g_doffed);
+     mlxr_opus_out_set_muted(muted);
+     stream_set_mic_muted(muted);
++    atomic_store(&xrUplinkAllowed, !muted);
++    if (muted) atomic_store(&xrLatestUv, 0);
+ }
+
+ static void statsHook(void* user, char* buf, int len) {
+@@ -1650,6 +1657,19 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          return -1;
      }
+     g_rcAnswered = 1;
 +    // Qt handles switching apps and asks before ending the current session.
 +    // Recheck the host's fresh result here, including when a second client raced the launcher.
 +    if (g_args.qtHandoff && launcher_handoff_conflicts(comp->current_game, appId)) {
 +        setLastError("A different game is running on the PC. Return to Moonlight and choose whether to close it.");
++        g_rcFatal = 1;
 +        return -1;
 +    }
 +    const int hevcOnly = g_args.qtHandoff ? g_args.qtHevcOnly : (g_args.hevcOnly || g_settings.codec == 2);
 +    if (g_args.qtHandoff && hevcOnly && !(comp->server_codec_mode_support & SCM_HEVC)) {
 +        setLastError("HEVC was selected in Moonlight but this PC does not advertise an HEVC encoder.");
++        g_rcFatal = 1;
 +        return -1;
 +    }
-     if (quitFirst && comp->current_game != 0 && comp->current_game != appId) {
+     mlxr_launch_params lp;
+     mlxr_launch_params_init_ll(&lp);
+     int w = 0, h = 0, fps = 0;
+@@ -1659,6 +1679,28 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+         MLOG_W("bad --mode %s, using config.ini's", g_args.mode);
+         settings_resolution(&g_settings, &w, &h);
+     }
++    int pyroWave = 0;
++#ifdef MLXR_HAVE_PYROWAVE
++    if (g_args.qtPyroWave) {
++        if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || ((w | h) & 1)) {
++            setLastError("PyroWave requires an even width and height of at most 16384 pixels.");
++            g_rcFatal = 1;
++            return -1;
++        }
++        // Probe before /launch or /resume. Never negotiate H.264 at a PyroWave bitrate.
++        const int advertised = (comp->server_codec_mode_support & SCM_PYROWAVE) != 0;
++        pyroWave = advertised && mlxr_pyrowave_probe() == 0;
++        if (!pyroWave) {
++            if (!(comp->server_codec_mode_support & SCM_H264) ||
++                settings_resolution_limit(w, h, 1) != SETTINGS_SIZE_OK) {
++                setLastError("PyroWave is unavailable and this PC or resolution cannot use H.264. Try HEVC.");
++                g_rcFatal = 1;
++                return -1;
++            }
++            MLOG_W("PyroWave: %s; falling back to H.264", advertised ? "Vulkan probe failed" : "not advertised by PC");
++        }
++    }
++#endif
+     // Never ask the host for more than the headset shows: the rate SteamVR runs the display at
+     // (72, 90, 120 or 144), 144 at most. A higher Moonlight setting or --mode is clamped, here and
+     // for the stream. Native (lane refresh): the ceiling was 90. SteamVR reports the rate about a
+@@ -1771,9 +1813,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+     // send 10-bit and the codec is not forced to H.264
+     static const TenBitGpu tenBitGpu = { mlxr_vkimp_ten_bit_wait, mlxr_vkimp_ten_bit_ready, mlxr_vkimp_ten_bit_has_failed };
+     int pcHas10 = (comp->server_codec_mode_support & SCM_MASK_10BIT) != 0;
+-    int can10 = pcHas10 && !(g_args.h264Only || g_settings.codec == 3);
++    int can10 = pcHas10 && !g_args.qtPyroWave && !g_args.h264Only && (g_args.qtHandoff || g_settings.codec != 3);
+     int tenBitMode = tenBitAtLaunch(&tenBitGpu, g_settings.ten_bit, g_settings.hdr, getenv("MLXR_TEN_BIT"),
+                                     g_args.swDecode, can10, &g_workerQuit);
++    if (g_args.qtPyroWave) tenBitMode = 0;
+     lp.hdr = tenBitMode == 2 && can10;
+     if (g_settings.ten_bit || g_settings.hdr || getenv("MLXR_TEN_BIT"))
+         MLOG_I("stream: 10-bit %s (settings %d/%d, GPU %s%s, %s decoding, the PC %s 10-bit)%s",
+@@ -1782,7 +1825,7 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+                mlxr_vkimp_ten_bit_has_failed() ? ", failed earlier this run" : "", g_args.swDecode ? "software" : "hardware",
+                pcHas10 ? "lists" : "does not list", lp.hdr ? "; HDR asked for (hdrMode=1)" : "");
+     if (startCancelled(reconnect)) return 1; // while the waits above ran
+-    if (quitFirst && comp->current_game != 0 && comp->current_game != appId) {
++    if (!g_args.qtHandoff && quitFirst && comp->current_game != 0 && comp->current_game != appId) {
          MLOG_I("ending app %d on %s before starting %d", comp->current_game, n->hosts.v[pc].name, appId);
          mlxr_server_quit_app(s, &err);
-@@ -1645,7 +1656,8 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+         mlxr_server_get_info(s, true, comp, NULL, &err);
+@@ -1820,11 +1863,14 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
              }
          }
          pthread_mutex_unlock(&g_lock);
 -        xrSetStreamIdentity(n->hosts.v[pc].name, appName);
 +        // The Qt shortcut bypasses the app list. Keep the layout stable across title changes.
 +        xrSetStreamIdentity(n->hosts.v[pc].name, g_args.qtHandoff ? g_args.app : appName);
+         // Native (lane sbs-ipd): a tag such as [SBS] in the name starts the stream in 3D from the PC's own pair,
+         // unless the flat launcher says its settings profile has the 3D source. A reconnect is the same stream.
+         const char* from = getenv("MLXR_3D_SOURCE_FROM");
+-        if (!reconnect) xrStream3dStart(&g_settings, appName, g_args.exitToCaller && from && !strcmp(from, "profile"));
++        const char* title = g_args.qtHandoff ? getenv("MLXR_QT_APP_NAME") : NULL;
++        if (!reconnect) xrStream3dStart(&g_settings, title && *title ? title : appName,
++                                        g_args.exitToCaller && from && !strcmp(from, "profile"));
      }
      memset(&g_job, 0, sizeof(g_job));
      mlxr_fill_server_info(&g_job.si, n->address[pc], comp, n->rtsp);
-@@ -1655,7 +1667,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1834,7 +1880,14 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      // Native (lane wave4b-abr, flat-input): the network path's own bitrate, else --bitrate, else [stream] bitrate_kbps,
      // else the default; logged with where it came from, which the stream's start line repeats
      char bitrateWhy[128];
@@ -95,17 +183,35 @@ index 6f643d1..46bb6fa 100644
 +    // A Qt handoff supplies the already-resolved game/profile bitrate and codec.
 +    // Keep using the saved settings for the headset room, screen pose and input.
 +    const Settings* streamOverrides = g_args.qtHandoff ? NULL : &g_settings;
-+    g_job.cfg.bitrate = xrStreamBitrate(streamOverrides, mlxr_net_kind_for_address(n->address[pc]), g_args.bitrate, w, h, fps,
++    // Qt can opt into the selected path's bitrate without allowing the
++    // standalone INI codec to override the launcher. Resolve again on reconnect.
++    const Settings* linkRates = g_args.qtLinkRates ? &g_settings : streamOverrides;
++    const int linkKind = mlxr_net_kind_for_address(n->address[pc]);
++    g_job.cfg.bitrate = xrStreamBitrate(linkRates, linkKind, g_args.bitrate, w, h, fps,
                                          bitrateWhy, sizeof(bitrateWhy));
+     // Native (lane streaming-160): a lowered rate holds through this stream's reconnects, whatever path they take; a
+     // stream the user starts is at the normal rate again. Nothing is saved.
+@@ -1843,6 +1896,13 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+         g_job.cfg.bitrate = g_loweredKbps;
+         snprintf(bitrateWhy, sizeof(bitrateWhy), "lowered after a failed reconnect");
+     }
++    if (g_args.qtPyroWave && !pyroWave) {
++        const int cap = settings_default_bitrate_kbps(w, h, fps);
++        if (g_job.cfg.bitrate > cap) {
++            g_job.cfg.bitrate = cap;
++            snprintf(bitrateWhy, sizeof(bitrateWhy), "H.264 fallback limit");
++        }
++    }
      stream_set_bitrate_source(bitrateWhy);
+     stream_set_bitrate_lowered(g_loweredKbps > 0 && g_job.cfg.bitrate == g_loweredKbps);
      g_job.cfg.packetSize = 1392;
-@@ -1665,12 +1680,16 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1852,16 +1912,23 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          g_job.cfg.packetSize = g_args.packetSize;
          g_job.cfg.streamingRemotely = STREAM_CFG_LOCAL;
      }
 -    int h264Only = g_args.h264Only || g_settings.codec == 3;
 -    int hevcOnly = g_args.hevcOnly || g_settings.codec == 2;
-+    int h264Only = g_args.h264Only || (streamOverrides && streamOverrides->codec == 3);
++    int h264Only = g_args.h264Only || (g_args.qtPyroWave && !pyroWave) || (streamOverrides && streamOverrides->codec == 3);
      // Native (lane av1): AV1 (8-bit main) is offered when the codec is not forced to HEVC or H.264, software
      // decoding is off (the bundled FFmpeg has no AV1 decoder) and the headset's decoder lists AV1 (SteamOS 0.5.10+)
      int hwAv1 = !g_args.swDecode && mlxr_vdec_supports(MLXR_CODEC_AV1);
@@ -118,17 +224,34 @@ index 6f643d1..46bb6fa 100644
 +                             g_args.swDecode, hwAv1 && !(roi && !strcmp(roi, "1")));
      g_job.cfg.supportedVideoFormats = stream_offer_ten_bit(g_job.cfg.supportedVideoFormats, tenBitMode); // native (lane hdr10)
      int av1Offer = (g_job.cfg.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) != 0;
-     if (!h264Only && !hevcOnly && !av1Offer)
-@@ -1690,7 +1709,7 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
-     stream_set_hw_decode(!g_args.swDecode);
+-    if (!h264Only && !hevcOnly && !av1Offer)
+-        MLOG_I("stream: AV1 not offered (%s)", g_args.swDecode ? "software decoding" : "the headset's decoder has no AV1");
++    if (!pyroWave && !h264Only && !hevcOnly && !av1Offer)
++        MLOG_I("stream: AV1 not offered (%s)", g_args.swDecode ? "software decoding" : hwAv1 ? "gaze sharing" : "the headset's decoder has no AV1");
++#ifdef MLXR_HAVE_PYROWAVE
++    if (pyroWave) g_job.cfg.supportedVideoFormats = VIDEO_FORMAT_PYROWAVE;
++#endif
+     // Native (lane artemis-settings): a custom (Apollo) rate stays under the same cap
+     g_job.cfg.clientRefreshRateX100 = lp.fps_x1000 > 0 ? lp.fps_x1000 / 10 : mlxr_launch_fps(&lp) * 100;
+     g_job.cfg.colorSpace = COLORSPACE_REC_709;
+@@ -1874,11 +1941,13 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+     g_job.audioCfg.hrtfDir = access("assets/hrtf/kemar", R_OK) == 0 ? "assets/hrtf/kemar"
+                                                                      : MLXR_SOURCE_ASSETS "/hrtf/kemar";
+     g_job.audioCfg.surround = g_settings.virtual_surround != 0;
+-    stream_set_mic_enabled(g_settings.microphone != 0);
+-    stream_set_hw_decode(!g_args.swDecode);
++    // Qt's VB-CABLE uplink has its own per-profile consent and encrypted control path.
++    stream_set_mic_enabled(!g_args.qtHandoff && g_settings.microphone != 0);
++    stream_set_hw_decode(!g_args.swDecode && !pyroWave);
      n->streamPc = pc;
      n->streamApp = appId;
 -    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate, h264Only ? "H.264" : av1Offer ? "H.264/HEVC/AV1" : "H.264/HEVC");
-+    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate, hevcOnly ? "HEVC" : h264Only ? "H.264" : av1Offer ? "H.264/HEVC/AV1" : "H.264/HEVC");
++    MLOG_I("stream: %dx%d %d fps, %d kbps, %s", w, h, fps, g_job.cfg.bitrate,
++           pyroWave ? "PyroWave 4:2:0 SDR" : hevcOnly ? "HEVC" : h264Only ? "H.264" : av1Offer ? "H.264/HEVC/AV1" : "H.264/HEVC");
      // Native (lane aspect-ratio): what the lists grey out, said in the log when a Custom size or --mode asks for it
      int sizeLimit = settings_resolution_limit(w, h, h264Only);
      if (sizeLimit == SETTINGS_SIZE_H264_WIDTH)
-@@ -1714,13 +1733,15 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
+@@ -1903,17 +1972,29 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
      pthread_mutex_lock(&g_netLock);
      mlxr_udp_read(&g_udpPrev);
      pthread_mutex_unlock(&g_netLock);
@@ -140,13 +263,27 @@ index 6f643d1..46bb6fa 100644
          stream_stop();
          xr_app_release_video();
          stream_close_video();
+         if (!reconnect) xrStream3dEnd();
 -        setLastError("The stream could not connect (check the host's firewall and ports)");
-+        setLastError(streamResult == STREAM_CODEC_MISMATCH ? "The host did not negotiate the video codec selected in Moonlight."
-+                                                          : "The stream could not connect (check the host's firewall and ports)");
++        if (pyroWave && (streamResult == 406 || streamResult == STREAM_CODEC_MISMATCH)) {
++            setLastError("The PC did not negotiate compatible PyroWave 4:2:0 SDR. Choose H.264 or HEVC in Moonlight.");
++            g_rcFatal = 1;
++        } else if (streamResult == STREAM_PYROWAVE_SETUP_FAILED) {
++            setLastError("PyroWave could not initialize at this resolution. Try a smaller size, H.264 or HEVC.");
++            g_rcFatal = 1;
++        } else {
++            setLastError(streamResult == STREAM_CODEC_MISMATCH ? "The host did not negotiate the video codec selected in Moonlight."
++                                                              : "The stream could not connect (check the host's firewall and ports)");
++        }
          return -1;
      }
      if (!reconnect) evmouse_pin(); // native (lane laser-mouse): a stream starts with the mouse pinned
-@@ -1737,6 +1758,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
++    qtDiagnostic("path", linkKind + 1); // unknown, Wi-Fi, adapter, wired, USB
++    qtDiagnostic("bitrate", g_job.cfg.bitrate);
+     atomic_store(&g_streaming, 1);
+     xr_app_set_streaming(1);
+     g_streamFps = lp.fps; // Native (lane rate-match)
+@@ -1928,6 +2009,10 @@ static int launchStream(Net* n, int pc, int appId, int quitFirst, int reconnect)
          for (int i = 0; i < g_launch.appCount; i++)
              if (g_launch.apps[i].id == appId) snprintf(appName, sizeof(appName), "%s", g_launch.apps[i].name);
          pthread_mutex_unlock(&g_lock);
@@ -157,9 +294,48 @@ index 6f643d1..46bb6fa 100644
          if (!appName[0] && g_args.app) {
              char* end = NULL;
              strtol(g_args.app, &end, 10);
-@@ -2055,6 +2080,16 @@ static void autostart(Net* n) {
-         if (g_args.exitToCaller) endForCaller(EXIT_HOST_UNREACHABLE, "%s is unreachable (is the PC on?)", n->hosts.v[pc].name);
+@@ -2189,7 +2274,7 @@ static int rateRematch(void) {
+
+ // The stream ended by itself (the host closed it, or the network dropped and the retries are over, or
+ // were never going to help): the way out it always had
+-static void streamEnded(Net* n) {
++static void streamEnded(Net* n, int graceful) {
+     if (mlxr_crash_slept_seconds() > atomic_load(&g_sleptAtLaunch)) {
+         atomic_store(&g_streamSlept, 1);
+         MLOG_I("the stream ended after the headset slept");
+@@ -2204,7 +2289,10 @@ static void streamEnded(Net* n) {
+     pthread_mutex_unlock(&g_lock);
+     int endedSay = g_endedSay;
+     g_endedSay = 0;
+-    if (g_args.exitToCaller)
++    if (!g_args.exitToCaller) return;
++    if (graceful)
++        endForCaller(EXIT_OK, NULL);
++    else
+         endForCaller(EXIT_STREAM_ENDED, "%s", endedSay ? MLXR_HOSTAPP_TEXT_ENDED
+                                                        : "The stream ended: the host closed the session or the connection was lost");
+ }
+@@ -2257,7 +2345,7 @@ static void lowerOfferTick(Net* n) {
+     }
+     if (choice != MLXR_LOWER_TRY) {
+         MLOG_I("lower bitrate: closed");
+-        streamEnded(n);
++        streamEnded(n, 0);
          return;
+     }
+     char msg[160];
+@@ -2277,7 +2365,7 @@ static void lowerOfferTick(Net* n) {
+     }
+     else if (res < 0 && !startCancelled(1)) {
+         MLOG_W("lower bitrate: the try failed: %s", g_lastError[0] ? g_lastError : "the stream did not start");
+-        if (g_rcFatal || mlxr_reconnect_go_on(&g_rc, &g_rcOps, monoMs()) != MLXR_RC_EV_SCHEDULED) streamEnded(n);
++        if (g_rcFatal || mlxr_reconnect_go_on(&g_rc, &g_rcOps, monoMs()) != MLXR_RC_EV_SCHEDULED) streamEnded(n, 0);
+     }
+ }
+
+@@ -2362,6 +2450,16 @@ static int autostart(Net* n) {
+         if (g_args.exitToCaller) endForCaller(EXIT_HOST_UNREACHABLE, "%s is unreachable (is the PC on?)", n->hosts.v[pc].name);
+         return 0;
      }
 +    // The Qt launcher can select games beyond the 96 rows in our headset menu.
 +    // Let the host validate the supplied ID. Never reinterpret it as a numeric game title.
@@ -167,117 +343,110 @@ index 6f643d1..46bb6fa 100644
 +    if (selectedId) {
 +        pthread_mutex_lock(&g_lock);
 +        launcher_pc_status(&g_launch, pc, UI_PC_ONLINE, 1, n->comp[pc].current_game);
-+        launcher_autostart(&g_launch, pc, selectedId);
++        int started = launcher_autostart(&g_launch, pc, selectedId);
 +        pthread_mutex_unlock(&g_lock);
-+        return;
++        return started;
 +    }
      LaunchApp apps[LAUNCH_MAX_APPS];
      int na = fetchApps(n, pc, apps, LAUNCH_MAX_APPS);
-     const char* want = g_args.app ? g_args.app : "Desktop";
-@@ -2675,6 +2710,8 @@ int main(int argc, char** argv) {
+     if (startCancelled(0)) return 0;
+@@ -2568,11 +2666,11 @@ static void* worker(void* arg) {
+             if (ev == MLXR_RC_EV_SCHEDULED) {
+                 teardownForRetry(n, MLXR_HOSTAPP_WHY_DROP);
+             }
+-            else if (ev != MLXR_RC_EV_OFFERED && !offerLowerRate(n)) streamEnded(n);
++            else if (ev != MLXR_RC_EV_OFFERED && !offerLowerRate(n)) streamEnded(n, code == 0);
          }
-         else if (!strcmp(argv[i], "--spike-vr") && i + 1 < argc) g_args.spikeVr = atof(argv[++i]);
-         else if (!strcmp(argv[i], "--spike-resize")) g_args.spikeResize = 1;
+         else if (mlxr_reconnect_active(&g_rc) && state == LAUNCH_STREAMING) {
+             MlxrReconnectEvent ev = mlxr_reconnect_poll(&g_rc, &g_rcOps, monoMs());
+-            if (ev == MLXR_RC_EV_GAVE_UP && !offerLowerRate(n)) streamEnded(n);
++            if (ev == MLXR_RC_EV_GAVE_UP && !offerLowerRate(n)) streamEnded(n, 0);
+         }
+         // Native (lane wave1-failover): a stream that keeps losing video on its link moves to a better one
+         else if (state == LAUNCH_STREAMING && atomic_load(&g_streaming) && !atomic_load(&g_linkDown) && !g_args.file &&
+@@ -3080,6 +3178,12 @@ int main(int argc, char** argv) {
+         else if (!strcmp(argv[i], "--stream-test")) g_args.streamTest = 1;
+         else if (!strcmp(argv[i], "--stream-test-close") && i + 1 < argc) g_args.streamTestClose = atoi(argv[++i]);
+         else if (!strcmp(argv[i], "--headset-rate") && i + 1 < argc) g_args.headsetHz = mlxr_fps_clamp(atoi(argv[++i]), MLXR_FPS_CAP);
 +        else if (!strcmp(argv[i], "--qt-hevc")) g_args.qtHevcOnly = 1;
++#ifdef MLXR_HAVE_PYROWAVE
++        else if (!strcmp(argv[i], "--qt-pyrowave")) g_args.qtPyroWave = 1;
++#endif
++        else if (!strcmp(argv[i], "--qt-link-rates")) g_args.qtLinkRates = 1;
 +        else if (!strcmp(argv[i], "--qt-handoff-v1")) g_args.qtHandoff = g_args.exitToCaller = 1;
          else if (!strcmp(argv[i], "--packet-size") && i + 1 < argc) g_args.packetSize = atoi(argv[++i]);
          // Native (lane artemis-settings): the flat launcher's Artemis-style settings
          else if (!strcmp(argv[i], "--virtual-display")) g_args.virtualDisplay = 1;
-diff --git a/stream/session.c b/stream/session.c
-index 3b63529..1176bcd 100644
---- a/stream/session.c
-+++ b/stream/session.c
-@@ -341,8 +341,9 @@ int stream_codec_for_format(int videoFormat) {
- }
- 
- static int drSetup(int videoFormat, int width, int height, int redrawRate, void* ctx, int flags) {
--    (void)ctx;
-     (void)flags;
-+    // Common-c may fall back to H.264 even if the caller requested HEVC alone.
-+    if (!(videoFormat & ((const STREAM_CONFIGURATION*)ctx)->supportedVideoFormats)) return STREAM_CODEC_MISMATCH;
-     int codec = stream_codec_for_format(videoFormat);
-     int av1 = codec == MLXR_CODEC_AV1;
-     int hevc = codec == MLXR_CODEC_HEVC;
-@@ -695,7 +696,7 @@ int stream_start(const StreamHost* host, STREAM_CONFIGURATION* cfg, FrameSlot* v
-            cfg->fps, cfg->bitrate, g_bitrateWhy[0] ? " (from " : "", g_bitrateWhy, g_bitrateWhy[0] ? ")" : "",
-            cfg->supportedVideoFormats);
-     xrPadBridgeStart();
--    int r = LiStartConnection(&si, cfg, &cl, &dr, audio ? audio : &noAudio, NULL, 0, audioContext, 0);
-+    int r = LiStartConnection(&si, cfg, &cl, &dr, audio ? audio : &noAudio, cfg, 0, audioContext, 0);
-     if (r != 0) {
-         MLOG_E("LiStartConnection failed: %d (last error %d)", r, g_lastErr);
-         atomic_store(&g_failed, 1);
-diff --git a/stream/session.h b/stream/session.h
-index 338d9fd..5ec1e98 100644
---- a/stream/session.h
-+++ b/stream/session.h
-@@ -25,6 +25,8 @@ typedef struct StreamHost {
-     int codecModeSupport;     // serverinfo ServerCodecModeSupport
- } StreamHost;
- 
-+#define STREAM_CODEC_MISMATCH (-20001)
-+
- // Starts the stream; decoded video goes to `video`. audio may be NULL (no sound).
- // Returns 0 on success.
- int stream_start(const StreamHost* host, STREAM_CONFIGURATION* cfg, FrameSlot* video,
+@@ -3161,6 +3265,11 @@ int main(int argc, char** argv) {
+             return EXIT_USAGE;
+         }
+     }
++    if (g_args.qtPyroWave && (!g_args.qtHandoff || !launcher_handoff_id(g_args.app) ||
++                             g_args.qtHevcOnly || g_args.h264Only || g_args.swDecode || g_args.fullRange)) {
++        fprintf(stderr, "MLXR_ERROR: --qt-pyrowave requires a Qt game handoff with limited range and no other decoder override\n");
++        return EXIT_USAGE;
++    }
+     if (g_args.app && !g_args.host) {
+         fprintf(stderr, "MLXR_ERROR: --app needs --host\n");
+         return EXIT_USAGE;
+@@ -3199,6 +3308,24 @@ int main(int argc, char** argv) {
+ #endif
+     }
+     openLog();
++    // SteamOS 0.5.11 can expose the OpenXR layer while skipping its Vulkan
++    // device hook. The Valve layer reads its opt-in at process initialization.
++    // Keep this local to the player, before any XR or Vulkan calls.
++    const char* fdmDisable = getenv("DISABLE_VULKAN_FDM_INJECTION_LAYER");
++    const char* fdmFlags = getenv("FDM_DEBUG");
++    int fdmOff = (fdmDisable && *fdmDisable && !getenv("MLXR_FDM_OFF_BY_SETTING")) ||
++                 settings_fdm_layer_off(&g_settings, getenv("MLXR_FDM_LAYER"), NULL);
++    if (fdmOff) {
++        // Steam may set enable on the shortcut. Never inherit it for Off.
++        unsetenv("FDM_DEBUG");
++    } else if (!fdmFlags || !*fdmFlags) {
++        if (setenv("FDM_DEBUG", "enable", 1) != 0)
++            MLOG_W("Could not request Valve Vulkan foveation");
++    }
++    const char* layers = getenv("VK_INSTANCE_LAYERS");
++    MLOG_I("Valve Vulkan foveation: %s, Steam layer %s",
++           fdmOff ? "off" : getenv("FDM_DEBUG") ? "requested" : "unavailable",
++           layers && strstr(layers, "VK_LAYER_VALVE_fdm_injection") ? "listed" : "not listed");
+     char cfgPath[512];
+     settings_default_path(cfgPath, sizeof(cfgPath));
+     MLOG_I("== moonlight-xr starting; config %s: %s (%d set, %d unknown, %d unreadable, %d from config.keep.ini)", cfgPath,
+@@ -3331,7 +3458,8 @@ int main(int argc, char** argv) {
+     cfg.hooks.presence = presenceHook;
+     cfg.hooks.hostAction = hostActionHook;   // Native (lane wave4-apollo)
+     cfg.hooks.presenterShown = presenterShownHook; // native (lane flatvr-140)
+-    cfg.hooks.flatVrPrefs = flatVrPrefsHook;
++    // A Qt handoff is VR-only and has no persistent flatvr.ini.
++    cfg.hooks.flatVrPrefs = g_args.qtHandoff ? NULL : flatVrPrefsHook;
+     cfg.hooks.cpuCores = cpuCoresHook;   // native (1.4.0)
+     cfg.hooks.flatKey = flatKeyHook;   // native (1.4.0)
+     cfg.hooks.flatText = flatTextHook;
 diff --git a/tests/m4/test_launcher.c b/tests/m4/test_launcher.c
-index b598d29..9422f6c 100644
+index 5ba9b6f1dd852067f6336ab15f3e22bf4e3d17c9..ff8adc4e99df56f328fa521d70c7f3595b7fe434 100644
 --- a/tests/m4/test_launcher.c
 +++ b/tests/m4/test_launcher.c
-@@ -176,6 +176,11 @@ int main(void) {
+@@ -176,6 +176,12 @@ int main(void) {
      // --host/--app: straight to the app, and back to its list after
      launcher_init(&l);
      hosts(&l);
-+    CHECK(launcher_handoff_id("123456789") == 123456789);
++    const int selectedId = launcher_handoff_id("123456789");
++    CHECK(selectedId == 123456789);
 +    CHECK(launcher_handoff_id("0") == 0 && launcher_handoff_id("Desktop") == 0);
 +    CHECK(launcher_handoff_id("123abc") == 0 && launcher_handoff_id("99999999999999999999") == 0);
 +    CHECK(!launcher_handoff_conflicts(0, 105) && !launcher_handoff_conflicts(105, 105));
 +    CHECK(launcher_handoff_conflicts(106, 105));
-     launcher_autostart(&l, 0, 105);
+     l.state = LAUNCH_STARTING; // as main sets it before the worker looks for the PC
+     CHECK(launcher_autostart(&l, 0, 105));
      CHECK(l.state == LAUNCH_STARTING && take(&l, LCMD_LAUNCH, &c) && c.appId == 105);
-     launcher_stream_started(&l);
-diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
-index 8d0f69d..aebc999 100644
---- a/tests/m4/test_prefs.c
-+++ b/tests/m4/test_prefs.c
-@@ -1368,6 +1368,11 @@ static void bitrate300(void) {
-     CHECK(strcmp(why, "config.ini [stream] bitrate_wifi (Bitrate over Wi-Fi)") == 0);
-     CHECK(xrStreamBitrate(&s, MLXR_ABR_USB, 98000, 2560, 1440, 90, NULL, 0) == 450000);
-     CHECK(xrStreamBitrate(&s, MLXR_ABR_ADAPTER, 98000, 2560, 1440, 90, NULL, 0) == 98000);
-+    // A stored standalone bitrate does not replace the per-game value during a Qt handoff.
-+    settings_from_text(&s, "[stream]\ncodec = h264\nbitrate_wifi = 75000\n[screen]\nwidth_cm = 420\n", &info);
-+    CHECK(s.codec == 3 && s.bitrate_wifi == 75000 && s.screen_width_cm == 420);
-+    CHECK(xrStreamBitrate(NULL, MLXR_ABR_WIFI, 30000, 2560, 1440, 90, why, sizeof(why)) == 30000);
-+    CHECK(xrStreamBitrate(&s, MLXR_ABR_WIFI, 30000, 2560, 1440, 90, NULL, 0) == 75000);
-     // nothing set: the default curve (which alone stops at 150 Mbps)
-     settings_defaults(&s);
-     CHECK(xrStreamBitrate(&s, MLXR_ABR_WIFI, 0, 2560, 1440, 90, why, sizeof(why)) == settings_default_bitrate_kbps(2560, 1440, 90));
-diff --git a/xr/xr_native.h b/xr/xr_native.h
-index 4f0a7b8..e697140 100644
---- a/xr/xr_native.h
-+++ b/xr/xr_native.h
-@@ -570,6 +570,7 @@ void xrKeyboardToggle(XrCtx* ctx, const char* from);
- // (--bitrate, the flat launcher's Video bitrate), else [stream] bitrate_kbps, else the default for width x height at
- // fps; 500 kbps .. 500 Mbps. Logs one line, "stream bitrate: 300000 kbps (300 Mbps) over Wi-Fi, from the flat
- // launcher's Video bitrate (--bitrate)"; `why` (may be NULL) gets the "from ..." part for the stream's own start line.
-+// Pass NULL settings when the external launcher owns the effective bitrate.
- int xrStreamBitrate(const Settings* s, int pathKind, int argKbps, int width, int height, int fps, char* why, size_t whyCap);
- 
- // ---- the context's defaults (xr_prefs.c) -----------------------------------
-diff --git a/xr/xr_prefs.c b/xr/xr_prefs.c
-index 427f7db..5da5839 100644
---- a/xr/xr_prefs.c
-+++ b/xr/xr_prefs.c
-@@ -694,9 +694,9 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
- 
- int xrStreamBitrate(const Settings* s, int pathKind, int argKbps, int width, int height, int fps, char* why, size_t whyCap) {
-     int overrides[MLXR_ABR_KINDS];
--    settings_abr_overrides(s, overrides);
--    MlxrAbrStart st = mlxr_abr_start(pathKind, argKbps, s->bitrate_kbps, settings_default_bitrate_kbps(width, height, fps),
--                                     overrides);
-+    if (s) settings_abr_overrides(s, overrides);
-+    MlxrAbrStart st = mlxr_abr_start(pathKind, argKbps, s ? s->bitrate_kbps : 0, settings_default_bitrate_kbps(width, height, fps),
-+                                     s ? overrides : NULL);
-     char line[256];
-     mlxr_abr_start_line(&st, line, sizeof(line));
-     MLOG_I("%s", line);
+@@ -194,7 +200,7 @@ int main(void) {
+         l.ncmd = 0;
+         if (quit) launcher_exit(&l);
+         else launcher_disconnect_bar(&l);
+-        CHECK(!launcher_autostart(&l, 0, 105));
++        CHECK(!launcher_autostart(&l, 0, selectedId));
+         CHECK(l.state == LAUNCH_STOPPING && l.ncmd == 1);
+         CHECK(launcher_take_cmd(&l, &c) && c.kind == LCMD_STOP && c.quitHost == quit);
+         CHECK(!launcher_take_cmd(&l, &c));

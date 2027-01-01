@@ -2,8 +2,8 @@
 # Build the Steam Frame player against the same FFmpeg and libxml2 releases as app/lib.
 set -euo pipefail
 
-version=1.4.0
-revision=971c286a6efeba76349aaf14425b601627f0bb7c
+version=1.6.0
+revision=688e67ac70683d683a18a448b663b5515ff461f7
 if [[ $# == 1 && $1 == --version ]]; then
     printf '%s\n' "$version"
     exit 0
@@ -22,7 +22,7 @@ mkdir -p "$work"
 output=$(realpath -m "$2")
 src=$work/src
 prefix=$cache/prefix
-patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,pyrowave-player,controller-models,headset-resume,video-profile,xr-diagnostics,uplink-player,device-hud,link-stats,clean-exit,next-stream,valve-fdm,supersample-status,roi-overlay,startup-dashboard,flat-supersample,sdr-warp,proc-sampler,layout-flush,picture-reset}.patch)
+patches=("$root/packaging/steam-frame/"{player-handoff,depth,pyrowave-build,uplink-player,xr-core,xr-ui,xr-renderer,xr-shaders}.patch)
 jobs=${BUILD_JOBS:-$(nproc)}
 cd "$work"
 
@@ -109,14 +109,14 @@ if [[ ! -e $prefix/lib/pkgconfig/libxml-2.0.pc ]]; then
 fi
 
 # Only cache the staged ARM64 library and headers, never CMake's absolute paths.
-litert=$(realpath -m "$cache/litert")
-builder=$src/depth/tools/build-litert.sh
-build_id=$(sha256sum "$builder" | cut -d' ' -f1)
-if [[ ! -f $litert/dist/build-id || $(cat "$litert/dist/build-id") != "$build_id" ]] ||
-   ! (cd "$litert/dist" && sha256sum --check --status SHA256SUMS); then
-    MLXR_LITERT_ROOT="$litert" JOBS="${LITERT_JOBS:-3}" bash "$builder"
+ncnn=$(realpath -m "$cache/ncnn")
+builder=$src/depth/tools/build-ncnn.sh
+build_id=$(cd "$src/depth/tools" && sha256sum build-ncnn.sh ncnn-low-priority.patch ncnn-fence-timeout.patch | sha256sum | cut -d' ' -f1)
+if [[ ! -f $ncnn/dist/build-id || $(cat "$ncnn/dist/build-id") != "$build_id" ]] ||
+   ! (cd "$ncnn/dist" && sha256sum --check --status SHA256SUMS); then
+    MLXR_NCNN_ROOT="$ncnn" JOBS="${NCNN_JOBS:-3}" bash "$builder"
     (
-        cd "$litert/dist"
+        cd "$ncnn/dist"
         find include lib -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
         printf '%s\n' "$build_id" > build-id
     )
@@ -143,18 +143,19 @@ cmake -S "$src" -B "$work/obj" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cmake_cros
     -DMLXR_COMMON_C="$common" \
     -DMLXR_PYROWAVE_INCLUDE="$root/packaging/steam-frame" \
     -DMLXR_PYROWAVE_LIBRARY="$cache/pyrowave/libmlxr_pyrowave.a" \
-    -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_LITERT_DIR="$litert/dist"
-cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_place test_m4_prefs test_depth test_controller test_presence test_ui_settings test_hud test_layout test_ui_panels test_m4_hud test_m4_cards test_ui_i18n
+    -DMLXR_BUNDLED_LIBS_DIR="$prefix" -DMLXR_NCNN_DIR="$ncnn/dist"
+cmake --build "$work/obj" --parallel "$jobs" --target moonlight-xr test_m4_launcher test_m4_place test_m4_prefs test_depth test_controller test_presence test_ui_settings test_hud test_layout test_ui_panels test_m4_hud test_m4_cards test_ui_i18n \
+    test_m4_cogrows test_m4_split test_m4_padtune test_m4_loweroffer test_m4_wristglance test_m4_motionaim \
+    test_statsgraph test_macroedit test_pairlook test_passwin test_notice
 # Upstream skips its entire depth path if the archive is absent. Verify the actual player before stripping.
-"$triplet-nm" "$work/obj/moonlight-xr" | grep -E ' T TfLiteXNNPackDelegateCreate$' >/dev/null
+"$triplet-nm" -C "$work/obj/moonlight-xr" | grep -F ' T ncnn::Net::Net()' >/dev/null
 "$triplet-nm" "$work/obj/moonlight-xr" | grep -E ' [Tt] mlxr_pyrowave_decode$' >/dev/null
 if [[ $(uname -m) == aarch64 ]]; then
     # The unmodified upstream player rejects --qt-handoff-v1 before it reaches --network.
     if "$work/obj/moonlight-xr" --qt-handoff-v1 --network bogus > "$work/argument-smoke.log" 2>&1; then exit 1; fi
     grep -Fq 'MLXR_ERROR: --network takes' "$work/argument-smoke.log"
-    # depth_order runs all three models. The separate engine benchmark requires
-    # a sustained 8 maps/s and is specific to headset performance.
-    (cd "$work/obj" && ctest -R '^(ui_(settings|panels|i18n)|xrcore_(hud|layout|presence|controller)|m4_(launcher|place|prefs|hud|cards)|depth_(spec|order|norm|motion|scale))$' \
+    # GPU inference and sustained engine benchmarks need a Vulkan device.
+    (cd "$work/obj" && ctest -R '^(ui_(settings|panels|i18n)|xrcore_(hud|layout|presence|controller|statsgraph|macroedit|pairlook|passwin|notice)|m4_(launcher|place|prefs|hud|cards|cogrows|split|padtune|loweroffer|wristglance|motionaim)|depth_(spec|arith|norm|motion|scale))$' \
         --no-tests=error --output-on-failure)
 fi
 mkdir -p "$(dirname "$output")"

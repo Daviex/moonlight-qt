@@ -147,7 +147,7 @@ The helper checks visibility again after 250 ms without retrying.
 The latest new dashboard request must be SetDockLocation for this Steam
 app ID. Missing evidence leaves the dashboard alone. This runs independently
 of the first picture and never counts as a successful stream.
-Player 1.4.0 offers hardware AV1 in Automatic when the headset reports
+Player 1.6.0 offers hardware AV1 in Automatic when the headset reports
 support. A profile requesting gaze maps keeps Automatic on H.264 and HEVC
 because the host implements maps for those codecs. Explicit Qt HEVC excludes
 H.264 fallback. The native 10-bit dither and gaze markers use separate flags
@@ -192,7 +192,7 @@ handoff has no flat-window preference store, so its panel omits those rows.
 The Picture panel reports the last rendered frame's supersampling status from
 the submitted picture and its reduction ratio. Projected pictures and 3D
 bypass the flat supersampling pass. Sharpening has a separate projection path.
-Only projected screens build the full mip chain. The flat supersampler reads
+Projected screens build up to four mip levels. The flat supersampler reads
 level zero, so that target uses one level with a color-write to shader-read
 barrier. Its tap pattern, output resolution and activation threshold are
 unchanged.
@@ -201,10 +201,12 @@ to omit HDR tone mapping and wide-gamut conversion. The general pipeline
 remains the fallback and handles HDR, BT.2020 SDR and unknown color flags.
 This keeps the range, chroma, dither and gaze controls in the same shader.
 
-Each five-second XR diagnostic window arms a monotonic timer on the worker
-at the start. It samples GPU client and receive-drop counters after 4.9 s
-even if there is no render tick near the deadline. It walks procfs outside the
-presentation thread and publishes both results under a short lock. Late
+The native 1.6 system sampler reads GPU client counters once a second and
+reports per-device GPU time across five seconds of readings. A separate
+receive worker arms a monotonic timer at the start of each five-second XR
+diagnostic window. It samples receive-drop counters after 4.9 s even when
+there is no render tick near the deadline. It walks procfs outside the
+presentation thread and publishes the result under a short lock. Late
 readings, samples older than 250 ms and results from a previous connection
 are discarded. A missing receive sample also invalidates the delta baseline.
 These counters can differ in time from the displayed window boundary.
@@ -212,7 +214,8 @@ Decoder, pacing, thermal protection and loss recovery decisions continue
 to use their original data. The separate flat-window presenter samples
 receive drops synchronously.
 The Device overlay uses the existing headset battery and thermal samples.
-It shares the Stats visibility switch and skips performance CSV recording.
+It shares the Stats visibility switch and skips performance CSV recording
+unless the user explicitly enables `[debug] perf_log`.
 The native player emits numeric session diagnostics on its existing Qt pipe.
 After a first picture Qt saves the latest summary in the launching profile,
 including negotiated uplink features, never microphone data or gaze positions.
@@ -254,10 +257,18 @@ The editor indexes the current INI bytes once for reads. Section resets
 validate every key before changing settings, then sync once and notify the
 view once. Switching profiles or receiving new player settings invalidates
 the index on the next read when the bytes differ.
-The ARM64 bundle links LiteRT and XNNPACK into the player. Stereo starts
-disabled. With local depth enabled the player infers a depth map from the
-decoded picture independently of the host frame rate. Side-by-side and
-top-bottom use a pair already supplied by the host and bypass inference.
+The ARM64 bundle links ncnn with its Vulkan backend. Stereo starts disabled.
+Local depth uses ZipDepth Light by default. It shares the Full model's
+weights with a smaller inference grid. Older zipdepth-int8 and midas choices
+map to Light and Full respectively. EdgePad uses its own weights. Depth runs
+independently of the host frame rate. Side-by-side and top-bottom use a
+pair already supplied by the host and bypass inference.
+Qt supplies the host name and numeric app ID for per-game layouts and
+picture settings. The native player uses its own input, rendering and stats
+panels. When launched by Qt, the separate Artemis microphone path stays
+off so only the explicitly opted-in Vibepollo uplink can capture audio.
+The player build applies the 1.6 audio reordering time unit fix to a
+build-local copy when the pinned common-c still contains the old expression.
 The explicit XR PyroWave option uses Qt's pinned common-c for negotiation.
 The Vulkan decoder owns a separate device and private volk symbols. It reads
 back complete SDR 4:2:0 frames into the latest-frame mailbox for XR upload.

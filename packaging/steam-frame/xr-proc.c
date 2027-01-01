@@ -15,11 +15,10 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static pthread_t thread;
-static void (*gpuReader)(char*, size_t, double);
-static int running, quit, pending, ready;
+static int xrActive, running, quit, pending, ready;
 static unsigned generation;
 static struct timespec due;
-static char iface[16], gpu[256];
+static char iface[16];
 static mlxr_rx_misc previous, sampled;
 static double sampledAt;
 
@@ -31,7 +30,6 @@ static double seconds(void) {
 
 static void* pollCounters(void* unused) {
     (void)unused;
-    double last = seconds();
     pthread_mutex_lock(&lock);
     while (!quit) {
         while (!pending && !quit) pthread_cond_wait(&wake, &lock);
@@ -48,18 +46,14 @@ static void* pollCounters(void* unused) {
         memcpy(device, iface, sizeof(device));
         pthread_mutex_unlock(&lock);
 
-        // Keep filesystem I/O and driver calls outside the lock.
-        char line[sizeof(gpu)] = {0};
+        // The native player's system sampler handles GPU telemetry.
         mlxr_rx_misc rx;
         double now = seconds();
-        gpuReader(line, sizeof(line), now - last);
-        last = now;
         mlxr_rx_misc_read("/proc", device, &rx);
 
         pthread_mutex_lock(&lock);
         if (request == generation) {
             sampledAt = now;
-            memcpy(gpu, line, sizeof(gpu));
             sampled = rx;
             ready = 1;
         }
@@ -68,9 +62,9 @@ static void* pollCounters(void* unused) {
     return NULL;
 }
 
-void xrProcStart(void (*readGpu)(char*, size_t, double)) {
+void xrProcStart(void) {
     pthread_mutex_lock(&lock);
-    gpuReader = readGpu;
+    xrActive = 1; // Even if thread creation fails, keep procfs I/O off the XR loop.
     quit = pending = ready = 0;
     running = pthread_create(&thread, NULL, pollCounters, NULL) == 0;
     pthread_mutex_unlock(&lock);
@@ -101,21 +95,20 @@ void xrProcRequest(unsigned delayMs) {
     pthread_mutex_unlock(&lock);
 }
 
-void xrProcGpu(char* text, size_t size) {
+void xrProcSeal(void) {
     pthread_mutex_lock(&lock);
     // Seal the window. A late result must not be used by the receive line
     // below or leak into the next window after a pause or presenter switch.
     ++generation;
     pending = 0;
     if (ready && seconds() - sampledAt > 0.25) ready = 0;
-    snprintf(text, size, "%s", ready ? gpu : "unavailable");
     pthread_mutex_unlock(&lock);
 }
 
 void xrProcRx(char* text, size_t size) {
     mlxr_rx_misc before, after;
     pthread_mutex_lock(&lock);
-    if (!running && !gpuReader) {
+    if (!xrActive) {
         // The separate flat presenter has no XR frame loop to prefetch from.
         char device[sizeof(iface)];
         memcpy(device, iface, sizeof(device));
@@ -149,7 +142,6 @@ void xrProcStop(void) {
         pthread_join(thread, NULL);
     }
     pthread_mutex_lock(&lock);
-    ready = pending = running = 0;
-    gpuReader = NULL;
+    ready = pending = running = xrActive = 0;
     pthread_mutex_unlock(&lock);
 }

@@ -1,149 +1,54 @@
-diff --git a/depth/tools/build-litert.sh b/depth/tools/build-litert.sh
-index 212dfa2..b8f4c9a 100755
---- a/depth/tools/build-litert.sh
-+++ b/depth/tools/build-litert.sh
-@@ -16,22 +16,52 @@ SRC="$ROOT/src/tensorflow-${TF_TAG#v}"
- B="$ROOT/build"
- JOBS="${JOBS:-3}"
+diff --git a/depth/tools/build-ncnn.sh b/depth/tools/build-ncnn.sh
+index 9635e9468418340ca3d2865e50eb1c9dd50d7b80..3e3e3fca2d7d3a8042eaa37c3758fcea872c21e3 100755
+--- a/depth/tools/build-ncnn.sh
++++ b/depth/tools/build-ncnn.sh
+@@ -37,27 +37,36 @@ JOBS="${JOBS:-3}"
  mkdir -p "$ROOT/src"
--if [ ! -d "$SRC" ]; then
--    curl -sL -o "$ROOT/tf-${TF_TAG#v}.tar.gz" \
--        "https://github.com/tensorflow/tensorflow/archive/refs/tags/$TF_TAG.tar.gz"
--    tar -xzf "$ROOT/tf-${TF_TAG#v}.tar.gz" -C "$ROOT/src"
-+unpack() {
-+    local archive="$ROOT/$1.tar.gz" url=$2 digest=$3
-+    if [[ ! -f $archive ]]; then
-+        curl --fail --location --silent --show-error --retry 3 "$url" -o "$archive.part"
-+        printf '%s  %s\n' "$digest" "$archive.part" | sha256sum --check
-+        mv "$archive.part" "$archive"
-+    fi
-+    printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
-+    tar -xzf "$archive" -C "$ROOT/src"
-+}
-+unpack "tf-${TF_TAG#v}" "https://github.com/tensorflow/tensorflow/archive/refs/tags/$TF_TAG.tar.gz" \
-+    ef3568bb4865d6c1b2564fb5689c19b6b9a5311572cd1f2ff9198636a8520921
-+# Same revisions as tensorflow/lite/tools/cmake/modules. Avoid cloning all of XNNPACK's history.
-+xnn=25b42dfddb0ee22170d73ff0d4b333ea1e6edfeb
-+unpack xnnpack "https://github.com/google/XNNPACK/archive/$xnn.tar.gz" \
-+    e43c5b7b2d4749ae9bac10363597122648b4534410eaa1f8058da64fcd7afc25
-+flat=25.9.23
-+unpack "flatbuffers-v$flat" "https://github.com/google/flatbuffers/archive/refs/tags/v$flat.tar.gz" \
-+    9102253214dea6ae10c2ac966ea1ed2155d22202390b532d1dea64935c518ada
-+
-+target=()
-+cross=()
-+if [[ $(uname -m) != aarch64 ]]; then
-+    # flatc is a host tool. All the static libraries and the link probe target the Frame.
-+    cmake -G Ninja -S "$ROOT/src/flatbuffers-$flat" -B "$ROOT/host-flatc" \
-+        -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DFLATBUFFERS_BUILD_TESTS=OFF
-+    cmake --build "$ROOT/host-flatc" --target flatc --parallel "$JOBS"
-+    target=(--target=aarch64-linux-gnu)
-+    cross=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64
-+           -DCMAKE_C_COMPILER_TARGET=aarch64-linux-gnu -DCMAKE_CXX_COMPILER_TARGET=aarch64-linux-gnu
-+           -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=aarch64-linux-gnu
-+           -DTFLITE_HOST_TOOLS_DIR="$ROOT/host-flatc" -DFLATC_BIN="$ROOT/host-flatc/flatc")
+ if [ ! -d "$SRC/.git" ]; then
+     rm -rf "$SRC"
+-    git clone https://github.com/Tencent/ncnn.git "$SRC"
++    git init -q "$SRC"
++    git -C "$SRC" remote add origin https://github.com/Tencent/ncnn.git
  fi
+ # Land on the pinned commit, and bring its glslang submodule with it
+ if ! git -C "$SRC" cat-file -e "$NCNN_COMMIT^{commit}" 2>/dev/null; then
+-    git -C "$SRC" fetch -q origin
++    git -C "$SRC" fetch -q --depth 1 origin "$NCNN_COMMIT"
+ fi
+ # The files the patches touch, back to the pinned state first
+ git -C "$SRC" checkout -q -- src/gpu.cpp src/command.cpp 2>/dev/null || true
+ git -C "$SRC" checkout -q "$NCNN_COMMIT"
+-git -C "$SRC" submodule update --init glslang
++git -C "$SRC" submodule update --init --depth 1 glslang
+ for patch in ncnn-low-priority.patch ncnn-fence-timeout.patch; do
+     git -C "$SRC" apply "$SCRIPT_DIR/$patch"
+ done
+
++toolchain=()
++cc=gcc
++cxx=g++
++if [[ $(uname -m) != aarch64 ]]; then
++    toolchain=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64)
++    cc=aarch64-linux-gnu-gcc
++    cxx=aarch64-linux-gnu-g++
++fi
  mkdir -p "$B"
--if [ ! -f "$B/build.ninja" ]; then
-+(
-     # TENSORFLOW_SOURCE_DIR matters: without it the CMake fetches a different
-     # (older) TensorFlow for its headers and the build fails on macros.h
--    nice -n 10 cmake -G Ninja -S "$SRC/tensorflow/lite/c" -B "$B" \
-+    nice -n 10 cmake -G Ninja -S "$SRC/tensorflow/lite/c" -B "$B" "${cross[@]}" \
-         -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-+        -DFETCHCONTENT_SOURCE_DIR_XNNPACK="$ROOT/src/XNNPACK-$xnn" \
-+        -DFETCHCONTENT_SOURCE_DIR_FLATBUFFERS="$ROOT/src/flatbuffers-$flat" \
-         -DTENSORFLOW_SOURCE_DIR="$SRC" -DTFLITE_C_BUILD_SHARED_LIBS=OFF \
-         -DTFLITE_ENABLE_XNNPACK=ON -DTFLITE_ENABLE_GPU=OFF -DTFLITE_ENABLE_NNAPI=OFF \
-         -DTFLITE_ENABLE_EXTERNAL_DELEGATE=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-         -DABSL_PROPAGATE_CXX_STD=ON
--fi
-+)
- nice -n 10 ninja -C "$B" -j"$JOBS" tensorflowlite_c
- 
- # Which archives a C API program really pulls from: link a probe with every
-@@ -55,18 +85,24 @@ int main(void) {
-     return TfLiteVersion()[0];
+ # Reconfigure when the build dir is missing or was configured without Vulkan
+ # (the dist is rebuilt every run, so a stale config would silently leave the
+ # Vulkan backend out and the probe would only catch it at link time)
+ if [ ! -f "$B/build.ninja" ] || ! grep -q "^NCNN_VULKAN:BOOL=ON" "$B/CMakeCache.txt"; then
+     nice -n 10 cmake -G Ninja -S "$SRC" -B "$B" \
+-        -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
++        -DCMAKE_BUILD_TYPE=Release "${toolchain[@]}" -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
+         -DNCNN_VULKAN=ON -DNCNN_SIMPLEVK=ON -DNCNN_SIMPLEOMP=ON \
+         -DNCNN_BUILD_SHARED_LIBS=OFF -DNCNN_BUILD_TESTS=OFF -DNCNN_BUILD_BENCHMARK=OFF \
+         -DNCNN_BUILD_TOOLS=OFF -DNCNN_BUILD_EXAMPLES=OFF \
+@@ -123,7 +132,7 @@ int main() {
+     return out.total() >= 0 && in.total() > 0 ? 0 : 1;
  }
- C
--clang -O2 -c "$ROOT/probe/probe.c" -I"$SRC" -o "$ROOT/probe/probe.o" -H 2>&1 \
--    | grep -o "$SRC/[^ ]*\.h" | sort -u > "$ROOT/probe/headers.txt"
--ALL=$(find "$B" -name "*.a" | sort)
--clang++ -o "$ROOT/probe/probe" "$ROOT/probe/probe.o" -Wl,--start-group $ALL -Wl,--end-group \
--    -static-libstdc++ -static-libgcc -lpthread -ldl -lm -Wl,--trace 2>&1 \
--    | grep "^$B" | sed -E 's/\(.*//' | sort -u > "$ROOT/probe/used.txt"
--{
--    echo "CREATE $D/lib/libmlxr_litert.a"
--    while read -r a; do echo "ADDLIB $a"; done < "$ROOT/probe/used.txt"
--    echo "SAVE"; echo "END"
--} | ar -M
--ranlib "$D/lib/libmlxr_litert.a"
-+clang "${target[@]}" -O2 -c "$ROOT/probe/probe.c" -I"$SRC" -o "$ROOT/probe/probe.o" -H 2>&1 \
-+    | sed -nE 's/^[.]+ (.*\.h)$/\1/p' | grep -F "$SRC/" | sort -u > "$ROOT/probe/headers.txt"
-+# Work relative to the build tree. MRI archive commands do not quote paths with spaces.
-+(
-+    cd "$B"
-+    mapfile -t archives < <(find . -name '*.a' ! -name libmlxr_litert.a | sort)
-+    clang++ "${target[@]}" -o "$ROOT/probe/probe" "$ROOT/probe/probe.o" \
-+        -Wl,--start-group "${archives[@]}" -Wl,--end-group \
-+        -static-libstdc++ -static-libgcc -lpthread -ldl -lm -Wl,--trace \
-+        | grep '^\./' | sed -E 's/\(.*//' | sort -u > "$ROOT/probe/used.txt"
-+    {
-+        echo 'CREATE libmlxr_litert.a'
-+        while read -r a; do echo "ADDLIB $a"; done < "$ROOT/probe/used.txt"
-+        echo "SAVE"; echo "END"
-+    } | aarch64-linux-gnu-ar -M
-+    aarch64-linux-gnu-ranlib libmlxr_litert.a
-+    mv libmlxr_litert.a "$D/lib/"
-+)
- while read -r h; do
-     rel="${h#$SRC/}"
-     mkdir -p "$D/include/$(dirname "$rel")"
-diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
-index aebc999..4c0e11b 100644
---- a/tests/m4/test_prefs.c
-+++ b/tests/m4/test_prefs.c
-@@ -16,8 +16,14 @@ static float frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() /
- static void roundTripDefaults(void) {
-     Scene* s = scene_new();
-     Settings back = s->settings;
-+    CHECK(back.stereo == 0 && back.depth_source == DEPTH_SOURCE_LIGHT);
-     xrSettingsFromCtx(s->ctx, &back);
-     CHECK(settings_equal(&back, &s->settings));
-+    SettingsLoadInfo info;
-+    settings_from_text(&back, "[3d]\nstereo=true\n[vr]\ndepth_source=zipdepth\n", &info);
-+    CHECK(back.stereo == 1 && back.depth_source == DEPTH_SOURCE_FULL);
-+    settings_from_text(&back, "[vr]\ndepth_source=midas\n", &info);
-+    CHECK(back.stereo == 1 && back.depth_source == 1);
-     scene_free(s);
- }
- 
-diff --git a/tests/ui/test_settings.c b/tests/ui/test_settings.c
-index 63be01a..f0f4445 100644
---- a/tests/ui/test_settings.c
-+++ b/tests/ui/test_settings.c
-@@ -1393,7 +1393,10 @@ static void test_sliders(void) {
-     CHECK(settings_option_cell(&s, &t, 99) == -1);
-     t.pad_mode = 1;
-     CHECK(settings_option_cell(&s, &t, COG_OPTION_GAMEPAD) == 1);
--    CHECK(t.stereo_on == 1);   // the 3D on by default, as upstream
-+    CHECK(t.stereo_on == 0);   // the Qt bundle starts in 2D
-+    s.stereo = 1;
-+    session_from_settings(&s, &t);
-+    CHECK(t.stereo_on == 1);
-     s.depth_source = 2;
-     session_from_settings(&s, &t);
-     CHECK(t.stereo_on == 0);
-diff --git a/ui/settings.c b/ui/settings.c
-index d1e6eb2..06c5499 100644
---- a/ui/settings.c
-+++ b/ui/settings.c
-@@ -280,7 +280,7 @@ static const SettingDesc TABLE[] = {
-     // 3d
-     DI("3d", "separation", separation, -1, COG_SEP_STEPS, -1, "seekbar_vr_separation: tenths of a percent of frame width; -1 is the depth model's own (ZipDepth 6, MiDaS 5)"),
-     DI("3d", "convergence", convergence, -1, 100, -1, "seekbar_vr_convergence: percent; -1 is the depth model's own (50)"),
--    DB("3d", "stereo", stereo, 1, "native: the 3D switch (bar button, 3D tab) as it was last left; on to begin with, as upstream started every session"),
-+    DB("3d", "stereo", stereo, 0, "Start flat and remember the 3D switch from the bar or the 3D tab."),
-     DI("3d", "eye_balance", eye_balance, EYE_BALANCE_MIN, EYE_BALANCE_MAX, EYE_BALANCE_DEFAULT, "native: 3D Eye Balance, percent. How the depth shift is shared by the eyes: 0 evenly, +100 all in the left eye (the right eye keeps the picture as streamed), -100 all in the right. The total between the eyes does not change"),
-     DE("3d", "stereo_source", stereo_source, SOURCE3D_NAMES, STEREO_SOURCE_DEPTH, "native: the 3D tab's 3D source: depth (the depth model makes the 3D from a 2D stream), sbs (the PC renders a side by side pair, left eye in the left half: a 3D film, a game's own SBS mode, ReShade SuperDepth3D) or top-bottom (left eye in the top half); with sbs and top-bottom no depth model runs, the convergence track moves the halves apart or together, and [debug] eye_swap swaps them"),
-     DB("3d", "sbs_full", sbs_full, 0, "native: an sbs or top-bottom stream carries a full size picture per eye (3840x1080 for two 1920x1080 eyes, shown 16:9); false: half size, each eye squeezed to half the width or height (1920x1080 for both eyes, stretched back to 16:9)"),
+ CPP
+-if ! clang++ -O2 "$ROOT/probe/probe.cpp" -I"$D_NEW/include" -o "$ROOT/probe/probe" \
++if ! "$cxx" -O2 "$ROOT/probe/probe.cpp" -I"$D_NEW/include" -o "$ROOT/probe/probe" \
+     "$D_NEW/lib/libncnn.a" "$D_NEW/lib/libglslang.a" "$D_NEW/lib/libSPIRV.a" \
+     -static-libstdc++ -static-libgcc -lpthread -ldl -lm; then
+     echo "probe link failed"

@@ -15,7 +15,7 @@ build_dir=$(realpath "$build_dir")
 player_version=$(bash scripts/build-steam-frame-player.sh --version)
 archive=moonlight-xr-steam-frame-$player_version-linux-arm64.tar.gz
 player_url=https://github.com/simplysanatori/moonlight-xr-steam-frame/releases/download/v$player_version/$archive
-digest=14bbfb902d8897309edb37d783e481d7b98a98e17f7b2623c7848d862c50a17f
+digest=3201527cdc5a510e133b350660e0dd474972b6b8b5d411349355dd3532940cd3
 scratch=$(mktemp -d "$build_dir/package.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 fetch_verified() {
@@ -67,16 +67,16 @@ for item in assets lib plugins qml qt.conf VERSION bug-report.sh docs mlxr-frame
 done
 bash scripts/build-steam-frame-player.sh "$build_dir/player-build" "$bundle/app/moonlight-xr"
 player_src=$build_dir/player-build/$player_version/src
-# Our launcher uses the standalone converter and caches each pair on the Frame.
-# The upstream flat launcher's other Steam integration tools are not needed.
-install -m 644 "$player_src/tools/frame-models/frame-controller-models.py" "$bundle/app/"
+# mlxr-frame-tools converts the local controller pair on the headset.
 install -m 755 packaging/steam-frame/prepare-frame-models.sh "$bundle/app/"
 if compgen -G "$bundle/app/assets/models/frame_controller_*" >/dev/null; then
     echo "Unexpected device-specific controller models in the bundle" >&2
     exit 1
 fi
-for model in zipdepth_256_int8dr zipdepth_512x288_fp16 midas_v21_small_256_fp16; do
-    test -s "$bundle/app/assets/depth/$model.tflite"
+# ZipDepth Light and Full share weights, with different network definitions.
+for asset in zipdepth_352x192.ncnn.param {zipdepth,edgepad}_512x288.ncnn.{param,bin} \
+             {edgepad,zipdepth,ncnn,glslang}_LICENSE.txt; do
+    test -s "$bundle/app/assets/depth/$asset"
 done
 install -m 755 "$objects/app/moonlight" "$bundle/app/moonlight"
 "$strip" --strip-unneeded "$bundle/app/moonlight"
@@ -99,19 +99,14 @@ printf 'launcher_commit=%s\nlauncher_version=%s\nplayer_assets_url=%s\nplayer_as
 printf 'player_commit=%s\nplayer_patch_sha256=%s\n' \
     "$(git -C "$player_src" rev-parse HEAD)" \
     "$(sha256sum packaging/steam-frame/player-handoff.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
-printf 'depth_patch_sha256=%s\nlitert_version=2.21.0\n' \
-    "$(sha256sum packaging/steam-frame/depth.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
-printf 'controller_patch_sha256=%s\ncontroller_converter_sha256=%s\n' \
-    "$(sha256sum packaging/steam-frame/controller-models.patch | cut -d' ' -f1)" \
-    "$(sha256sum "$bundle/app/frame-controller-models.py" | cut -d' ' -f1)" >> "$bundle/SOURCES"
-printf 'common_c_commit=%s\npyrowave_build_sha256=%s\npyrowave_player_sha256=%s\n' \
+printf 'common_c_commit=%s\ncontroller_converter_sha256=%s\n' \
     "$(git -C moonlight-common-c/moonlight-common-c rev-parse HEAD)" \
-    "$(sha256sum packaging/steam-frame/pyrowave-build.patch | cut -d' ' -f1)" \
-    "$(sha256sum packaging/steam-frame/pyrowave-player.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
-
-printf 'headset_resume_patch_sha256=%s\n' "$(sha256sum packaging/steam-frame/headset-resume.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
-printf 'video_profile_patch_sha256=%s\n' "$(sha256sum packaging/steam-frame/video-profile.patch | cut -d' ' -f1)" >> "$bundle/SOURCES"
-for item in xr-diagnostics.patch device-hud.patch link-stats.patch clean-exit.patch next-stream.patch valve-fdm.patch supersample-status.patch roi-overlay.patch startup-dashboard.patch uplink-common.patch uplink-player.patch xr-uplink.c xr-uplink-state.c xr-uplink.h flat-supersample.patch sdr-warp.patch proc-sampler.patch layout-flush.patch picture-reset.patch xr-proc.c xr-proc.h; do
+    "$(sha256sum "$bundle/app/mlxr-frame-tools" | cut -d' ' -f1)" >> "$bundle/SOURCES"
+awk '$1 == "ncnn" || $1 == "glslang" {print $1 "_commit=" $2}' \
+    "$build_dir/player-build/ncnn/dist/VERSION" >> "$bundle/SOURCES"
+for item in depth.patch pyrowave-build.patch uplink-common.patch uplink-player.patch \
+            xr-{ui,core,renderer,shaders}.patch xr-uplink.c xr-uplink-state.c xr-uplink.h \
+            xr-proc.c xr-proc.h prepare-frame-models.sh; do
     printf '%s_sha256=%s\n' "$item" "$(sha256sum "packaging/steam-frame/$item" | cut -d' ' -f1)" >> "$bundle/SOURCES"
 done
 tarball=Moonlight-$CI_VERSION-linux-arm64.tar.gz

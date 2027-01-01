@@ -20,7 +20,9 @@ test = r"""
 #include <stdatomic.h>
 #include "reconnect.h"
 static atomic_int g_sleptAtLaunch, g_streamSlept;
-static int g_leaveWhy, slept;
+static int g_leaveWhy, slept, g_goneCode, g_goneLast, g_rcAnswered;
+// No user response to a lower-rate offer in a headless session.
+#define offerLowerRate(n) 0
 #define mlxr_crash_slept_seconds() slept
 #define MLOG_I(...) ((void)0)
 #define MLXR_HOSTAPP_WHY_RATE 1

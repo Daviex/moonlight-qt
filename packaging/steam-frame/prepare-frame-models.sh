@@ -4,11 +4,12 @@
 set -eu
 umask 077
 app=$(dirname "$(readlink -f "$0")")
-exec python3 -I - "$app/frame-controller-models.py" "$@" <<'PY'
+exec python3 -I - "$app/mlxr-frame-tools" "$@" <<'PY'
 import fcntl
 import hashlib
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -50,10 +51,21 @@ def fingerprint(source):
 def complete(directory):
     for hand in hands:
         model = directory / (hand + ".model")
-        if not model.is_file() or model.stat().st_size <= 32:
+        if not model.is_file():
             return False
+        # Native 1.6 writes MXFM v2. Check both hands against the reader's
+        # layout so a truncated cache is rebuilt even if the magic survived.
         with model.open("rb") as stream:
-            if stream.read(4) != b"MXFM":
+            header = stream.read(32)
+            if len(header) != 32:
+                return False
+            magic, version, vertices, indices, parts, width, height, flags = struct.unpack("<4s7I", header)
+            if (magic != b"MXFM" or version != 2 or flags or not 0 < vertices < (1 << 22)
+                    or not 0 < indices <= (1 << 24) or indices % 3 or not 0 < parts <= 32
+                    or not 0 < width <= 8192 or not 0 < height <= 8192):
+                return False
+            size = 32 + parts * 208 + vertices * 48 + indices * 4 + width * height * 8
+            if os.fstat(stream.fileno()).st_size != size:
                 return False
     return True
 
@@ -75,7 +87,7 @@ def prepare():
         with tempfile.TemporaryDirectory(dir=cache) as staging:
             pair = Path(staging) / "pair"
             pair.mkdir()
-            subprocess.run([sys.executable, "-I", converter, pair, source],
+            subprocess.run([converter, "frame-models", pair, source],
                            stdout=sys.stderr, check=True)
             if not complete(pair) or fingerprint(source) != key:
                 raise ValueError("incomplete pair or SteamVR changed during conversion")

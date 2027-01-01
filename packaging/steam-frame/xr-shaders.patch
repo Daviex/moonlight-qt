@@ -1,0 +1,339 @@
+diff --git a/shaders/passes.c b/shaders/passes.c
+index a620fa0fef1c1c9820d956c224681e78bf3e526d..74bf9ec79ac54cc729641a13cce1ff457d3a417d 100644
+--- a/shaders/passes.c
++++ b/shaders/passes.c
+@@ -110,7 +110,7 @@ static const uint32_t kDownscaleRgba[] =
+ // stages; each program reads a prefix of it
+ #define PUSH_BYTES 128
+ #define PUSH_STAGES (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
+-#define MAX_PIPES 128 // room for P010, RGBA pre-pass, and blit variants
++#define MAX_PIPES 136 // also allow SDR P010 warp with and without edge fade per target format
+
+ enum { MOD_VERTEX, MOD_WARP, MOD_WARP_NV12, MOD_UPSAMPLE, MOD_UPSAMPLE_NV12, MOD_DOWNSCALE, MOD_DOWNSCALE_NV12,
+        MOD_AMBI, MOD_AMBI_NV12, MOD_OFFSET, MOD_ROOM_V, MOD_ROOM_F, MOD_MODEL_V,
+@@ -149,6 +149,7 @@ struct MlxrPasses {
+     VkImageView whiteView;
+     PipeEntry pipes[MAX_PIPES];
+     int pipeCount;
++    int sdrWarpFailed;
+     // Native (lane gpu-144): a chained pass's rendering left open (MlxrTarget.chain), and the format
+     // of the depth it has (VK_FORMAT_UNDEFINED for none)
+     int open;
+@@ -514,13 +515,17 @@ static int rgbaModule(int fsNv12) {
+     return -1;
+ }
+
++// Internal pipeline cache key. The video descriptor layout and push block
++// stay P010, including range, dithering and the independent gaze flags.
++enum { WARP_P010_SDR709 = -1 };
++
+ static VkPipeline buildPipeline(MlxrPasses* p, int pass, int kind, VkFormat color, VkFormat depth) {
+     const PassDesc* d = &kPasses[pass];
+     int nv12 = kind == MLXR_VIDEO_NV12 && d->fsNv12 >= 0;
+     VkShaderModule vs = p->mod[d->vs];
+     VkShaderModule fs = p->mod[nv12 ? d->fsNv12 : d->fs];
+     // Native (lane hdr10): the 10-bit kind reads its two planes through the three plane layout (PL_VIDEO)
+-    if (kind == MLXR_VIDEO_P010 && d->fsNv12 >= 0) fs = p->mod[p010Module(d->fsNv12)];
++    if ((kind == MLXR_VIDEO_P010 || kind == WARP_P010_SDR709) && d->fsNv12 >= 0) fs = p->mod[p010Module(d->fsNv12)];
+     if (kind == MLXR_VIDEO_RGBA && d->fsNv12 >= 0) {
+         int rm = rgbaModule(d->fsNv12);
+         if (rm < 0) return VK_NULL_HANDLE;
+@@ -529,11 +534,12 @@ static VkPipeline buildPipeline(MlxrPasses* p, int pass, int kind, VkFormat colo
+     int layout = d->layout == PL_VIDEO && nv12 ? PL_VIDEO_NV12 : d->layout;
+     if (!vs || !fs || !p->layout[layout]) return VK_NULL_HANDLE;
+
+-    VkBool32 outLinear = isSrgb(color) ? VK_TRUE : VK_FALSE;
+-    // Native (lane picture-160): and EDGE_FADE (common.glsl)
+-    VkBool32 consts[2] = {outLinear, pass >= MLXR_PASS_WARP_FADE && pass <= MLXR_PASS_PANEL_ERASE};
+-    VkSpecializationMapEntry me[2] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}};
+-    VkSpecializationInfo spec = {2, me, sizeof(consts), consts};
++    // common.glsl's OUT_LINEAR and EDGE_FADE, then video.glsl's SDR709.
++    VkBool32 flags[] = {isSrgb(color) ? VK_TRUE : VK_FALSE,
++                        pass >= MLXR_PASS_WARP_FADE && pass <= MLXR_PASS_PANEL_ERASE, kind == WARP_P010_SDR709};
++    VkSpecializationMapEntry me[] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)},
++                                     {2, 2 * sizeof(VkBool32), sizeof(VkBool32)}};
++    VkSpecializationInfo spec = {flags[2] ? 3u : 2u, me, sizeof(flags), flags};
+     VkPipelineShaderStageCreateInfo st[2] = {
+         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
+         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main",
+@@ -853,10 +859,22 @@ static float edgeShare(float feather, float corner, int split) {
+     return corner > 0.0f && split > 0 ? -(float)split : feather;
+ }
+
++// Each pair uses a float's 24 exact integer bits. Even at 4K the
++// diagnostic marker stays within half a pixel of the reported gaze.
++static float gazeUv(float u, float v) {
++    return roundf(u * 4095.0f) + 4096.0f * roundf(v * 4095.0f);
++}
++
+ void mlxr_pass_warp(MlxrPasses* p, VkCommandBuffer cmd, const MlxrTarget* t, const MlxrWarpParams* w) {
+     int fade = w->feather > 0.0f || w->corner > 0.0f;
+-    VkPipeline pipe = pipeline(p, fade ? MLXR_PASS_WARP_FADE : MLXR_PASS_WARP, w->video.kind, t->format,
+-                               VK_FORMAT_UNDEFINED);
++    int pass = fade ? MLXR_PASS_WARP_FADE : MLXR_PASS_WARP;
++    VkPipeline pipe = VK_NULL_HANDLE;
++    // Check every picture. The host can switch HDR on and off mid-stream.
++    if (!p->sdrWarpFailed && w->video.kind == MLXR_VIDEO_P010 && !(w->video.colour & ~MLXR_COLOUR_FULL_RANGE)) {
++        pipe = pipeline(p, pass, WARP_P010_SDR709, t->format, VK_FORMAT_UNDEFINED);
++        if (!pipe) p->sdrWarpFailed = 1;
++    }
++    if (!pipe) pipe = pipeline(p, pass, w->video.kind, t->format, VK_FORMAT_UNDEFINED);
+     if (!pipe) return;
+     VkPipelineLayout layout = videoLayout(p, &w->video);
+     float pc[32];
+@@ -908,6 +926,14 @@ void mlxr_pass_warp(MlxrPasses* p, VkCommandBuffer cmd, const MlxrTarget* t, con
+     pc[29] = (float)w->split;
+     pc[30] = fade ? w->corner : (float)w->half;   // native (lane looks-160): nothing is split with a fade
+     pc[31] = w->shift;
++    // Keep the 128-byte push block. Fade and rounded corners use the
++    // disparity fields, so share split and shift instead. A nonpositive
++    // split still selects the single full picture in warp.frag.
++    if (w->disparity == 0 && !w->split && !w->occlusion && (w->gazeDot || w->gazeRing)) {
++        pc[24] += (w->gazeDot ? 512 : 0) + (w->gazeRing ? 256 : 0);
++        pc[29] = -gazeUv(w->gazeU, w->gazeV);
++        pc[31] = gazeUv(w->hostU, w->hostV);
++    }
+     beginRender(p, cmd, t, 1, VK_NULL_HANDLE, t->clear);
+     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+     pushVideoSet(p, cmd, layout, &w->video, w->depth, w->offsets, 2);
+@@ -1374,6 +1400,13 @@ static void mipBarrier(VkCommandBuffer cmd, VkImage image, uint32_t level, uint3
+ // Moved here from xr_session.c (lane text-clarity) so the shader tests build
+ // the curved picture's chain the way the session does
+ void mlxr_record_mips(VkCommandBuffer cmd, VkImage image, uint32_t w, uint32_t h, uint32_t mips) {
++    if (mips == 1) {
++        // Flat supersampling reads the warp output directly. Keep the
++        // attachment-write to shader-read dependency without transfer work.
++        mlxr_barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
++                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++        return;
++    }
+     const VkPipelineStageFlags COLOR = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+     const VkPipelineStageFlags XFER = VK_PIPELINE_STAGE_TRANSFER_BIT;
+     const VkPipelineStageFlags READ = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+diff --git a/shaders/passes.h b/shaders/passes.h
+index 611a52dbeba0cb61c9ebc3301277092ee52ff03d..b154a3ed33ce19209311621786f8e3547a70ae69 100644
+--- a/shaders/passes.h
++++ b/shaders/passes.h
+@@ -231,6 +231,9 @@ typedef struct MlxrWarpParams {
+     // a fade. cornerSplit 1, 2 or 3 (xr_split.h's modes) rounds each screen of a split, which has no fade.
+     float corner;
+     int cornerSplit;
++    // A local cyan dot and the last confirmed encoded region, in video UV.
++    int gazeDot, gazeRing;
++    float gazeU, gazeV, hostU, hostV;
+ } MlxrWarpParams;
+ #define MLXR_SPLIT_NONE 0
+ #define MLXR_SPLIT_SBS 1
+diff --git a/shaders/video.glsl b/shaders/video.glsl
+index 831cf51be3767fce88536e6335b83f238b3ed031..f404b26aa9b4c961a78677d555a578eb77cac3da 100644
+--- a/shaders/video.glsl
++++ b/shaders/video.glsl
+@@ -36,6 +36,9 @@ vec3 videoAt(vec2 tc) {
+ }
+ #elif VIDEO_NV12 == 2
+ #include "hdr.glsl"
++// The warp can specialize away tone mapping and gamut conversion for
++// BT.709 SDR. Other passes and mixed/HDR inputs keep the general path.
++layout(constant_id = 2) const bool SDR709 = false;
+ layout(set = 0, binding = 0) uniform sampler2D videoY;
+ layout(set = 0, binding = 1) uniform sampler2D videoC;
+ // P010's 16-bit value to the 10-bit code over 1023
+@@ -63,13 +66,13 @@ vec3 p010FromYcbcr(vec3 ycc, uint mode, float white, uint look) {
+     uint blackBits = (look >> 17u) & 127u;
+     float Y = ycc.x;
+     vec2 C = ycc.yz;
+-    bool wide = (mode & 2u) != 0u;
++    bool wide = !SDR709 && (mode & 2u) != 0u;
+     float kr = wide ? 0.2627 : 0.2126, kb = wide ? 0.0593 : 0.0722;
+     float r = Y + 2.0 * (1.0 - kr) * C.y;
+     float b = Y + 2.0 * (1.0 - kb) * C.x;
+     float g = (Y - kr * r - kb * b) / (1.0 - kr - kb);
+     vec3 rgb = vec3(r, g, b);
+-    if ((mode & 12u) != 0u) {
++    if (!SDR709 && (mode & 12u) != 0u) {
+         // HDR: to BT.709 nits, into its gamut, then the tone curve, which also keeps every channel within the
+         // screen's white (FramePlayerX's shown())
+         vec3 nits = hdr_nits(rgb, (mode & 4u) != 0u ? 1u : 2u, wide);
+diff --git a/shaders/warp.frag b/shaders/warp.frag
+index b6a296809ffbee7a7a3b1e98e927aec42393aade..db34b8b6beb46b3b1b08116f5442bd12733bb5eb 100644
+--- a/shaders/warp.frag
++++ b/shaders/warp.frag
+@@ -280,6 +280,12 @@ vec2 halfTc(vec2 uv) {
+     return clamp(r.xy + uv * r.zw, r.xy + hold, r.xy + r.zw - hold);
+ }
+
++// Mono gaze diagnostics reuse the split and shift fields (passes.c).
++vec2 gazeUv(float value) {
++    uint bits = uint(value);
++    return vec2(bits & 4095u, bits >> 12u) / 4095.0;
++}
++
+ // The picture itself, opaque
+ void picture() {
+     v_plain = u_zoom.xy + v_screen * u_zoom.z;
+@@ -390,7 +396,7 @@ void picture() {
+         if ((u_switches & 16) != 0) {
+             ycc = guidedChromaP010(vtc, ycc, mode, u_split > 0.5 ? halfRect() : pc.vidRect);
+         }
+-        lumaSharpened = pc.extra.x > 0.0 && (mode & 12u) != 0u;
++        lumaSharpened = !SDR709 && pc.extra.x > 0.0 && (mode & 12u) != 0u;
+         if (lumaSharpened) {
+             ycc.x = sharpenedLuma(vtc, ycc.x, mode);
+         }
+@@ -419,6 +425,24 @@ void picture() {
+     if ((u_switches & 128) != 0) {
+         fragColor.rgb = clamp(fragColor.rgb + (bayer8(gl_FragCoord.xy) - 0.5) / 255.0, 0.0, 1.0);
+     }
++    // Diagnostics follow the zoom and screen mesh, never the field of
++    // view. Draw after grading so the legend colours stay recognisable.
++    if ((u_switches & 768) != 0) {
++        vec2 pixels = pc.vidRect.zw / pc.vidChroma.zw;
++        float side = min(pixels.x, pixels.y);
++        float unit = max(1.0, side / 800.0) * u_zoom.z;
++        if ((u_switches & 256) != 0) {
++            float radius = max(0.23 * side, 64.0);
++            float edge = abs(length((v_plain - gazeUv(pc.extra.w)) * pixels) - radius) / unit;
++            fragColor.rgb *= mix(0.20, 1.0, smoothstep(1.8, 2.6, edge));
++            fragColor.rgb = mix(vec3(0.24, 1.0, 0.43), fragColor.rgb, smoothstep(0.7, 1.5, edge));
++        }
++        if ((u_switches & 512) != 0) {
++            float d = length((v_plain - gazeUv(-pc.extra.y)) * pixels) / unit;
++            fragColor.rgb *= mix(0.12, 1.0, smoothstep(3.8, 4.8, d));
++            fragColor.rgb = mix(vec3(0.0, 0.87, 1.0), fragColor.rgb, smoothstep(2.1, 3.2, d));
++        }
++    }
+     fragColor = encodeOut(fragColor);
+ }
+
+diff --git a/tests/shaders/test_shaders.c b/tests/shaders/test_shaders.c
+index 40350f3cd60aa22d0556787af690da51a6da8931..e05a71bbaa91b65c8089a7249879f953d4f4a05b 100644
+--- a/tests/shaders/test_shaders.c
++++ b/tests/shaders/test_shaders.c
+@@ -757,6 +757,44 @@ static void testP010(void) {
+         note("bars: three-plane vs P010 (codes x 4), dithered: max diff %d/255", m);
+         check(m <= tol, "P010 SDR within %d/255 of the three planes (%d)", tol, m);
+         ppm("p010_bars", ten, W, H);
++        // Keep the pipeline cache hot across SDR/HDR/SDR transitions. An
++        // unknown colour bit forces the generic pipeline, then videoHeader
++        // forwards only the four defined bits to the shader.
++        const uint32_t modes[] = {0, MLXR_COLOUR_PQ, MLXR_COLOUR_HLG, MLXR_COLOUR_BT2020,
++                                  MLXR_COLOUR_BT2020 | MLXR_COLOUR_PQ, MLXR_COLOUR_FULL_RANGE, 0};
++        for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
++            MlxrWarpParams q = warpDefaults(&d.v);
++            q.video.colour = modes[i];
++            q.chromaGuided = 1;
++            q.sharpen = .4f;
++            q.gazeDot = q.gazeRing = 1;
++            q.gazeU = .2f;
++            q.gazeV = q.hostU = q.hostV = .5f;
++            // The final SDR picture turns on both 1.6 edge effects. They
++            // must keep their own crop when gaze markers are in use.
++            if (i && !modes[i]) {
++                q.feather = .08f;
++                q.corner = .10f;
++                q.fadeRect[0] = .125f;
++                q.fadeRect[2] = .75f;
++                q.fadeRect[3] = 1.0f;
++            }
++            uint8_t* actual = runWarp(&t, &q);
++            const uint8_t* dot = actual + 4 * (W * (H / 2) + W / 5);
++            const uint8_t* ring = actual + 4 * (W * (H / 2) + W / 2 + 64);
++            check(dot[0] < 2 && dot[1] > 220 && dot[2] > 253 && dot[3] == 255, "gaze dot on P010");
++            check(abs(ring[0] - 61) <= 2 && ring[1] > 253 && abs(ring[2] - 110) <= 2, "gaze ring on P010");
++            int alpha = actual[4 * (W * (H / 2) + W / 8) + 3];
++            check(q.feather ? abs(alpha - 2) <= 1 : alpha == 255, "gaze keeps the picture crop and edge fade");
++            if (q.corner) check(!actual[4 * (W * 2 + W / 8 + 2) + 3], "gaze keeps the rounded corner");
++            q.video.colour |= 16u;
++            uint8_t* generic = runWarp(&t, &q);
++            int diff = maxDiff(actual, generic, (size_t)W * H, 4, NULL);
++            int sdr709 = !(modes[i] & ~MLXR_COLOUR_FULL_RANGE);
++            check(diff <= (sdr709 ? 1 : 0), "P010 colour %u vs general path: %d/255", modes[i], diff);
++            free(actual);
++            free(generic);
++        }
+         // The other video passes take the P010 kind too
+         Target a;
+         targetMake(&a, MLXR_AMBI_TEX, MLXR_AMBI_TEX, UNORM);
+@@ -3176,7 +3214,10 @@ static void testModel(void) {
+     targetFree(&t);
+ }
+
++static void testFlatMips(uint32_t w, uint32_t h, int timed);
++
+ static void testSupersample(void) {
++    testFlatMips(512, 256, 0);
+     const uint32_t W = 256, H = 128;
+     uint8_t* px = malloc((size_t)2 * W * H * 4);
+     // Left half a one pixel checkerboard, right half solid blue
+@@ -3670,7 +3711,71 @@ static void recSupersample(VkCommandBuffer cmd, void* u) {
+     mlxr_pass_supersample(P, cmd, &b->small->t, &sp);
+ }
+
++typedef struct {
++    VkhImage pic;
++    MlxrTarget src;
++    Target dst;
++    MlxrWarpParams warp;
++    int taps;
++} FlatMips;
++
++static void recordFlatMips(VkCommandBuffer cmd, void* user) {
++    FlatMips* f = user;
++    MlxrSupersampleParams sp = {f->pic.view, {0, 0, 1, 1}, f->taps, 0, 0, 0};
++    vkh_layout(&vk, &f->pic, COLOR_ATT);
++    mlxr_pass_warp(P, cmd, &f->src, &f->warp);
++    mlxr_record_mips(cmd, f->pic.image, f->pic.width, f->pic.height, f->pic.mips);
++    f->pic.layout = SHADER_READ;
++    vkh_layout(&vk, &f->dst.img, COLOR_ATT);
++    mlxr_pass_supersample(P, cmd, &f->dst.t, &sp);
++}
++
++// A non-integral reduction of a fine pattern makes a change of LOD visible.
++static void testFlatMips(uint32_t w, uint32_t h, int timed) {
++    uint32_t tw = w * 7 / 16, th = h * 7 / 16, levels = 1;
++    for (uint32_t m = w; m > 1; m >>= 1) levels++;
++    Video video;
++    if (videoMake(&video, w, h, fillDetail)) {
++        check(0, "flat supersample video fixture");
++        return;
++    }
++    FlatMips f = {0};
++    f.warp = warpDefaults(&video.yuv);
++    f.src.format = UNORM;
++    f.src.rect.extent = (VkExtent2D){w, h};
++    if (targetMake(&f.dst, tw, th, UNORM)) {
++        check(0, "flat supersample target");
++        videoFree(&video);
++        return;
++    }
++    for (f.taps = 2; f.taps <= 4; f.taps += 2) {
++        uint8_t* reference = NULL;
++        for (int flat = 0; flat <= 1; flat++) {
++            if (vkh_image_mips(&vk, w, h, UNORM, flat ? 1 : levels, &f.pic, &f.src.view)) {
++                check(0, "flat supersample warp image");
++                break;
++            }
++            recordFlatMips(vkh_begin(&vk), &f);
++            check(!vkh_submit(&vk), "flat supersample submit");
++            uint8_t* got = readTarget(&f.dst);
++            if (!flat) reference = got;
++            else {
++                check(!memcmp(reference, got, (size_t)tw * th * 4), "flat supersample unchanged at %d taps", f.taps);
++                free(got);
++            }
++            if (timed) note("%ux%u flat warp + supersample, %d taps, %u levels: %.3f ms",
++                            w, h, f.taps, f.pic.mips, timeIt(recordFlatMips, &f, 31));
++            vkDestroyImageView(vk.device, f.src.view, NULL);
++            vkh_image_free(&vk, &f.pic);
++        }
++        free(reference);
++    }
++    targetFree(&f.dst);
++    videoFree(&video);
++}
++
+ static void testBench(void) {
++    testFlatMips(2560, 1440, 1);
+     const uint32_t sizes[2][2] = {{1920, 1080}, {3840, 2160}};
+     for (int s = 0; s < 2; s++) {
+         uint32_t W = sizes[s][0], H = sizes[s][1];
