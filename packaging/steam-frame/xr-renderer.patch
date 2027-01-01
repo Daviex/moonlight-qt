@@ -163,6 +163,128 @@ index 4883087004651b9c177338ac71db00c18b2f2a99..29249dd717f7d58df7ed669d2c0ee528
      // nothing set: the default curve (which alone stops at 150 Mbps)
      settings_defaults(&s);
      CHECK(xrStreamBitrate(&s, MLXR_ABR_WIFI, 0, 2560, 1440, 90, why, sizeof(why)) == settings_default_bitrate_kbps(2560, 1440, 90));
+diff --git a/tests/m6/test_m6.c b/tests/m6/test_m6.c
+index e866d66cfcff05faf3bea0064473cfb3bd52ab4f..adbea651a1b3e5559245107eff0999d8035e340a 100644
+--- a/tests/m6/test_m6.c
++++ b/tests/m6/test_m6.c
+@@ -714,10 +714,8 @@ static void testSettings(void) {
+     snprintf(path, sizeof(path), "%s/config.ini", assets);
+     Settings s;
+     settings_defaults(&s);
+-    // upstream's defaults: ZipDepth (native: ZipDepth Full, on ncnn's GPU,
+-    // fp16 where the driver has it), its own 0.6 %, convergence 50, the 3D
+-    // on (native: remembered as it was last left)
+-    CHECK(s.depth_source == DEPTH_SOURCE_FULL && s.separation == -1 && s.convergence == -1 && s.stereo == 1);
++    // The Qt bundle starts flat with ZipDepth Light selected for the first 3D session.
++    CHECK(s.depth_source == DEPTH_SOURCE_LIGHT && s.separation == -1 && s.convergence == -1 && s.stereo == 0);
+     CHECK(settings_separation_units(&s) == 6);
+     // ZipDepth's own pair whichever source is in force, Light's too
+     s.depth_source = 1;
+@@ -800,11 +798,10 @@ static void testSettings(void) {
+     // ZipDepth's own pair; off; a test pattern; a model missing; no engine
+     Settings m;
+     settings_defaults(&m);
+-    m.depth_source = 0;
+     ctx = m6_ctx(&g, &FAKE, assets, &m);
+-    CHECK(ctx->stereoMode == DEPTH_MODE_MODEL && ctx->depthModel == MLXR_DEPTH_ZIPDEPTH_512x288);
++    CHECK(ctx->stereoMode == DEPTH_MODE_MODEL && ctx->depthModel == MLXR_DEPTH_ZIPDEPTH_352x192);
+     CHECK_NEAR(ctx->separationPref, 0.006, 1e-6);
+-    CHECK(ctx->stereoLive == 1);   // the 3D on by default
++    CHECK(!ctx->stereoLive && fakeLive == NULL);
+     m6_ctx_free(ctx);
+     m.depth_source = 1;
+     ctx = m6_ctx(&g, &FAKE, assets, &m);
+@@ -866,6 +863,7 @@ static void testParams(void) {
+
+     // 5.4 Motion reset: off by default, so the engine averages as upstream's
+     settings_defaults(&s);
++    s.stereo = 1;
+     CHECK(s.motion_reset == MOTION_RESET_DEFAULT && MOTION_RESET_DEFAULT == 0);
+     ctx = m6_ctx(&g, &FAKE, assets, &s);
+     uint64_t fid = 0;
+@@ -894,6 +892,7 @@ static void testParams(void) {
+
+     // Steady depth: off by default, on from config.ini, and a change reaches the engine
+     settings_defaults(&s);
++    s.stereo = 1;
+     CHECK(s.steady_depth == 0);
+     settings_from_text(&s, "[3d]\nsteady_depth = true\n", NULL);
+     CHECK(s.steady_depth == 1);
+@@ -915,6 +914,7 @@ static void testParams(void) {
+
+     // 5.6 Depth scale: 100 and 100, the map as made
+     settings_defaults(&s);
++    s.stereo = 1;
+     CHECK(s.depth_scale == DEPTH_SCALE_DEFAULT && s.depth_global == DEPTH_SCALE_DEFAULT && DEPTH_SCALE_DEFAULT == 100);
+     ctx = m6_ctx(&g, &FAKE, assets, &s);
+     fid = 0;
+@@ -950,6 +950,7 @@ static void testParams(void) {
+     // variable, when the environment has it, wins over both)
+     if (getenv("MLXR_DEPTH_THREADS") == NULL) {
+         settings_defaults(&s);
++        s.stereo = 1;
+         CHECK(s.depth_threads == DEPTH_THREADS_DEFAULT && DEPTH_THREADS_DEFAULT == 2);
+         ctx = m6_ctx(&g, &FAKE, assets, &s);
+         fid = 0;
+@@ -1654,6 +1655,8 @@ static void testLook(void) {
+     Settings s;
+     settings_defaults(&s);
+     s.per_app_look = 1;
++    s.stereo = 1;
++    s.depth_source = DEPTH_SOURCE_FULL;   // distinguish the general model from Light for this app
+     XrCtx* ctx = m6_ctx(&g, &FAKE, assets, &s);
+     tagStart(&s, "Game [SBS]", 0);
+     tagFrame(ctx, &s);
+@@ -1733,6 +1736,7 @@ static void readyToWarp(XrCtx* ctx, uint64_t* fid) {
+ static void testIpd(void) {
+     Settings s;
+     settings_defaults(&s);
++    s.stereo = 1;
+     CHECK(s.ipd_aware == 0);
+     s.separation = COG_SEP_STEPS;
+     s.convergence = 100;
+@@ -1877,7 +1881,7 @@ static void testBudget(void) {
+ }
+
+ // ---- the 3D tab's Depth model row (native, 1.3.3, issue #6) -----------------------------------
+-// ZipDepth Light (zipdepth-light), ZipDepth Full (zipdepth, the default) or EdgePad (edgepad), all at
++// ZipDepth Light (zipdepth-light, the default), ZipDepth Full (zipdepth) or EdgePad (edgepad), all at
+ // once: on the GPU none asks first. The choice goes to the file, and the engine stops and starts again with the
+ // model chosen, the 3D flat until its first map.
+ static void clearOut(float* out) {
+@@ -1885,7 +1889,7 @@ static void clearOut(float* out) {
+ }
+
+ static void testModelRow(void) {
+-    XrCtx* ctx = newCtx(DEPTH_SOURCE_DEFAULT, 1);
++    XrCtx* ctx = newCtx(DEPTH_SOURCE_FULL, 1);
+     uint64_t fid = 0;
+     CHECK(ctx->stereoMode == DEPTH_MODE_MODEL && ctx->depthModel == MLXR_DEPTH_ZIPDEPTH_512x288);
+     waitReady(ctx, &fid);
+@@ -1917,10 +1921,11 @@ static void testModelRow(void) {
+     CHECK((int)out[IN_SETTING] == SETTING_DEPTH_SOURCE && (int)out[IN_SETTING_VALUE] == DEPTH_SOURCE_LIGHT);
+     Settings file;
+     settings_defaults(&file);
++    file.depth_source = DEPTH_SOURCE_FULL;
+     CHECK(xrStoreSetting(ctx, &file, (int)out[IN_SETTING], (int)out[IN_SETTING_VALUE]) == 1);
+     CHECK(file.depth_source == DEPTH_SOURCE_LIGHT);
+     char* text = settings_to_text(&file);
+-    CHECK(text != NULL && strstr(text, "\ndepth_source = zipdepth-light\n") != NULL);
++    CHECK(text != NULL && strstr(text, "\n#depth_source = zipdepth-light\n") != NULL);
+     free(text);
+     // the row says Light at once, before the restart has come round
+     CHECK(cogCellInForce(ctx, COG_TAB_3D, COG_ROW3D_MODEL) == COG_MODEL_LIGHT);
+@@ -1983,8 +1988,8 @@ static void testModelRow(void) {
+     CHECK(!cogRowLive(ctx, COG_TAB_3D, COG_ROW3D_MODEL));
+     ctx->stereoSource = STEREO_SOURCE_DEPTH;
+     m6_ctx_free(ctx);
+-    // Light in the file: the session starts with it, its cell in force
+-    ctx = newCtx(DEPTH_SOURCE_LIGHT, 1);
++    // Turning on 3D with the default settings selects the Light cell.
++    ctx = newCtx(DEPTH_SOURCE_DEFAULT, 1);
+     CHECK(ctx->stereoMode == DEPTH_MODE_MODEL && ctx->depthModel == MLXR_DEPTH_ZIPDEPTH_352x192);
+     CHECK(cogCellInForce(ctx, COG_TAB_3D, COG_ROW3D_MODEL) == COG_MODEL_LIGHT);
+     m6_ctx_free(ctx);
 diff --git a/xr/mlxr_log.h b/xr/mlxr_log.h
 index d314f153e041f6c9f43b8aa21900b2d5a4e521e3..f6b0a85481c524246f28b3f8b91a37e9be54fa0e 100644
 --- a/xr/mlxr_log.h
