@@ -31,7 +31,8 @@ void scanIni(const QList<QByteArray>& lines, Callback visit)
 }
 
 // The player owns this format. Preserve its comments, unknown fields and
-// [screen.<hash>] layouts instead of round-tripping it through Qt's INI codec.
+// [screen.<hash>] layouts and [screen.look.<hash>] picture settings instead
+// of round-tripping them through Qt's INI codec.
 struct Entry {
     QList<QByteArray> lines;
     QList<int> matches;
@@ -177,6 +178,17 @@ QVariant SteamFrameSettings::getValue(const QString& key, const QVariant& fallba
     if (key == "vr/environment" && (!present || value == "auto") &&
         getValue("vr/passthrough", false).toBool()) return QStringLiteral("passthrough");
     if (!present) return fallback;
+    // Match the native reader before a 1.4 profile has been opened and
+    // rewritten by the 1.6 player. Its saved numeric indices are legacy too.
+    if (key == "vr/depth_source") {
+        if (value == "midas") return QStringLiteral("zipdepth");
+        if (value == "zipdepth-int8") return QStringLiteral("zipdepth-light");
+        static const QStringList legacy = {"zipdepth", "zipdepth", "off", "flat", "ramp",
+                                           "blob", "eyetest", "shifttest", "zipdepth-light"};
+        bool ok;
+        const int index = value.toInt(&ok);
+        if (ok && index >= 0 && index < legacy.size()) return legacy.at(index);
+    }
     if (fallback.userType() == QMetaType::Bool) {
         if (value == "true" || value == "on" || value == "yes" || value == "1" || value == "y") return true;
         if (value == "false" || value == "off" || value == "no" || value == "0" || value == "n") return false;
@@ -192,6 +204,10 @@ bool SteamFrameSettings::setValue(const QString& key, const QVariant& value)
 {
     static const QRegularExpression token(QStringLiteral("\\A[a-zA-Z0-9_.+-]{1,80}\\z"));
     const auto text = value.toString();
+    if (key == "screen/shape") {
+        static const QStringList shapes = {"auto", "4:3", "16:10", "16:9", "21:9", "32:9"};
+        return shapes.contains(text) && edit(key, text.toLatin1());
+    }
     return token.match(text).hasMatch() && edit(key, text.toLatin1());
 }
 

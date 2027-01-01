@@ -15,6 +15,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -47,7 +48,7 @@ bool writePrivateFile(const QDir& dir, const QString& name, const QByteArray& da
            file.write(data) == data.size() && file.flush();
 }
 
-bool writeHost(const QDir& dir, const NvComputer& computer, QString& uuid, QString& error)
+bool writeHost(const QDir& dir, const NvComputer& computer, QString& uuid, QString& name, QString& error)
 {
     QReadLocker lock(&computer.lock);
     uuid = computer.uuid;
@@ -76,8 +77,18 @@ bool writeHost(const QDir& dir, const NvComputer& computer, QString& uuid, QStri
         return false;
     }
 
-    QString name = computer.name;
+    name = computer.name;
     name.replace('\r', ' ').replace('\n', ' ').remove(QChar::Null);
+    // The host record has 128 bytes including its terminator. Keep the
+    // first-frame identity identical to the one read back from hosts.ini.
+    auto encoded = name.trimmed().toUtf8();
+    if (encoded.size() > 127) {
+        int end = 127;
+        while ((encoded.at(end) & 0xc0) == 0x80) --end;
+        encoded.truncate(end);
+    }
+    name = QString::fromUtf8(encoded).trimmed();
+    if (name.isEmpty()) name = uuid;
     const auto primary = addresses.takeFirst().toUtf8();
     QByteArray host = "[" + uuid.toLatin1() + "]\nname = " + name.toUtf8() + "\naddress = " + primary + "\n";
     // Avoid truncating an individual alternate address in the player's 256-byte array.
@@ -97,26 +108,97 @@ bool writeHost(const QDir& dir, const NvComputer& computer, QString& uuid, QStri
     return writePrivateFile(dir, "server.pem", cert) && writePrivateFile(dir, "hosts.ini", host);
 }
 
-bool copyControllerSettings(const QDir& session, const QString& profileId)
+QDir playerProfile(const QString& profileId)
 {
     const QDir base(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/moonlight-xr");
-    const QDir profile(base.filePath("profiles/" + QString::fromLatin1(QUrl::toPercentEncoding(profileId, {}, "."))));
-    for (const auto& name : {QStringLiteral("bindings.ini"), QStringLiteral("macros.ini")}) {
-        const auto path = profile.exists(name) ? profile.filePath(name) : base.filePath(name);
-        if (!QFileInfo::exists(path)) continue;
-        QFile source(path);
-        if (!QFileInfo(path).isFile() || !source.open(QIODevice::ReadOnly) || source.size() > 1024 * 1024) return false;
-        const auto data = source.readAll();
-        if (source.error() != QFileDevice::NoError || !writePrivateFile(session, name, data)) return false;
+    return QDir(base.filePath("profiles/" + QString::fromLatin1(QUrl::toPercentEncoding(profileId, {}, "."))));
+}
+
+bool readPlayerFile(const QString& path, QByteArray& data)
+{
+    QFile source(path);
+    if (!QFileInfo(source).isFile() || !source.open(QIODevice::ReadOnly)) return false;
+    data = source.read(1024 * 1024 + 1);
+    return source.error() == QFileDevice::NoError && data.size() <= 1024 * 1024;
+}
+
+struct PlayerFile {
+    QString name;
+    QByteArray data;
+    bool profileOverride;
+};
+
+// Keep the native format. Each writer publishes a complete file by rename.
+// The three native limits are 256 stream records, 64 apps and 2047 network bytes.
+bool validHistory(const QString& name, const QByteArray& data)
+{
+    if (data.size() > 65536 || data.contains('\0') || !data.endsWith('\n')) return false;
+    if (name == "session-history.txt")
+        return data.startsWith("# Moonlight XR: the last streams") && data.count('\n') <= 258;
+    if (name == "host-apps.ini")
+        return data.startsWith("# Moonlight XR for Frame: what each PC did") && data.count('\n') <= 66;
+    return name == "netpath-history.ini" && data.size() < 2048 &&
+           data.startsWith("# Moonlight XR: how the last stream went");
+}
+
+bool copyPlayerFiles(const QDir& session, const QString& profileId, QList<PlayerFile>& files)
+{
+    const QDir profile = playerProfile(profileId);
+    const QDir base(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/moonlight-xr");
+    for (const auto& name : {QStringLiteral("bindings.ini"), QStringLiteral("macros.ini"),
+                             QStringLiteral("session-history.txt"), QStringLiteral("netpath-history.ini"),
+                             QStringLiteral("host-apps.ini")}) {
+        const bool controller = name == "bindings.ini" || name == "macros.ini";
+        const bool local = profile.exists(name);
+        const auto path = local || !controller ? profile.filePath(name) : base.filePath(name);
+        QByteArray data;
+        if (QFileInfo::exists(path)) {
+            if (!readPlayerFile(path, data)) {
+                if (controller) return false;
+                continue; // optional history cannot prevent a launch
+            }
+            if (!controller && (QFileInfo(path).isSymLink() || !validHistory(name, data))) continue;
+            if (!writePrivateFile(session, name, data)) return false;
+        }
+        if (name != "bindings.ini") files.append(PlayerFile{name, data, local});
     }
     return true;
+}
+
+void savePlayerFile(const QDir& session, const QString& profileId, const PlayerFile& previous)
+{
+    // The player publishes these files atomically. Editing shared macros
+    // creates a profile override, never a change to other users.
+    if (ProfileManager::activeProfileId() != profileId) return;
+    const auto path = session.filePath(previous.name);
+    QByteArray edited;
+    if (QFileInfo(path).isSymLink() || !readPlayerFile(path, edited)) return;
+    if (previous.name == "macros.ini") {
+        if (edited.size() > 65536 || edited.contains('\0')) return;
+    }
+    else if (!validHistory(previous.name, edited)) return;
+    if (edited == previous.data) return;
+    const auto profile = playerProfile(profileId);
+    const auto dest = profile.filePath(previous.name);
+    QByteArray current;
+    if (QFileInfo(dest).isSymLink() || QFileInfo::exists(dest) != previous.profileOverride ||
+        (previous.profileOverride && (!readPlayerFile(dest, current) || current != previous.data))) {
+        qWarning() << "Keeping external changes to Steam Frame file" << previous.name;
+        return;
+    }
+    QSaveFile file(dest);
+    if (!profile.mkpath(".") || !file.open(QIODevice::WriteOnly) ||
+        !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner) ||
+        file.write(edited) != edited.size() || !file.commit()) {
+        qWarning() << "Cannot save Steam Frame file" << previous.name << file.errorString();
+    }
 }
 
 void savePlayerSettings(const QDir& dir, const QString& profileId, const QByteArray& previous,
                         const QVariantMap& controls, QProcess::ExitStatus status)
 {
     // The player keeps its screen size, position, and room preferences in config.ini.
-    // Copy back only that file. Pairing keys belong to this launch and are removed together.
+    // Pairing keys belong to this launch and are removed together.
     if (ProfileManager::activeProfileId() != profileId) return;
     QFile file(dir.filePath("config.ini"));
     if (!QFileInfo(file).isFile() || QFileInfo(file).isSymLink()) return;
@@ -315,9 +397,9 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
         return false;
     }
     const QDir dir(state->path());
-    QString uuid;
+    QString uuid, hostName;
     error = tr("Cannot write the private Steam Frame session files.");
-    if (!writeHost(dir, computer, uuid, error)) return false;
+    if (!writeHost(dir, computer, uuid, hostName, error)) return false;
     auto* identity = IdentityManager::get();
     const auto uid = identity->getUniqueId();
     static const QRegularExpression uniqueId(QStringLiteral("\\A[0-9A-Fa-f]{1,16}\\z"));
@@ -335,7 +417,8 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     const auto controls = SteamFrameSettings::gameControls(prefs);
     const auto sessionIni = SteamFrameSettings::withControls(previous, controls);
     if (!sessionIni.isEmpty() && !writePrivateFile(dir, "config.ini", sessionIni)) return false;
-    if (!copyControllerSettings(dir, profileId)) {
+    QList<PlayerFile> files;
+    if (!copyPlayerFiles(dir, profileId, files)) {
         error = tr("Cannot read the Steam Frame controller bindings or keyboard macros.");
         return false;
     }
@@ -380,6 +463,10 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     env.insert("MLXR_ALLOW_MIC", settings.value("steamFrameXR/launcher/mic_opus", false).toBool() ? "1" : "0");
     env.insert("MLXR_CONFIG_DIR", dir.absolutePath());
     env.insert("MLXR_QT_APP_NAME", app.name.simplified().remove(QChar::Null));
+    // xrLookStart runs before the first host reply. Match the 1.4 layout
+    // key (PC name + numeric app ID), including when a game is renamed.
+    env.insert("MLXR_STREAM_PC", hostName);
+    env.insert("MLXR_STREAM_APP", QString::number(app.id));
     process.setProgram(player.absoluteFilePath());
     process.setWorkingDirectory(bundle.absolutePath());
     process.setArguments(args);
@@ -396,7 +483,8 @@ bool SteamFrameHandoff::prepare(QProcess& process, const QString& profileId, con
     });
 #endif
     QObject::connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), &process,
-                     [state, profileId, previous, controls](int, QProcess::ExitStatus status) {
+                     [state, profileId, previous, controls, files](int, QProcess::ExitStatus status) {
+        for (const auto& file : files) savePlayerFile(QDir(state->path()), profileId, file);
         savePlayerSettings(QDir(state->path()), profileId, previous, controls, status);
         state->remove();
     });

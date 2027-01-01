@@ -80,6 +80,10 @@ Pane {
         event.accepted = true
     }
     function focusAfterLauncher() {
+        if (calibration.visible) {
+            calibration.forceActiveFocus(Qt.TabFocusReason)
+            return
+        }
         // Audio and Session continue with player controls after the Qt form.
         for (var i = 0; i < playerRows.count; ++i) {
             var row = playerRows.itemAt(i)
@@ -149,7 +153,8 @@ Pane {
     // reminder. In-session controls such as brightness and volume do not.
     function appliesNextStream(key) {
         return key.indexOf("launcher/") === 0 || key.indexOf("stream/bitrate_") === 0 ||
-               key === "display/foveated" || key === "stream/network_path" || key === "stream/virtual_surround"
+               key === "display/foveated" || key === "stream/network_path" || key === "stream/virtual_surround" ||
+               key === "vr/controllers_start" || key === "vr/motion_aim" || key === "display/session_history"
     }
     function write(spec, value) {
         savedNotice.stop()
@@ -185,6 +190,11 @@ Pane {
                  step: step, available: available, minimumLabel: minimumLabel, divisor: divisor }
     }
     function linkRatesEnabled() { return read("launcher/link_rates", false) }
+    function showCalibration() { return calibration.checked }
+    function motionAimEnabled() { return read("vr/motion_aim", false) }
+    function statsEnabled() { return read("display/stats", false) }
+    function nativeKeyboard() { return read("vr/keyboard", "moonlight") === "moonlight" }
+    function stereoPair() { return read("3d/stereo_source", "depth") !== "depth" }
     function lastStreamSummary() {
         var stats = read("diagnostics/last_stream", null)
         if (!stats || !stats.width || !stats.height) return qsTr("No completed XR stream recorded in this profile yet.")
@@ -256,7 +266,15 @@ Pane {
                 toggle("display/head_follow", qsTr("Follow head movements"), false,
                        function() { return !read("display/head_locked", false) }),
                 toggle("screen/angular_lock", qsTr("Keep apparent size when moving"), true),
-                toggle("screen/per_app", qsTr("Remember layout per game"), true)
+                toggle("screen/per_app", qsTr("Remember layout per game"), true),
+                toggle("screen/per_app_look", qsTr("Also remember picture, room and 3D per game"), false,
+                       function() { return read("screen/per_app", true) }),
+                choice("screen/shape", qsTr("Picture aspect ratio"), "auto", ["auto", "4:3", "16:10", "16:9", "21:9", "32:9"],
+                       [qsTr("As sent by PC"), "4:3", "16:10", "16:9", "21:9", "32:9"]),
+                choice("screen/split", qsTr("Split 2D screen in void or passthrough"), "off", ["off", "two", "three", "wide-centre"],
+                       [qsTr("Off"), qsTr("Two halves"), qsTr("Three thirds"), qsTr("Wide center")]),
+                number("screen/edge_fade", qsTr("Edge fade (%)"), 0, 0, 100, 5),
+                number("screen/corner_radius", qsTr("Corner radius (%)"), 0, 0, 25, 1)
             ]
         },
         {
@@ -269,6 +287,7 @@ Pane {
                 choice("vr/env_res", qsTr("Room resolution"), "standard", ["low", "standard", "high", "ultra"],
                        [qsTr("Low"), qsTr("Standard"), qsTr("High"), qsTr("Ultra (experimental)")]),
                 number("vr/background_dim", qsTr("Background dimming (%)"), 0, 0, 100, 5),
+                toggle("vr/passthrough_window", qsTr("Passthrough window in virtual rooms"), false),
                 toggle("display/screen_light", qsTr("Light the room from the screen"), true),
                 toggle("display/glow", qsTr("Screen glow outside rooms"), false),
                 number("display/glow_level", qsTr("Glow intensity (%)"), 50, 0, 100, 5)
@@ -280,6 +299,8 @@ Pane {
             rows: [
                 choice("display/sharpening", qsTr("Sharpening"), "normal", ["off", "normal", "quality"], qualityLabels),
                 choice("display/supersampling", qsTr("Supersampling"), "normal", ["off", "normal", "quality"], qualityLabels),
+                toggle("display/picture_filter", qsTr("Sharpen small text on curved or 3D screens"), true),
+                toggle("display/chroma_from_luma", qsTr("Sharpen colored text"), true),
                 choice("display/foveated", qsTr("Foveated rendering"), "auto", ["auto", "on", "off"],
                        [qsTr("Automatic"), qsTr("On"), qsTr("Off")]),
                 toggle("display/gaze_overlay", qsTr("Show gaze and encoder diagnostics"), false),
@@ -288,33 +309,42 @@ Pane {
                 number("vr/picture_gamma", qsTr("Gamma (%)"), 100, 50, 200, 5),
                 number("vr/picture_saturation", qsTr("Saturation (%)"), 100, 0, 200, 5),
                 toggle("display/stats", qsTr("Show overlay"), false),
-                choice("display/stats_style", qsTr("Overlay content"), "full", ["full", "hud", "lite", "device"],
-                       [qsTr("Full"), qsTr("Compact"), qsTr("Minimal"), qsTr("Frame battery and temperatures")], function() { return read("display/stats", false) })
+                choice("display/stats_style", qsTr("Overlay content"), "full", ["full", "hud", "lite", "graphs", "device"],
+                       [qsTr("Full"), qsTr("Compact"), qsTr("Minimal"), qsTr("Performance graphs"), qsTr("Frame battery and temperatures")], statsEnabled),
+                choice("display/stats_position", qsTr("Overlay position"), "front", ["front", "left", "right", "both"],
+                       [qsTr("Screen"), qsTr("Left wrist"), qsTr("Right wrist"), qsTr("Both wrists")], statsEnabled),
+                choice("display/stats_wrist_side", qsTr("Wrist display"), "back", ["back", "inside"],
+                       [qsTr("Watch side"), qsTr("Palm side")],
+                       function() { return statsEnabled() && read("display/stats_position", "front") !== "front" }),
+                // The player records summaries even when the overlay is hidden.
+                toggle("display/session_history", qsTr("Save graph history for streams lasting at least 10 seconds"), true)
             ]
         },
         {
             title: qsTr("3D video"),
             help: SteamFrameSettings.depthAvailable
-                  ? qsTr("ZipDepth converts a 2D stream in the headset. Side-by-side and top-bottom require a stereo picture from the PC.")
+                  ? qsTr("The headset converts 2D video to 3D locally. ZipDepth Light uses less GPU time. EdgePad preserves finer outlines. Side-by-side and top-bottom require a stereo picture from the PC.")
                   : qsTr("This build can display side-by-side or top-bottom video from the PC. Local depth conversion is unavailable."),
             rows: [
                 choice("3d/stereo_source", qsTr("Video source"), "depth", ["depth", "sbs", "top-bottom"],
                        [SteamFrameSettings.depthAvailable ? qsTr("Local depth model") : qsTr("Flat video"),
                         qsTr("Side-by-side"), qsTr("Top-bottom")]),
-                toggle("3d/stereo", qsTr("Enable 3D"), false, function() {
-                    return read("3d/stereo_source", "depth") !== "depth" ||
-                           (SteamFrameSettings.depthAvailable && read("vr/depth_source", "zipdepth-int8") !== "off")
-                }),
-                toggle("3d/sbs_full", qsTr("Full resolution per eye"), false,
-                       function() { return read("3d/stereo_source", "depth") !== "depth" }),
-                choice("vr/depth_source", qsTr("Depth model"), "zipdepth-int8", ["zipdepth-int8", "zipdepth", "midas", "off"],
-                       [qsTr("ZipDepth Light"), qsTr("ZipDepth Full"), qsTr("MiDaS"), qsTr("Off")],
-                       function() { return SteamFrameSettings.depthAvailable && read("3d/stereo_source", "depth") === "depth" }),
+                toggle("3d/stereo", qsTr("Enable 3D"), false, function() { return stereoPair() || localDepthEnabled() }),
+                toggle("3d/sbs_full", qsTr("Full resolution per eye"), false, stereoPair),
+                toggle("3d/swap_eyes", qsTr("Right eye first in stereo pair"), false, stereoPair),
+                choice("vr/depth_source", qsTr("Depth model"), "zipdepth-light", ["zipdepth-light", "zipdepth", "edgepad", "off"],
+                       [qsTr("ZipDepth Light"), qsTr("ZipDepth Full"), "EdgePad", qsTr("Off")],
+                       function() { return SteamFrameSettings.depthAvailable && !stereoPair() }),
                 number("debug/depth_rate", qsTr("Depth maps per second"), 20, 5, 45, 1, localDepthEnabled),
                 number("3d/separation", qsTr("Depth (0.1% of width)"), -1, -1, 15, 1, localDepthEnabled, qsTr("Default")),
                 number("3d/eye_balance", qsTr("Eye balance (%)"), 0, -100, 100, 5, localDepthEnabled),
+                number("3d/edge_sharpness", qsTr("Depth edge sharpness (%)"), 0, 0, 100, 5, localDepthEnabled),
+                number("3d/depth_scale", qsTr("Depth detail (%)"), 100, 0, 200, 5, localDepthEnabled),
+                number("3d/depth_global", qsTr("Overall depth (%)"), 100, 0, 200, 5, localDepthEnabled),
+                toggle("3d/steady_depth", qsTr("Stabilize depth"), false, localDepthEnabled),
+                toggle("3d/ipd_aware", qsTr("Adjust depth to your eye distance"), false, localDepthEnabled),
                 number("3d/convergence", qsTr("Convergence (%)"), -1, -1, 100, 1, null, qsTr("Default")),
-                toggle("debug/eye_swap", qsTr("Swap left and right eyes"), false)
+                toggle("debug/eye_swap", qsTr("Swap left and right eyes (diagnostic)"), false)
             ]
         },
         {
@@ -327,34 +357,57 @@ Pane {
         },
         {
             title: qsTr("Frame controllers"),
-            help: qsTr("Each stream starts in pointer mode. Use the shortcut to switch to gamepad mode and back to the XR controls."),
+            help: qsTr("Use the shortcut to return to the XR pointer. Motion aim starts the stream with mouse and keyboard controls instead of a gamepad."),
+            calibration: true,
             rows: [
-                choice("vr/pad_card", qsTr("Physical gamepad button display"), "auto", ["auto", "on", "off"],
-                       [qsTr("Automatic"), qsTr("While in use"), qsTr("Off")]),
+                choice("vr/controllers_start", qsTr("Start stream in"), "pointer", ["pointer", "gamepad"],
+                       [qsTr("Pointer mode"), qsTr("Gamepad mode")], function() { return !motionAimEnabled() }),
                 choice("vr/gamepad_toggle", qsTr("Gamepad shortcut"), "menu_grip", ["menu_grip", "sticks", "triggers_grips"],
                        [qsTr("Left View + left grip"), qsTr("Both stick clicks"), qsTr("Both triggers + grips")]),
+                toggle("vr/motion_aim", qsTr("Start with motion aim"), false),
+                choice("vr/motion_aim_hand", qsTr("Aiming hand"), "right", ["right", "left"],
+                       [qsTr("Right"), qsTr("Left")], motionAimEnabled),
+                number("vr/motion_aim_speed", qsTr("Aim sensitivity (%)"), 100, 10, 400, 10, motionAimEnabled),
+                number("vr/motion_aim_vertical", qsTr("Vertical aim sensitivity (%)"), 100, 10, 200, 5, motionAimEnabled),
+                number("vr/motion_aim_accel", qsTr("Aim acceleration (%)"), 0, 0, 200, 5, motionAimEnabled),
+                number("vr/motion_aim_deadzone", qsTr("Aim dead zone (°/s)"), 1, 0, 10, 1, motionAimEnabled),
+                choice("vr/pad_card", qsTr("Physical gamepad button display"), "auto", ["auto", "on", "off"],
+                       [qsTr("Automatic"), qsTr("While in use"), qsTr("Off")]),
+                choice("vr/pad_arbitration", qsTr("When using a physical gamepad"), "pointer", ["pointer", "also_gamepad", "sleep"],
+                       [qsTr("Return to pointer"), qsTr("Keep both gamepads"), qsTr("Pause pointer")]),
+                choice("vr/pad_trackpad", qsTr("Gamepad trackpad"), "gamepad", ["gamepad", "mouse"],
+                       [qsTr("Gamepad"), qsTr("Mouse")]),
                 choice("vr/pad_grip", qsTr("Grip buttons"), "bumpers", ["bumpers", "none", "stick_clicks"],
                        [qsTr("Bumpers"), qsTr("Disabled"), qsTr("Stick clicks")]),
                 toggle("vr/flip_face_buttons", qsTr("Swap A/B and X/Y"), false),
                 toggle("vr/back_as_guide", qsTr("Use View as Guide"), false),
+                choice("vr/gyro_mouse", qsTr("Gyro mouse in gamepad mode"), "off", ["off", "on", "trigger"],
+                       [qsTr("Off"), qsTr("On"), qsTr("Hold left trigger")]),
+                number("vr/gyro_mouse_speed", qsTr("Gyro mouse speed (%)"), 100, 10, 400, 10,
+                       function() { return read("vr/gyro_mouse", "off") !== "off" }),
                 choice("vr/pad_gyro", qsTr("Gamepad gyroscope"), "off", ["off", "controller", "head"],
-                       [qsTr("Off"), qsTr("Controller"), qsTr("Head")]),
-                choice("vr/pad_gyro_ratchet", qsTr("Send gyroscope data"), "always", ["always", "stick_touch"],
-                       [qsTr("Always"), qsTr("Touch right stick")], function() { return read("vr/pad_gyro", "off") !== "off" }),
+                       [qsTr("Off"), qsTr("Controller"), qsTr("Head")], function() { return read("vr/gyro_mouse", "off") === "off" }),
+                choice("vr/pad_gyro_ratchet", qsTr("Use gyroscope"), "always", ["always", "stick_touch"],
+                       [qsTr("Always"), qsTr("Touch right stick")],
+                       function() { return read("vr/gyro_mouse", "off") !== "off" || read("vr/pad_gyro", "off") !== "off" }),
                 number("vr/rumble_intensity", qsTr("Rumble strength (%)"), 100, 0, 100, 5),
                 choice("vr/rumble_mix", qsTr("Rumble distribution"), "both", ["both", "split"],
                        [qsTr("Both hands"), qsTr("Low left, high right")]),
-                choice("vr/mouse_mode", qsTr("Mouse movement"), "absolute", ["absolute", "relative"],
-                       [qsTr("Absolute"), qsTr("Relative")]),
-                choice("vr/keyboard_layout", qsTr("Keyboard size"), "compact", ["compact", "full"],
-                       [qsTr("Compact"), qsTr("Full")]),
-                choice("vr/keyboard_keymap", qsTr("Keyboard layout"), "qwerty", ["qwerty", "azerty", "qwertz"],
-                       ["QWERTY", "AZERTY", "QWERTZ"])
+                number("vr/pad_deadzone_left", qsTr("Left stick dead zone (%)"), -1, -1, 30, 1, showCalibration, qsTr("Default")),
+                number("vr/pad_deadzone_right", qsTr("Right stick dead zone (%)"), -1, -1, 30, 1, showCalibration, qsTr("Default")),
+                choice("vr/pad_curve_left", qsTr("Left stick response"), "linear", ["linear", "precise", "fast"],
+                       [qsTr("Linear"), qsTr("Precise"), qsTr("Fast")], showCalibration),
+                choice("vr/pad_curve_right", qsTr("Right stick response"), "linear", ["linear", "precise", "fast"],
+                       [qsTr("Linear"), qsTr("Precise"), qsTr("Fast")], showCalibration),
+                number("vr/pad_trigger_left", qsTr("Left trigger threshold (min. 13%)"), 0, 0, 90, 5, showCalibration, qsTr("Default")),
+                number("vr/pad_trigger_right", qsTr("Right trigger threshold (min. 13%)"), 0, 0, 90, 5, showCalibration, qsTr("Default")),
+                number("vr/pad_rumble_left", qsTr("Left hand rumble (%)"), 100, 0, 100, 5, showCalibration),
+                number("vr/pad_rumble_right", qsTr("Right hand rumble (%)"), 100, 0, 100, 5, showCalibration)
             ]
         },
         {
-            title: qsTr("Tracking"),
-            help: qsTr("Hand and eye tracking depend on the headset runtime and permissions."),
+            title: qsTr("Tracking and keyboard"),
+            help: qsTr("Hand and eye tracking depend on the headset runtime and permissions. Steam and Full Keyboard require SteamVR and a controller. Moonlight takes over if either is unavailable."),
             rows: [
                 toggle("vr/hand_tracking", qsTr("Hand tracking and pinch clicks"), false),
                 toggle("vr/gaze", qsTr("Point with eyes when controllers rest"), false),
@@ -368,7 +421,18 @@ Pane {
                        function() { return read("vr/head_dwell_ms", 0) > 0 && read("vr/pointer_source", "controller") !== "controller" }),
                 toggle("vr/opentrack", qsTr("Send head pose to opentrack on the host"), false),
                 number("vr/opentrack_port", qsTr("opentrack UDP port"), 4242, 1, 65535, 1,
-                       function() { return read("vr/opentrack", false) })
+                       function() { return read("vr/opentrack", false) }),
+                choice("vr/mouse_mode", qsTr("Mouse movement"), "absolute", ["absolute", "relative"],
+                       [qsTr("Absolute"), qsTr("Relative")]),
+                choice("vr/keyboard", qsTr("On-screen keyboard"), "moonlight", ["moonlight", "steam", "full_keyboard"],
+                       ["Moonlight", "Steam", qsTr("Full Keyboard app")]),
+                choice("vr/keyboard_layout", qsTr("Keyboard size"), "compact", ["compact", "full"],
+                       [qsTr("Compact"), qsTr("Full")], nativeKeyboard),
+                choice("vr/keyboard_keymap", qsTr("Keyboard layout"), "qwerty", ["qwerty", "azerty", "qwertz", "russian", "ukrainian", "korean", "japanese"],
+                       ["QWERTY", "AZERTY", "QWERTZ", qsTr("Russian"), qsTr("Ukrainian"), qsTr("Korean"), qsTr("Japanese")], nativeKeyboard),
+                toggle("vr/type_text", qsTr("Send text instead of key codes (Windows apps)"), false, nativeKeyboard),
+                number("vr/keyboard_hold_ms", qsTr("Hold to lock modifiers (ms)"), 500, 200, 1500, 50,
+                       function() { return nativeKeyboard() && read("vr/keyboard_layout", "compact") === "full" })
             ]
         },
         {
@@ -377,7 +441,11 @@ Pane {
             help: qsTr("Removing the headset mutes audio and releases held buttons. The stream stays connected by default and resumes when you put the headset back on. Set a timeout to save battery."),
             rows: [
                 number("stream/doff_disconnect", qsTr("Headset removed (seconds)"), 0, 0, 3600, 15, null, qsTr("Never")),
-                number("stream/idle_disconnect", qsTr("No input (minutes)"), 0, 0, 1440, 1, null, qsTr("Never"))
+                number("stream/idle_disconnect", qsTr("No input (minutes)"), 0, 0, 1440, 1, null, qsTr("Never")),
+                toggle("stream/reconnect_longer", qsTr("Retry a lost connection for about a minute"), false),
+                toggle("stream/reconnect_wake", qsTr("Send Wake-on-LAN if the PC does not respond"), false,
+                       function() { return read("stream/reconnect_longer", false) }),
+                toggle("stream/lower_bitrate_offer", qsTr("Offer a lower bitrate if reconnect fails"), true)
             ]
         },
         {
@@ -415,8 +483,7 @@ Pane {
     ].concat(consoleLayout ? [{ launcher: 7, title: qsTr("About"), help: "", rows: [] }] : [])
 
     function localDepthEnabled() {
-        return SteamFrameSettings.depthAvailable && read("3d/stereo_source", "depth") === "depth" &&
-               read("vr/depth_source", "zipdepth-int8") !== "off"
+        return SteamFrameSettings.depthAvailable && !stereoPair() && read("vr/depth_source", "zipdepth-light") !== "off"
     }
 
     readonly property var currentSection: sections[Math.max(0, sectionPicker.currentIndex)]
@@ -648,6 +715,23 @@ Pane {
                         wrapMode: Text.Wrap
                         bottomPadding: 8
                     }
+                    CheckBox {
+                        id: calibration
+                        objectName: "xrShowCalibration"
+                        width: fields.width
+                        visible: pane.currentSection.calibration === true
+                        onVisibleChanged: if (!visible) checked = false
+                        onActiveFocusChanged: if (activeFocus) pane.reveal(this)
+                        text: qsTr("Show stick, trigger and rumble calibration")
+                        contentItem: Label {
+                            text: calibration.text
+                            color: calibration.activeFocus ? "#94cdff" : "#e5edf6"
+                            font.bold: calibration.activeFocus
+                            leftPadding: calibration.indicator.width + calibration.spacing
+                            wrapMode: Text.Wrap
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
                     Repeater {
                         id: playerRows
                         model: pane.currentSection.rows
@@ -677,7 +761,11 @@ Pane {
                             readonly property var spec: modelData
                             readonly property var saved: pane.read(spec.key, spec.fallback)
                             enabled: !spec.available || spec.available()
-                            visible: enabled || spec.key.indexOf("stream/bitrate_") !== 0
+                            // Keep the entire section in the reset model. While
+                            // calibrating, show just those controls at the top.
+                            visible: pane.currentSection.calibration && calibration.checked
+                                     ? spec.available === pane.showCalibration
+                                     : enabled || spec.key === "3d/stereo"
                             Label {
                                 Layout.fillWidth: true
                                 text: row.spec.label

@@ -1636,7 +1636,6 @@
     <message><source>Minimal</source><translation>Minimo</translation></message>
     <message><source>Frame battery and temperatures</source><translation>Batteria e temperature del Frame</translation></message>
     <message><source>3D video</source><translation>Video 3D</translation></message>
-    <message><source>ZipDepth converts a 2D stream in the headset. Side-by-side and top-bottom require a stereo picture from the PC.</source><translation>ZipDepth converte lo streaming 2D in 3D sul visore. Le modalità affiancata e sovrapposta richiedono un’immagine stereoscopica dal PC.</translation></message>
     <message><source>This build can display side-by-side or top-bottom video from the PC. Local depth conversion is unavailable.</source><translation>Questa versione può mostrare video dal PC con immagini affiancate o sovrapposte. La conversione 3D sul visore non è disponibile.</translation></message>
     <message><source>Video source</source><translation>Sorgente video</translation></message>
     <message><source>Local depth model</source><translation>Modello di profondità locale</translation></message>
@@ -1648,18 +1647,15 @@
     <message><source>Depth model</source><translation>Modello di profondità</translation></message>
     <message><source>ZipDepth Light</source><translation>ZipDepth Light</translation></message>
     <message><source>ZipDepth Full</source><translation>ZipDepth Full</translation></message>
-    <message><source>MiDaS</source><translation>MiDaS</translation></message>
     <message><source>Depth maps per second</source><translation>Mappe di profondità al secondo</translation></message>
     <message><source>Depth (0.1% of width)</source><translation>Profondità (0,1% della larghezza)</translation></message>
     <message><source>Default</source><translation>Predefinito</translation></message>
     <message><source>Eye balance (%)</source><translation>Bilanciamento tra gli occhi (%)</translation></message>
     <message><source>Convergence (%)</source><translation>Convergenza (%)</translation></message>
-    <message><source>Swap left and right eyes</source><translation>Scambia occhio sinistro e destro</translation></message>
     <message><source>Audio</source><translation>Audio</translation></message>
     <message><source>Choose the PC audio channels and how sound is played in the headset.</source><translation>Scegli i canali audio del PC e come riprodurre il suono nel visore.</translation></message>
     <message><source>Virtual surround</source><translation>Surround virtuale</translation></message>
     <message><source>Frame controllers</source><translation>Controller del Frame</translation></message>
-    <message><source>Each stream starts in pointer mode. Use the shortcut to switch to gamepad mode and back to the XR controls.</source><translation>Ogni streaming inizia in modalità puntatore. Usa la combinazione di tasti per passare alla modalità gamepad e tornare ai comandi XR.</translation></message>
     <message><source>Physical gamepad button display</source><translation>Mostra i tasti del gamepad fisico</translation></message>
     <message><source>While in use</source><translation>Durante l’uso</translation></message>
     <message><source>Gamepad shortcut</source><translation>Combinazione per la modalità gamepad</translation></message>
@@ -1675,7 +1671,6 @@
     <message><source>Gamepad gyroscope</source><translation>Giroscopio del gamepad</translation></message>
     <message><source>Controller</source><translation>Controller</translation></message>
     <message><source>Head</source><translation>Testa</translation></message>
-    <message><source>Send gyroscope data</source><translation>Invia i dati del giroscopio</translation></message>
     <message><source>Always</source><translation>Sempre</translation></message>
     <message><source>Touch right stick</source><translation>Al tocco dello stick destro</translation></message>
     <message><source>Rumble strength (%)</source><translation>Intensità della vibrazione (%)</translation></message>
@@ -1687,8 +1682,6 @@
     <message><source>Relative</source><translation>Relativo</translation></message>
     <message><source>Keyboard size</source><translation>Dimensioni della tastiera</translation></message>
     <message><source>Keyboard layout</source><translation>Layout della tastiera</translation></message>
-    <message><source>Tracking</source><translation>Tracciamento</translation></message>
-    <message><source>Hand and eye tracking depend on the headset runtime and permissions.</source><translation>Il tracciamento delle mani e degli occhi dipende dal software del visore e dalle autorizzazioni concesse.</translation></message>
     <message><source>Hand tracking and pinch clicks</source><translation>Traccia le mani e fai clic unendo pollice e indice</translation></message>
     <message><source>Point with eyes when controllers rest</source><translation>Punta con lo sguardo quando i controller sono fermi</translation></message>
     <message><source>Pointer</source><translation>Puntatore</translation></message>
@@ -1746,5 +1739,81 @@
     <message><source>Preset</source><translation>Profilo qualità</translation></message>
     <message><source>Fast</source><translation>Veloce</translation></message>
     <message><source>Quality</source><translation>Qualità</translation></message>
+    <message><source>Also remember picture, room and 3D per game</source><translation>Memorizza anche immagine, ambiente e 3D per gioco</translation></message>
+    <message><source>Picture aspect ratio</source><translation>Proporzioni dell’immagine</translation></message>
+    <message><source>As sent by PC</source><translation>Come inviate dal PC</translation></message>
+    <message><source>Split 2D screen in void or passthrough</source><translation>Dividi lo schermo 2D nel vuoto o in passthrough</translation></message>
+    <message><source>Two halves</source><translation>Due metà</translation></message>
+    <message><source>Three thirds</source><translation>Tre parti uguali</translation></message>
+    <message><source>Wide center</source><translation>Centro ampio</translation></message>
+    <message><source>Edge fade (%)</source><translation>Sfumatura dei bordi (%)</translation></message>
+    <message><source>Corner radius (%)</source><translation>Raggio degli angoli (%)</translation></message>
+    <message><source>Passthrough window in virtual rooms</source><translation>Finestra passthrough negli ambienti virtuali</translation></message>
+    <message><source>Sharpen small text on curved or 3D screens</source><translation>Rendi più nitidi i testi piccoli sugli schermi curvi o 3D</translation></message>
+    <message><source>Sharpen colored text</source><translation>Rendi più nitidi i testi colorati</translation></message>
+    <message><source>Performance graphs</source><translation>Grafici delle prestazioni</translation></message>
+    <message><source>Save graph history for streams lasting at least 10 seconds</source><translation>Salva la cronologia dei grafici per le sessioni di almeno 10 secondi</translation></message>
+    <message><source>Overlay position</source><translation>Posizione del riquadro</translation></message>
+    <message><source>Left wrist</source><translation>Polso sinistro</translation></message>
+    <message><source>Right wrist</source><translation>Polso destro</translation></message>
+    <message><source>Both wrists</source><translation>Entrambi i polsi</translation></message>
+    <message><source>Wrist display</source><translation>Lato del polso</translation></message>
+    <message><source>Watch side</source><translation>Esterno</translation></message>
+    <message><source>Palm side</source><translation>Interno</translation></message>
+    <message><source>The headset converts 2D video to 3D locally. ZipDepth Light uses less GPU time. EdgePad preserves finer outlines. Side-by-side and top-bottom require a stereo picture from the PC.</source><translation>Il visore converte il video 2D in 3D in locale. ZipDepth Light riduce il carico sulla GPU. EdgePad conserva i contorni più fini. Le modalità affiancata e sovrapposta richiedono un’immagine stereoscopica dal PC.</translation></message>
+    <message><source>Right eye first in stereo pair</source><translation>Occhio destro per primo nella coppia stereo</translation></message>
+    <message><source>Depth edge sharpness (%)</source><translation>Nitidezza dei contorni in profondità (%)</translation></message>
+    <message><source>Depth detail (%)</source><translation>Dettaglio della profondità (%)</translation></message>
+    <message><source>Overall depth (%)</source><translation>Profondità complessiva (%)</translation></message>
+    <message><source>Stabilize depth</source><translation>Stabilizza la profondità</translation></message>
+    <message><source>Adjust depth to your eye distance</source><translation>Adatta la profondità alla distanza interpupillare</translation></message>
+    <message><source>Swap left and right eyes (diagnostic)</source><translation>Scambia occhio sinistro e destro (diagnostica)</translation></message>
+    <message><source>Use the shortcut to return to the XR pointer. Motion aim starts the stream with mouse and keyboard controls instead of a gamepad.</source><translation>Usa la combinazione di tasti per tornare al puntatore XR. Con la mira a movimento lo streaming si avvia con i comandi di mouse e tastiera al posto del gamepad.</translation></message>
+    <message><source>Start stream in</source><translation>Modalità all’avvio</translation></message>
+    <message><source>Pointer mode</source><translation>Puntatore</translation></message>
+    <message><source>Gamepad mode</source><translation>Gamepad</translation></message>
+    <message><source>Start with motion aim</source><translation>Avvia con la mira a movimento</translation></message>
+    <message><source>Aiming hand</source><translation>Mano di mira</translation></message>
+    <message><source>Right</source><translation>Destra</translation></message>
+    <message><source>Left</source><translation>Sinistra</translation></message>
+    <message><source>Aim sensitivity (%)</source><translation>Sensibilità della mira (%)</translation></message>
+    <message><source>Vertical aim sensitivity (%)</source><translation>Sensibilità verticale della mira (%)</translation></message>
+    <message><source>Aim acceleration (%)</source><translation>Accelerazione della mira (%)</translation></message>
+    <message><source>Aim dead zone (°/s)</source><translation>Zona morta della mira (°/s)</translation></message>
+    <message><source>When using a physical gamepad</source><translation>Quando usi un gamepad fisico</translation></message>
+    <message><source>Return to pointer</source><translation>Torna al puntatore</translation></message>
+    <message><source>Keep both gamepads</source><translation>Mantieni entrambi i gamepad</translation></message>
+    <message><source>Pause pointer</source><translation>Sospendi il puntatore</translation></message>
+    <message><source>Gamepad trackpad</source><translation>Trackpad del gamepad</translation></message>
+    <message><source>Gamepad</source><translation>Gamepad</translation></message>
+    <message><source>Mouse</source><translation>Mouse</translation></message>
+    <message><source>Gyro mouse in gamepad mode</source><translation>Mouse giroscopico in modalità gamepad</translation></message>
+    <message><source>Hold left trigger</source><translation>Tieni premuto il grilletto sinistro</translation></message>
+    <message><source>Gyro mouse speed (%)</source><translation>Velocità del mouse giroscopico (%)</translation></message>
+    <message><source>Use gyroscope</source><translation>Usa il giroscopio</translation></message>
+    <message><source>Left stick dead zone (%)</source><translation>Zona morta levetta sinistra (%)</translation></message>
+    <message><source>Right stick dead zone (%)</source><translation>Zona morta levetta destra (%)</translation></message>
+    <message><source>Left stick response</source><translation>Risposta levetta sinistra</translation></message>
+    <message><source>Linear</source><translation>Lineare</translation></message>
+    <message><source>Precise</source><translation>Precisa</translation></message>
+    <message><source>Right stick response</source><translation>Risposta levetta destra</translation></message>
+    <message><source>Left trigger threshold (min. 13%)</source><translation>Soglia grilletto sinistro (min. 13%)</translation></message>
+    <message><source>Right trigger threshold (min. 13%)</source><translation>Soglia grilletto destro (min. 13%)</translation></message>
+    <message><source>Left hand rumble (%)</source><translation>Vibrazione mano sinistra (%)</translation></message>
+    <message><source>Right hand rumble (%)</source><translation>Vibrazione mano destra (%)</translation></message>
+    <message><source>Tracking and keyboard</source><translation>Tracciamento e tastiera</translation></message>
+    <message><source>Hand and eye tracking depend on the headset runtime and permissions. Steam and Full Keyboard require SteamVR and a controller. Moonlight takes over if either is unavailable.</source><translation>Il tracciamento di mani e occhi dipende dal runtime del visore e dalle autorizzazioni. Steam e Full Keyboard richiedono SteamVR e un controller. Se uno dei due manca, si apre la tastiera di Moonlight.</translation></message>
+    <message><source>On-screen keyboard</source><translation>Tastiera virtuale</translation></message>
+    <message><source>Full Keyboard app</source><translation>App Full Keyboard</translation></message>
+    <message><source>Russian</source><translation>Russo</translation></message>
+    <message><source>Ukrainian</source><translation>Ucraino</translation></message>
+    <message><source>Korean</source><translation>Coreano</translation></message>
+    <message><source>Japanese</source><translation>Giapponese</translation></message>
+    <message><source>Send text instead of key codes (Windows apps)</source><translation>Invia testo anziché codici dei tasti (app Windows)</translation></message>
+    <message><source>Hold to lock modifiers (ms)</source><translation>Pressione per bloccare i modificatori (ms)</translation></message>
+    <message><source>Retry a lost connection for about a minute</source><translation>Riprova a connetterti per circa un minuto</translation></message>
+    <message><source>Send Wake-on-LAN if the PC does not respond</source><translation>Invia Wake-on-LAN se il PC non risponde</translation></message>
+    <message><source>Offer a lower bitrate if reconnect fails</source><translation>Proponi un bitrate più basso se la riconnessione fallisce</translation></message>
+    <message><source>Show stick, trigger and rumble calibration</source><translation>Mostra la calibrazione di levette, grilletti e vibrazione</translation></message>
 </context>
 </TS>

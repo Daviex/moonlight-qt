@@ -18,7 +18,9 @@ Open Konsole on your Steam Frame and run the following command as your regular u
 curl -fsSL https://raw.githubusercontent.com/Daviex/moonlight-qt/feature/steam-frame-xr/scripts/install-steam-frame.sh | bash
 ```
 
-Open **+ → Launch a program → Moonlight for Steam Frame** to play on a virtual screen. Run the same command again to update. [Installation and controls](docs/steam-frame.md)
+Open **+ → Launch a program → Moonlight for Steam Frame**, pair your PC in Moonlight-Qt and choose a game. The installer downloads a pinned AppImage. Run the same command again to update to the latest pinned build.
+
+This branch integrates the [Moonlight XR for Frame 1.6.0 player](https://github.com/simplysanatori/moonlight-xr-steam-frame/releases/tag/v1.6.0) for ordinary PC games on a virtual screen. The Qt launcher keeps your library and profiles. See [installation, controller shortcuts and the features included in this build](docs/steam-frame.md).
 
 ## Features
  - Hardware accelerated video decoding on Windows, Mac, and Linux

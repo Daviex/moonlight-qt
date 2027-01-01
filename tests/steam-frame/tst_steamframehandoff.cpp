@@ -7,6 +7,7 @@
 
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMap>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -127,6 +128,45 @@ private slots:
         QCOMPARE(editor.getValue("vr/environment", "auto").toString(), QString("auto"));
         QVERIFY(!editor.getValue("vr/passthrough", false).toBool());
         QVERIFY(editor.getValue("vr/passthrough_glow_ok", false).toBool());
+    }
+
+    void native16Profile() {
+        profile = "native16";
+        SteamFrameSettings editor;
+        QSettings settings;
+        ProfileManager::beginProfileSettings(settings);
+        const QByteArray perGame("[screen.1234abcd]\nwidth_cm=345\n[screen.look.1234abcd]\nshape=4:3\n");
+        settings.setValue(editor.configKey, "[vr]\ndepth_source=zipdepth-int8\n" + perGame);
+        QCOMPARE(editor.getValue("vr/depth_source", "").toString(), QString("zipdepth-light"));
+        QVERIFY(editor.setValue("vr/depth_source", "midas"));
+        QCOMPARE(editor.getValue("vr/depth_source", "").toString(), QString("zipdepth"));
+        QVERIFY(editor.setValue("vr/depth_source", "2"));
+        QCOMPARE(editor.getValue("vr/depth_source", "").toString(), QString("off"));
+        QVERIFY(editor.setValue("screen/per_app_look", true));
+        QVERIFY(editor.setValue("vr/controllers_start", "gamepad"));
+        QVERIFY(editor.setValue("vr/keyboard", "full_keyboard"));
+        for (const auto& shape : {"auto", "4:3", "16:10", "16:9", "21:9", "32:9"}) {
+            QVERIFY(editor.setValue("screen/shape", shape));
+            QCOMPARE(editor.getValue("screen/shape", "").toString(), QString(shape));
+        }
+        QVERIFY(!editor.setValue("screen/shape", "9:9"));
+        QVERIFY(!editor.setValue("screen/shape", "16:9\n[vr]"));
+        QVERIFY(!editor.setValue("vr/keyboard", "16:9"));
+        QVERIFY(!editor.setValue("screen.look.1234abcd/shape", "16:9"));
+        QVERIFY(editor.resetValue("screen/shape"));
+        QCOMPARE(editor.getValue("screen/shape", "auto").toString(), QString("auto"));
+        QProcess child;
+        QString error;
+        QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+        const auto env = child.processEnvironment();
+        QCOMPARE(env.value("MLXR_STREAM_PC"), QString("Living room cert = wrong.pem"));
+        QCOMPARE(env.value("MLXR_STREAM_APP"), QString::number(app.id));
+        const QDir state(env.value("MLXR_CONFIG_DIR"));
+        const auto staged = readFile(state.filePath("config.ini"));
+        QVERIFY(staged.contains(perGame));
+        QVERIFY(staged.contains("controllers_start = gamepad"));
+        QVERIFY(staged.contains("keyboard = full_keyboard"));
+        QVERIFY(staged.contains("per_app_look = true"));
     }
 
     void batchResetAndExternalWriteback() {
@@ -304,6 +344,104 @@ private slots:
             QCOMPARE(readFile(dir.filePath("macros.ini")), QByteArray("macros.ini"));
         }
         profile = "one";
+    }
+
+    void nativeMacroEditor() {
+        profile = "macro-editor";
+        const QDir root(store.filePath("moonlight-xr"));
+        QVERIFY(root.mkpath("."));
+        const QString shared = root.filePath("macros.ini");
+        const QString local = root.filePath("profiles/macro-editor/macros.ini");
+        auto write = [](const QString& path, const QByteArray& data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        const QByteArray inherited("[macros]\nHelp=F1\n");
+        const QByteArray edited("[macros]\nHelp=F1\nSave=Ctrl+S\n");
+        QVERIFY(write(shared, inherited));
+        auto runPlayer = [&](const QByteArray& expected, const QByteArray& change = {},
+                             const QByteArray& concurrent = {}) {
+            QProcess child;
+            QString error;
+            QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+            const QDir state(child.processEnvironment().value("MLXR_CONFIG_DIR"));
+            const auto temp = state.filePath("macros.ini");
+            QCOMPARE(readFile(temp), expected);
+            if (!change.isNull()) QVERIFY(write(temp, change));
+            if (!concurrent.isNull()) QVERIFY(write(local, concurrent));
+            child.start();
+            QVERIFY(child.waitForFinished());
+            QVERIFY(!state.exists());
+            QCOMPARE(readFile(shared), inherited);
+        };
+        runPlayer(inherited);
+        QVERIFY(!QFileInfo::exists(local));
+        runPlayer(inherited, edited);
+        QCOMPARE(readFile(local), edited);
+        runPlayer(edited, QByteArray("bad\0data", 8));
+        QCOMPARE(readFile(local), edited);
+        runPlayer(edited, edited + "Quit=Alt+F4\n", "external");
+        QCOMPARE(readFile(local), QByteArray("external"));
+        runPlayer("external", ""); // deleted the last macro, keep an empty override
+        QVERIFY(QFileInfo::exists(local));
+        QCOMPARE(readFile(local).size(), 0);
+        QVERIFY(!(QFileInfo(local).permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+    }
+
+    void nativeHistoryFiles() {
+        const QDir root(store.filePath("moonlight-xr"));
+        QVERIFY(root.mkpath("."));
+        const QMap<QString, QByteArray> histories = {
+            {"session-history.txt",
+             "# Moonlight XR: the last streams of each PC and app, for the Graphs stats' History. PC and app (a hash), start,\n"
+             "# seconds, width, height, fps asked for, codec, 10-bit, HDR, fps x10, 1% low x10, missed, loss % x100, peak C\n"
+             "abc0123456789def 1700000000 90 2560 1440 60 2 0 0 599 531 0 10 54\n"},
+            {"netpath-history.ini",
+             "# Moonlight XR: how the last stream went on each network path. Numbers only.\n"
+             "[home]\nframes=3201\nlost=13\njitter_ms=1.25\nrtt_ms=3.20\ntime=1700000000\n"},
+            {"host-apps.ini",
+             "# Moonlight XR for Frame: what each PC did with its app after this client left it: keeps, or ends\n"
+             "# and how many times in a row (the network failover stays on its link from 2)\nhost-123 42 keeps\n"}
+        };
+        auto write = [](const QString& path, const QByteArray& data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        for (auto it = histories.cbegin(); it != histories.cend(); ++it)
+            QVERIFY(write(root.filePath(it.key()), it.value()));
+
+        profile = "history";
+        const QDir saved(root.filePath("profiles/history"));
+        QProcess child;
+        QString error;
+        QVERIFY2(SteamFrameHandoff::prepare(child, profile, pc, app, *prefs, error), qPrintable(error));
+        const QDir state(child.processEnvironment().value("MLXR_CONFIG_DIR"));
+        for (auto it = histories.cbegin(); it != histories.cend(); ++it) {
+            QVERIFY(!state.exists(it.key())); // no global history fallback
+            QVERIFY(write(state.filePath(it.key()), it.value()));
+        }
+        QVERIFY(write(state.filePath("session-history.txt.tmp"), "partial"));
+        child.start();
+        QVERIFY(child.waitForFinished());
+        QCOMPARE(saved.entryList(QDir::Files, QDir::Name), QStringList(histories.keys()));
+        for (const auto& id : QStringList{"history", "other-history"}) {
+            profile = id;
+            QProcess next;
+            QVERIFY2(SteamFrameHandoff::prepare(next, profile, pc, app, *prefs, error), qPrintable(error));
+            const QDir session(next.processEnvironment().value("MLXR_CONFIG_DIR"));
+            for (auto it = histories.cbegin(); it != histories.cend(); ++it) {
+                QCOMPARE(session.exists(it.key()), id == "history");
+                if (id == "history") QCOMPARE(readFile(session.filePath(it.key())), it.value());
+                QVERIFY(write(session.filePath(it.key()), "partial\n"));
+            }
+            next.start();
+            QVERIFY(next.waitForFinished());
+        }
+        for (auto it = histories.cbegin(); it != histories.cend(); ++it) {
+            QCOMPARE(readFile(saved.filePath(it.key())), it.value());
+            QVERIFY(!(QFileInfo(saved.filePath(it.key())).permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+            QVERIFY(!root.exists("profiles/other-history/" + it.key()));
+        }
     }
 
     void rejectsUnsupportedOrStaleLaunches() {
