@@ -35,7 +35,7 @@ index 463bf6fb30b0f7b91782215250701216f8bf7212..b1c7362e964ab0e9a8d577bbad19c1e9
      s->screen_distance_cm = 250;
      now += 100000000LL;
 diff --git a/tests/m4/test_prefs.c b/tests/m4/test_prefs.c
-index 4883087004651b9c177338ac71db00c18b2f2a99..be6aa82ff35c2484029c7b2ac6ec9f92bffe2eb4 100644
+index 4883087004651b9c177338ac71db00c18b2f2a99..29249dd717f7d58df7ed669d2c0ee52864a5ac9c 100644
 --- a/tests/m4/test_prefs.c
 +++ b/tests/m4/test_prefs.c
 @@ -17,8 +17,16 @@ static float frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() /
@@ -72,7 +72,7 @@ index 4883087004651b9c177338ac71db00c18b2f2a99..be6aa82ff35c2484029c7b2ac6ec9f92
      CHECK(back.picture_filter == 0 && back.chroma_from_luma == 0);
      CHECK(back.env_res_auto == 1 && back.steady_depth == 1 && back.swap_eyes == 1);
      CHECK(back.passthrough_window == 1);   // native (lane pass-160): and nothing to write of a place nobody moved
-@@ -221,7 +232,19 @@ static void surroundingsRows(void) {
+@@ -221,7 +232,22 @@ static void surroundingsRows(void) {
      CHECK_NEAR(c->ambiIntensity, GLOW_LEVEL_DEFAULT / 100.0, 1e-6);
      CHECK(c->pictureUnits[0] == 20);
      c->bgDim = 60;
@@ -83,26 +83,30 @@ index 4883087004651b9c177338ac71db00c18b2f2a99..be6aa82ff35c2484029c7b2ac6ec9f92
 +    c->foveated = s.foveated = FOVEATED_ON;
 +    c->overlayVisible = s.stats = 1;
 +    c->statsStyle = s.stats_style = STATS_STYLE_DEVICE;
++    c->statsPosition = s.stats_position = STATS_POS_BOTH;
++    c->statsWristSide = s.stats_wrist_side = STATS_WRIST_INSIDE;
 +    c->gazeOverlay = s.gaze_overlay = 1;
 +    c->warpRedraw = 0;
      pictureReset(c);
 +    CHECK(c->sharpenMode == def.sharpening && c->supersampleMode == def.supersampling);
 +    CHECK(c->foveated == FOVEATED_AUTO && c->warpRedraw && !c->gazeOverlay);
 +    CHECK(!c->overlayVisible && c->statsStyle == def.stats_style);
++    CHECK(c->statsPosition == STATS_POS_FRONT && c->statsWristSide == STATS_WRIST_BACK);
      CHECK(c->bgDim == 60 && c->pictureUnits[0] == 0);
      c->bgDim = 0;
      s.bg_dim = 60;
-@@ -229,6 +252,9 @@ static void surroundingsRows(void) {
+@@ -229,6 +255,10 @@ static void surroundingsRows(void) {
      s.glow_level = 80;
      s.picture_contrast = 130;
      CHECK(xrStoreSetting(c, &s, SETTING_RESET_PICTURE, 0) == 1);
 +    CHECK(s.sharpening == def.sharpening && s.supersampling == def.supersampling);
 +    CHECK(s.foveated == FOVEATED_AUTO && !s.gaze_overlay && !s.stats && s.stats_style == def.stats_style);
++    CHECK(s.stats_position == STATS_POS_FRONT && s.stats_wrist_side == STATS_WRIST_BACK);
 +    CHECK(!xrStoreSetting(c, &s, SETTING_RESET_PICTURE, 0));
      CHECK(s.picture_contrast == 100 && s.bg_dim == 60 && s.glow_spread == 85 && s.glow_level == 80);
      s.picture_contrast = 130;
      CHECK(xrStoreSetting(c, &s, SETTING_RESET_ROOM, 0) == 1);
-@@ -751,11 +777,32 @@ static void foveatedRow(void) {
+@@ -751,11 +781,32 @@ static void foveatedRow(void) {
          xrSettingsFromCtx(c, &back);
          CHECK(back.foveated == want);
      }
@@ -135,7 +139,7 @@ index 4883087004651b9c177338ac71db00c18b2f2a99..be6aa82ff35c2484029c7b2ac6ec9f92
      scene_free(sc);
  }
 
-@@ -810,6 +857,11 @@ static void flatVrRows(void) {
+@@ -810,6 +861,11 @@ static void flatVrRows(void) {
      settings_defaults(&s);
      xrApplySettings(c, &s);
      CHECK(s.flatvr_start == 0 && s.flatvr_window == 1);
@@ -147,7 +151,7 @@ index 4883087004651b9c177338ac71db00c18b2f2a99..be6aa82ff35c2484029c7b2ac6ec9f92
      CHECK(cogOptionCells(COG_OPTION_START_IN) == 3 && cogOptionCells(COG_OPTION_FLAT_WINDOW) == 2);
      CHECK(cogOptionValue(c, COG_OPTION_START_IN, 0) == 0 && cogOptionValue(c, COG_OPTION_FLAT_WINDOW, 0) == 1);
      float out[IN_SLOTS];
-@@ -1416,6 +1468,11 @@ static void bitrate300(void) {
+@@ -1416,6 +1472,11 @@ static void bitrate300(void) {
      CHECK(strcmp(why, "config.ini [stream] bitrate_wifi (Bitrate over Wi-Fi)") == 0);
      CHECK(xrStreamBitrate(&s, MLXR_ABR_USB, 98000, 2560, 1440, 90, NULL, 0) == 450000);
      CHECK(xrStreamBitrate(&s, MLXR_ABR_ADAPTER, 98000, 2560, 1440, 90, NULL, 0) == 98000);
@@ -458,7 +462,7 @@ index 1fd8fb0c643b5ebf06bec3f0042bc18c0e91521a..002729fec08841ad4373eaa1b086e6b9
      return 0;
  }
 diff --git a/xr/xr_prefs.c b/xr/xr_prefs.c
-index d23e72cc2d238a94efee74346edd6ef23d26a1da..e4593e3c172e10372daaf7a1ec2d365d94d5afd9 100644
+index d23e72cc2d238a94efee74346edd6ef23d26a1da..676faccf0dc18595655c40d7b8190a572b8b87e1 100644
 --- a/xr/xr_prefs.c
 +++ b/xr/xr_prefs.c
 @@ -347,7 +347,7 @@ void xrLanguageStart(const Settings* s) {
@@ -486,7 +490,7 @@ index d23e72cc2d238a94efee74346edd6ef23d26a1da..e4593e3c172e10372daaf7a1ec2d365d
      s->foveated = ctx->foveated;
      s->flatvr_start = ctx->flatvrStart;   // native (lane flatvr-140): flatvr.ini's, not config.ini's
      s->flatvr_window = ctx->flatvrWindow;
-@@ -735,7 +737,18 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+@@ -735,7 +737,20 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
      case SETTING_PICTURE_CONTRAST: s->picture_contrast = value; break;
      case SETTING_PICTURE_GAMMA: s->picture_gamma = value; break;
      case SETTING_PICTURE_SATURATION: s->picture_saturation = value; break;
@@ -501,12 +505,14 @@ index d23e72cc2d238a94efee74346edd6ef23d26a1da..e4593e3c172e10372daaf7a1ec2d365d
 +        s->gaze_overlay = d.gaze_overlay;
 +        s->stats = d.stats;
 +        s->stats_style = d.stats_style;
++        s->stats_position = d.stats_position;
++        s->stats_wrist_side = d.stats_wrist_side;
 +        break;
 +    }
      case SETTING_RESET_ROOM: settings_reset_room(s); break;
      case SETTING_BG_DIM: s->bg_dim = value; break;
      case SETTING_GLOW_SPREAD: s->glow_spread = value; break;   // native (issue #7)
-@@ -758,6 +771,7 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+@@ -758,6 +773,7 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
      case SETTING_HDR_SATURATION:
          s->hdr_saturation = value < HDR_SATURATION_MIN ? HDR_SATURATION_MIN : value > HDR_SATURATION_MAX ? HDR_SATURATION_MAX : value;
          break;
@@ -514,7 +520,7 @@ index d23e72cc2d238a94efee74346edd6ef23d26a1da..e4593e3c172e10372daaf7a1ec2d365d
      case SETTING_FOVEATED:   // native (1.3.4): the row's cell, a choice made: 0 off, 1 on (auto is never chosen)
          s->foveated = value != 0 ? FOVEATED_ON : FOVEATED_OFF;
          break;
-@@ -797,9 +811,9 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
+@@ -797,9 +813,9 @@ int xrStoreSetting(XrCtx* ctx, Settings* s, int setting, int value) {
 
  int xrStreamBitrate(const Settings* s, int pathKind, int argKbps, int width, int height, int fps, char* why, size_t whyCap) {
      int overrides[MLXR_ABR_KINDS];
@@ -833,7 +839,7 @@ index 17c79f4fef89238be6487536fa02de9fec4275b7..b3ddd641548b471ad72206d0ec6b7502
      // the next presenter (xr_core_shutdown at the end of the process). Only this session's own things go.
      int keepCore = g_core.made && vk.device == g_core.vk.device;
 diff --git a/xr/xr_ui.c b/xr/xr_ui.c
-index 314bdc0cce75228f2d2264aa3bea986a84e1e9da..4e1e51bf6185eef37cf3258a9a0765447d239360 100644
+index 314bdc0cce75228f2d2264aa3bea986a84e1e9da..ce94185d77965fbf5c59abcea62c3840e6f0fd84 100644
 --- a/xr/xr_ui.c
 +++ b/xr/xr_ui.c
 @@ -187,6 +187,7 @@ static CogState cogStateOf(XrCtx* ctx) {
@@ -915,7 +921,7 @@ index 314bdc0cce75228f2d2264aa3bea986a84e1e9da..4e1e51bf6185eef37cf3258a9a076544
              int on = cell != 0;
              noticePush(&ctx->notices, on ? TOAST_FOVEATED_ON : TOAST_FOVEATED_OFF,
                         ctx->foveatedStartKnown && on != ctx->foveatedStartOn);
-@@ -2164,9 +2175,21 @@ void pictureSet(XrCtx* ctx, int row, int units) {
+@@ -2164,9 +2175,23 @@ void pictureSet(XrCtx* ctx, int row, int units) {
      ctx->gradeOn = !pictureNeutral(ctx->pictureUnits);
  }
 
@@ -930,6 +936,8 @@ index 314bdc0cce75228f2d2264aa3bea986a84e1e9da..4e1e51bf6185eef37cf3258a9a076544
 +    ctx->supersampleMode = d.supersampling;
 +    ctx->overlayVisible = d.stats;
 +    ctx->statsStyle = d.stats_style;
++    cogApplyOption(ctx, COG_OPTION_STATS_POS, d.stats_position);
++    ctx->statsWristSide = d.stats_wrist_side;
 +    ctx->gazeOverlay = d.gaze_overlay;
 +    // Keep the normal next-stream reminder, but store Auto so the next
 +    // release's default can be picked up.

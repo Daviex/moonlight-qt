@@ -1,5 +1,5 @@
 diff --git a/tests/m4/test_cogrows.c b/tests/m4/test_cogrows.c
-index 072cbabd4370ee1ecc0b7ec5109a067994daf905..cdb69031e26f02bfa21d8dd6e168ce7c7c9ed661 100644
+index 072cbabd4370ee1ecc0b7ec5109a067994daf905..72fa6e1a8177cb72dbb3980761b1d91be6cb69e4 100644
 --- a/tests/m4/test_cogrows.c
 +++ b/tests/m4/test_cogrows.c
 @@ -331,7 +331,8 @@ static void cellMakes(const World* w, int tab, int row, int cell, Settings* s, T
@@ -12,8 +12,17 @@ index 072cbabd4370ee1ecc0b7ec5109a067994daf905..cdb69031e26f02bfa21d8dd6e168ce7c
      case COG_TAB_3D * 100 + 0: t->stereoLive = cell; break;
      case COG_TAB_3D * 100 + 1: s->stereo_source = cell; break;
      case COG_TAB_3D * 100 + 2:
+@@ -697,6 +698,8 @@ static void resets(void) {
+                     want.glow_spread = GLOW_SPREAD_DEFAULT;
+                 } else if (tab == COG_TAB_PICTURE) {
+                     settings_reset_picture(&want);
++                    // The Qt player resets its foveation override as well as the grade.
++                    want.foveated = FOVEATED_AUTO;
+                     CHECK(want.bg_dim == 30 && want.glow_spread == 90);
+                 } else {
+                     settings_reset_3d(&want);
 diff --git a/tests/ui/test_panels.c b/tests/ui/test_panels.c
-index fa469c9b73289530ef8bf2904cf890b403064e07..31e75bc4e24ccf2fd6d9996d6dcf554893c4fc51 100644
+index fa469c9b73289530ef8bf2904cf890b403064e07..6fe65ba6b3b9985bfa012184b35d0a0e483a8d16 100644
 --- a/tests/ui/test_panels.c
 +++ b/tests/ui/test_panels.c
 @@ -108,10 +108,10 @@ static int drawn_on(UiPanelId panel, const UiView* v, const char* text) {
@@ -41,6 +50,33 @@ index fa469c9b73289530ef8bf2904cf890b403064e07..31e75bc4e24ccf2fd6d9996d6dcf5548
      // Native (lane screens-160): Split screen's cells are live with nothing in its way, and while it shows the Screen
      // tab's Preset is not (lane splitcurve-160: Curve is, the selected screen's)
      s.head_locked = 0;
+@@ -495,7 +498,7 @@ static void test_cog_rows_present(void) {
+         if (i >= 0) CHECK_NEAR((hits.hit[i].v0 + hits.hit[i].v1) * 0.5f, cogRowV(COG_TAB_3D, row), 1e-5);
+     }
+     // native (1.3.3, issue #6): the depth model, three cells (ZipDepth
+-    // Light, ZipDepth Full, EdgePad), live with the depth model, Full ringed by default
++    // Light, ZipDepth Full, EdgePad), live with the depth model, Light ringed by default
+     CHECK(cogRowCells(COG_TAB_3D, COG_ROW3D_MODEL) == COG_MODEL_CELLS && COG_MODEL_CELLS == 3);
+     CHECK(!cogRowIsTrack(COG_TAB_3D, COG_ROW3D_MODEL));
+     CHECK(ui_cog_row_live(&v, COG_TAB_3D, COG_ROW3D_MODEL));
+@@ -512,14 +515,14 @@ static void test_cog_rows_present(void) {
+     CHECK(ui_hits_find(&hits, UI_HIT_CELL, COG_ROW3D_MODEL, COG_MODEL_CELLS) < 0);
+     CHECK(cogRowV(COG_TAB_3D, COG_ROW3D_COUNT - 1) + cogRowHalf(COG_TAB_3D) < COG_RESET_T);
+     {
+-        // Light in the file rings the other cell: the art differs
++        // Full in the file rings the other cell: the art differs
+         Settings sl = *v.settings;
+-        sl.depth_source = DEPTH_SOURCE_LIGHT;
++        sl.depth_source = DEPTH_SOURCE_FULL;
+         UiView vl = v;
+         vl.settings = &sl;
+         Guarded gl;
+         draw(UI_PANEL_COG, &vl, 1.0f, &gl);
+-        check_hits_inside("3d light");
++        check_hits_inside("3d full");
+         CHECK(memcmp(g.px, gl.px, g.size) != 0);
+         // and EdgePad the third
+         Settings se = *v.settings;
 @@ -728,13 +731,13 @@ static void test_stats_row(void) {
      v.cog_tab = COG_TAB_PICTURE;
      Guarded g;
